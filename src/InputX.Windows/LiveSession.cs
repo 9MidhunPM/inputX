@@ -8,6 +8,7 @@ public sealed class LiveSession : IDisposable
     private readonly SerialExecutor executor;
     private readonly SafetyLoop listener;
     private readonly Targets targets;
+    private readonly CommandFocus focus;
     private readonly Timer watchdog;
     private readonly Lock gate = new();
     private volatile bool invalid;
@@ -21,14 +22,20 @@ public sealed class LiveSession : IDisposable
     public long Generation => policy.Generation;
     public event Action<string>? Stopped;
     public event Action? Switch;
-    public LiveSession(IClock clock, Targets targets, TargetLease lease, Profile profile, PlayMode mode, int stopKey, int switchKey=0)
+    public event Action? ToggleBar;
+    public LiveSession(IClock clock, Targets targets, TargetLease lease, Profile profile, PlayMode mode, int stopKey, int switchKey=0,
+        nint editor=0, int commandKey=0)
     {
         Lease = lease;
         this.targets = targets;
         policy = new(clock);
         policy.Configure(lease,profile,mode);
         executor = new(policy, new Win32Output(targets, () => Ready),clock,new Deadline());
-        listener = new(lease,stopKey,switchKey,Revoke,SwitchPress);
+        focus = new(lease.Window,editor);
+        listener = new(lease,stopKey,switchKey,Revoke,SwitchPress,focus,commandKey,() =>
+        {
+            if (focus.Allows(Native.GetForegroundWindow())) ToggleBar?.Invoke();
+        });
         watchdog = new(_ => Watch(),null,16,16);
     }
     private void Watch()
@@ -38,7 +45,7 @@ public sealed class LiveSession : IDisposable
         {
             if (!targets.Matches(Lease)) Revoke("Window or layout changed. Select it again.", true);
             else if (executor.Faulted) Revoke("Input fault. Check for held keys.",true);
-            else if (Armed && Native.GetForegroundWindow() != Lease.Window) Stop("Focus lost. Input is off.");
+            else if (Armed && !focus.Allows(Native.GetForegroundWindow())) Stop("Focus lost. Input is off.");
         }
         finally { Volatile.Write(ref checking,0); }
     }
@@ -52,6 +59,13 @@ public sealed class LiveSession : IDisposable
     {
         lock (gate) return Ready && policy.Arm(listener.Ready, Foreground);
     }
+    public bool ReturnToTarget() => Ready && targets.Matches(Lease) && focus.ReturnToTarget();
+    public bool BeginCommand(long generation)
+    {
+        lock (gate)
+            return Ready && Armed && Generation==generation && targets.Matches(Lease) && focus.Start(Native.GetForegroundWindow());
+    }
+    public void EndCommand() => focus.Finish();
     public Delivery Direct(string id) => Send(policy.Direct(id));
     public Request BeginRequest() => policy.BeginRequest();
     public void Cancel() => policy.CancelRequest();
