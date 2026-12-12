@@ -33,12 +33,8 @@ public sealed partial class PlayVision
                 Require(decision.Side=="center" && decision.Next=="advance" && decision.Near<.56,
                     "I can’t verify clear ground. Stopped.");
                 Require(walked<16 && checkpoints<4,"Reached the movement limit. Check the distance.");
-                int pulse=lastRate switch
-                {
-                    >=.18=>Math.Min(110,limit),
-                    >=.105=>Math.Min(155,limit),
-                    _=>limit
-                };
+                // Target about 12% growth per pulse, based on observed motion at this sensitivity.
+                int pulse=lastRate<=.12 ? limit : Math.Clamp((int)(limit*.12/lastRate),100,limit);
                 await Step(new(forward.Id,null,pulse),"Moving closer…");
                 var moved=await Observe(true);
                 walked++;

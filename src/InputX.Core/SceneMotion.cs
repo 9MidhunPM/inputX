@@ -8,7 +8,7 @@ public sealed class CameraCalibration
     public const double Center=.032;
     public int Nudge(double offset)
     {
-        if (!double.IsFinite(offset) || Math.Abs(offset)<=Center) return 0;
+        if (!double.IsFinite(offset) || Math.Abs(offset)<=(samples.Count>0 ? Center/4 : Center)) return 0;
         if (samples.Count==0) return Math.Sign(offset)*6;
         double gain=samples.Order().ElementAt(samples.Count/2);
         int step=(int)Math.Floor(Math.Min(.046,Math.Abs(offset)*.8)/gain);

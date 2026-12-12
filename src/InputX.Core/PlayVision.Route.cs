@@ -89,12 +89,14 @@ public sealed partial class PlayVision
                 (Offset>0 && decision.Next=="turn_right" || Offset<0 && decision.Next=="turn_left" ||
                 Math.Abs(Offset)<.065 && decision.Side=="center" && decision.Next=="advance"),
                 "I couldn’t verify a turn. Stopped.");
-            while (!Aligned)
+            // Once calibrated, finish closer to the centre line. A slight initial error
+            // grows under perspective as the player moves towards the subject.
+            while (true)
             {
-                Require(++turns<=14,"Camera limit reached. Stopped.");
                 double previous=Offset;
                 int x=camera.Nudge(previous);
-                Require(x!=0,"Camera calibration unavailable.");
+                if (x==0 && Aligned) return;
+                Require(++turns<=14 && x!=0,"Camera limit reached. Stopped.");
                 await Step(new(null,new(x,0)),x>0 ? "Turning right…" : "Turning left…");
                 var movement=await Observe(false);
                 Require(camera.Accept(x,movement) && Math.Abs(Offset)<Math.Abs(previous)-.0005,
