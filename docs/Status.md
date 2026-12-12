@@ -1,6 +1,6 @@
 # InputX build and evidence log
 
-**Starting state** — Specification package only. Windows application, native input, Luna integration and hardware validation remain to be built by Codex. The HTML lab is a standalone input receiver. Its presence is not evidence of InputX compatibility.
+**Private prototype** — The original handoff contained specifications and an independent receiver. Results below distinguish automated checks, direct observations, operator reports and checks that still need a device. Keep each trial tied to the actual binary.
 
 ## Milestones
 
@@ -9,7 +9,7 @@
 | M0 skeleton | Implemented | 2026-12-12 release build on Windows x64 10.0.26300 with SDK 10.0.405 and Desktop runtime 10.0.16. Locked restore of eight projects succeeded. 27 Core tests passed including 1,000 deterministic sessions. Launched the practice executable and observed one UI activation advance 21 to 22. This was software input to the practice pad only. Physical touch untested. |
 | M1 teaching | Manual editor built | 29 Core tests pass. TeachingTests cover simulated remapping, revoked trust, rehearsal and cross-profile role order. Physical interaction and saved preference restart checks pending. |
 | M2 Windows | Operator smoke passed | First slice 6b5da15 passed 29 Core and 14 Windows tests with no real sends. Operator confirmed the ten-touch receiver trial and Stop on 2026-12-12. Full device checks remain open. |
-| M3 Luna | Adapter checks passed | 25 offline tests of Responses, contracts, privacy and failure handling. No account request. Five projection, frame and masking checks passed. Live discovery untested. |
+| M3 Luna | Live discovery and board smoke passed | 25 offline adapter tests and five projection, frame and masking checks. Two separately approved live requests on the primary target. Hint, remap and full discovery matrix remain open. |
 | M4 alternative inputs | Pending | Switch, speech, silent path and memory |
 | M5 point and step | Pending | Calibration, tracking loss and safe halt |
 | M6 publishing | Pending | SHA-256, clean account and notices |
@@ -27,10 +27,18 @@ Record UTC time, commit, build hash, configuration, processor architecture, OS a
 | Target alias | Controls learned | Local keys | Touch | Stop | Switch | Hint | Point and step | Evidence |
 |---|---|---|---|---|---|---|---|---|
 | Offline lab | Two visible directions reviewed by hand | Operator pass | 10 / 10 operator pass | Operator confirmed disarm | Untested | Untested | Untested | At 05:19 UTC the operator confirmed a separate trial of 10 physical taps, 10 downs, 10 ups, 0 repeats, no leaked pointer events and successful Stop. No timing data. The earlier visible 6-down, 6-up, 1-mouse-down observation at 05:03 has unknown attribution and is excluded. |
-| Primary app | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Pending |
+| Primary app | Live extraction, one page | Untested in game | Untested | Untested | Untested | Untested | Untested | See the visual preview entry below. |
 | Withheld app | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Pending |
 
 Include counts for touch commitments, received downs, received ups, repeats, leaks, misfires, recognition rows, invalidated requests and failures. Include local and model timing separately. Keep the original denominator. Describe what still fails, exact commands used and the next action. Never include a key, recording or personal screenshot.
+
+### Visual preview, 2026-12-12 05:24–05:31 UTC
+
+The operator confirmed a permitted, disposable offline Java single-player session using Lunar Client 26.3 (v2.23.35-2650). This does not verify a stock launcher. Run `& .\artifacts\visual-preview\win-x64\InputX.App.exe`. SHA-256 of InputX.App.dll is `49741C202C969EAD6E5583E3BB33EA8E9F008D3D39A00FAA85AA81FE9A2C6464`. This is a different build from the first Lab smoke.
+
+- Two explicitly authorised local stills of the selected settings window. The first preview was left to configure private account access. One reviewed crop went to GPT-6 Luna through the Responses adapter. All seven visible action and binding pairs matched the observed page before edits. Five were supported, two modifier bindings were left out. This is one hand-selected crop. Ten random layouts, a changed key, a second page, precision on unreadable text and timing remain unmeasured.
+- The draft had advanced with one row when setup resumed. The four remaining rows were re-entered in the local editor from the reviewed results with explicit player approval. Five local rehearsals matched. No second upload of that page.
+- A separate approved request containing five labels and opaque IDs returned all five roles correctly. The PC chose built-in pictures. The operator-approved configuration was reordered for the first trial, saved on this PC and opened disarmed. No title, path, screenshot, binding or credential was included in that second request. Neither request establishes game input delivery.
 
 ## Feature evidence
 
@@ -39,8 +47,8 @@ Update each row independently. Supply an observation, test name, build hash or r
 | ID | Capability | Target | Status | Evidence |
 |---|---|---|---|---|
 | F01 | Natural-language game control | M4 | Untested | Pending |
-| F02 | Automatic keybinding discovery | M3 | Untested | Pending |
-| F03 | AI-generated touchscreen controls | M3 | Untested | Pending |
+| F02 | Automatic keybinding discovery | M3 | Live smoke | 7/7 visible pairs on one reviewed crop. Remap still needed. |
+| F03 | AI-generated touchscreen controls | M3 | Live smoke | 5/5 approved IDs and expected roles in the preview. Reordering and explicit local save observed. |
 | F04 | Touch an object to interact | M4–5 | Untested | Pending |
 | F05 | Context-aware suggestions | M3–4 | Untested | Pending |
 | F06 | Picture-based communication | M1, M4 | Untested | Pending |
