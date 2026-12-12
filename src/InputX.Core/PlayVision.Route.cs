@@ -108,7 +108,7 @@ public sealed partial class PlayVision
             await AlignAxis(new CameraCalibration(),true);
         }
 
-        private async Task AlignAxis(CameraCalibration calibration,bool vertical)
+        private async Task AlignAxis(CameraCalibration calibration,bool vertical,bool singleCorrection=false)
         {
             // Once calibrated, finish closer to the centre line. A slight initial error
             // grows under perspective as the player moves towards the subject.
@@ -127,6 +127,7 @@ public sealed partial class PlayVision
                 Require(calibration.Accept(units,axis) && (!vertical || Math.Abs(Offset)<=.05) &&
                     Math.Abs(vertical ? HeightOffset : Offset)<Math.Abs(previous)-.0005,
                     "Camera didn’t move as expected. Stopped.");
+                if (singleCorrection) return;
             }
         }
 

@@ -53,6 +53,11 @@ public sealed partial class PlayVision
                 bool check=!Aligned || stepsSinceCheck>=4 || growthSinceCheck>=1.58 || moved.Scale>1.2 ||
                     (plan.Box.Bottom>.91 && growthSinceCheck>=1.25);
                 if (!check) continue;
+                // A small, well-tracked drift after calibration needs at most one local nudge.
+                // Recheck the corrected view with Decisions before authorising any more walking.
+                if (!Aligned && camera.Calibrated && Math.Abs(Offset)<=.06 && moved.Inliers>=6 &&
+                    Math.Abs(moved.Y)<=.055 && moved.Scale<=1.2)
+                    await AlignAxis(camera,false,singleCorrection:true);
                 decision=await Decide();
                 stepsSinceCheck=0;
                 growthSinceCheck=1;

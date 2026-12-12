@@ -14,6 +14,7 @@ public sealed class NavigationTests : IFrameSource
     private int walked;
     private bool stuck;
     private bool drift;
+    private double driftPixels=38;
     private bool blocked;
     private string kind="face";
     private string after="none";
@@ -22,6 +23,7 @@ public sealed class NavigationTests : IFrameSource
     private int finishes;
     private int lastFinishFrame;
     private bool cutOnMove;
+    private bool loseOnCorrection;
     private readonly List<GameStep> sent=[];
     private Func<VisualDecision>? response;
     private VisualPlan Current => MotionTests.Subject with
@@ -81,9 +83,9 @@ public sealed class NavigationTests : IFrameSource
             Assert.InRange(Current.Anchor.U,.45,.55);
             walked++;
             if (!stuck) scale*=1.112;
-            if (drift && walked==2) shift+=38;
+            if (drift && walked==2) shift+=driftPixels;
         }
-        if (cutOnMove) seed++;
+        if (cutOnMove || loseOnCorrection && step.Motion!=null && walked>0) seed++;
         return Task.FromResult(true);
     }
     private Task<string> Run(string input="Face the sign") =>
@@ -208,6 +210,34 @@ public sealed class NavigationTests : IFrameSource
         Assert.True(frames>sent.Count);
         if (introduceDrift) Assert.Contains(sent,s=>s.Motion?.X>0);
         Assert.All(sent,step=>Assert.True(step.Motion!=null || step.ActionId=="a_first"));
+    }
+
+    [Fact]
+    public async Task ApproachCanCorrectAfterAnInitialTurnWithoutExhaustingTheImageBudget()
+    {
+        kind="approach";
+        drift=true;
+        driftPixels=25;
+        var result=await Run("Walk to the sign");
+        Assert.Contains("near",result);
+        Assert.InRange(decisions,2,4);
+        Assert.True(walked>=4);
+        int turn=sent.FindIndex(s=>s.ActionId!=null);
+        Assert.True(turn>0);
+        Assert.Contains(sent.Skip(turn),s=>s.Motion?.X>0);
+    }
+
+    [Fact]
+    public async Task LostViewDuringADriftCorrectionNeverResumesForwardTravel()
+    {
+        kind="approach";
+        drift=true;
+        driftPixels=-25;
+        loseOnCorrection=true;
+        Assert.Contains("lost",await Run("Walk to the sign"));
+        Assert.Equal(2,walked);
+        Assert.True(sent.Last().Motion?.X<0);
+        Assert.Equal(2,decisions);
     }
 
     [Fact]

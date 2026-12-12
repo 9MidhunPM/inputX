@@ -6,6 +6,7 @@ public sealed class CameraCalibration
 {
     private readonly Queue<double> samples=[];
     public const double Center=.032;
+    public bool Calibrated=>samples.Count>=2;
     public int Nudge(double offset)
     {
         if (!double.IsFinite(offset) || Math.Abs(offset)<=(samples.Count>0 ? Center/4 : Center)) return 0;
