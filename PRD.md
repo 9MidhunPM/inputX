@@ -6,7 +6,18 @@
 
 **Product decision** — Build one touchscreen and optional voice interface that can learn a game's controls from the screen. The player sets the goal, decides what to do and can stop immediately. GPT-6 Luna helps interpret the screen and the player's request. A small local controller handles the timing of keypresses.
 
-**Status** — Ready for implementation. This document specifies intended behaviour and verification targets. There are no measured game compatibility or accessibility outcomes yet.
+**Current milestone · AI gameplay first, 12 December 2026.** The private prototype now prioritises a natural-language command bar. Preserve the full accessibility requirements below as the longer-term roadmap. [Status](docs/Status.md) distinguishes measured outcomes from targets.
+
+### Immediate demonstration
+
+In a permitted offline Minecraft Java world, start still on flat, open ground with a distinct tree in view. Select the window and review the editable first-person controls. Arm once. Enter “Walk to that tree” in InputX. Locate it visually, face it, approach in short intervals and stop nearby. Repeat from different starting positions and headings with the same executable. Record observed success, failures and uncertainty separately. No title branches, default key map, fixed coordinates, paths or game integration.
+
+1. Ship a small draggable, collapsible dark command bar with a configurable shortcut, active state and visible emergency Stop. Keep typing inside InputX. Return to the selected window after submission and verify foreground before dispatch.
+2. Support direct movement, camera, jump, inventory and Stop by text. Resolve actions through the approved local profile. Use a bounded press when a paired tap is too brief.
+3. Use GPT-6 Luna Responses for structured intent, visible target identification, normalised location and a short semantic plan. Use GPT-6 Luna Decisions for bounded checks of visibility, direction, obstruction, approach and stopping. Keep the fast tracking loop on this PC.
+4. Align the camera, then approach a visible goal. Recheck after each movement. Correct drift, detect blocked movement and stop on uncertainty. Add a constrained follow-up such as interacting only after this works.
+
+For this workflow, explicit session arming and submitting a command authorise its limited sequence without per-step prompts. Explain and obtain separate permission for selected-window capture and bounded cloud observations. Apply action and command deadlines. Revoke on Stop, unexpected focus change, unsupported view or stale context. No raw key from AI. The earlier per-step experiment still describes the accessibility rail. Defer additional touch, speech, onboarding and dashboard work during this milestone.
 
 ## 1. What the player experiences
 

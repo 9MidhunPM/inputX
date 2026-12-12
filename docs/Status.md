@@ -27,7 +27,7 @@ Record UTC time, commit, build hash, configuration, processor architecture, OS a
 | Target alias | Controls learned | Local keys | Touch | Stop | Switch | Hint | Point and step | Evidence |
 |---|---|---|---|---|---|---|---|---|
 | Offline lab | Two visible directions reviewed by hand | Operator pass | 10 / 10 operator pass | Operator confirmed disarm | Untested | Untested | Untested | At 05:19 UTC the operator confirmed a separate trial of 10 physical taps, 10 downs, 10 ups, 0 repeats, no leaked pointer events and successful Stop. No timing data. The earlier visible 6-down, 6-up, 1-mouse-down observation at 05:03 has unknown attribution and is excluded. |
-| Primary app | Live extraction, one page | Untested in game | Untested | Untested | Untested | Untested | Untested | See the visual preview entry below. |
+| Primary app | Live extraction, one page | First paired tap failed | One operator trial | Untested in game | Untested | Untested | Untested | See the visual preview entry below. |
 | Withheld app | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Pending |
 
 Include counts for touch commitments, received downs, received ups, repeats, leaks, misfires, recognition rows, invalidated requests and failures. Include local and model timing separately. Keep the original denominator. Describe what still fails, exact commands used and the next action. Never include a key, recording or personal screenshot.
@@ -39,6 +39,8 @@ The operator confirmed a permitted, disposable offline Java single-player sessio
 - Two explicitly authorised local stills of the selected settings window. The first preview was left to configure private account access. One reviewed crop went to GPT-6 Luna through the Responses adapter. All seven visible action and binding pairs matched the observed page before edits. Five were supported, two modifier bindings were left out. This is one hand-selected crop. Ten random layouts, a changed key, a second page, precision on unreadable text and timing remain unmeasured.
 - The draft had advanced with one row when setup resumed. The four remaining rows were re-entered in the local editor from the reviewed results with explicit player approval. Five local rehearsals matched. No second upload of that page.
 - A separate approved request containing five labels and opaque IDs returned all five roles correctly. The PC chose built-in pictures. The operator-approved configuration was reordered for the first trial, saved on this PC and opened disarmed. No title, path, screenshot, binding or credential was included in that second request. Neither request establishes game input delivery.
+
+At 05:33 UTC the operator reported “Sent” with **no jump** after one physical touch. This is a failed gameplay trial. The proposed 200 ms follow-up was not run before the shift to text commands. Neither a timing explanation nor compatibility has been established.
 
 ## Feature evidence
 
