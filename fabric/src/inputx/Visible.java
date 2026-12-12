@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Predicate;
@@ -103,7 +104,11 @@ final class Visible {
                 || e.getBoundingBox().clip(from,surface).isPresent())).isEmpty();
     }
 
-    record Match(double angle, double distance, double baseDistance, JsonObject data) {}
+    record Match(double angle, double distance, double baseDistance, JsonObject data) {
+        String trunk() {
+            return data.has("id") ? data.get("id").getAsString() : "";
+        }
+    }
     private final ArrayList<Match> matches = new ArrayList<>();
 
     void add(JsonObject data, Vec3 target) {
@@ -124,12 +129,20 @@ final class Visible {
     static JsonArray results(List<Match> matches) {
         var centered = Comparator.comparingDouble(Match::angle).thenComparingDouble(Match::distance);
         if (matches.size() > 160) {
-            // Reserve room for the nearest trunks and ties before enforcing
-            // the IPC cap. Landmarks have no base distance, so only angle matters.
-            double nearest = matches.stream().mapToDouble(Match::baseDistance).min().orElseThrow();
-            matches.sort(Comparator.comparingDouble((Match m) ->
-                    m.baseDistance <= nearest+.05 ? m.baseDistance : Double.POSITIVE_INFINITY)
-                    .thenComparing(centered));
+            // A dense stand of oak must not evict the only birch. Preserve
+            // the nearest trunks, their ties and the best aim for each log ID.
+            // Landmarks lack a finite base distance and retain angle ordering.
+            var nearest = new HashMap<String,Double>();
+            var aimed = new HashMap<String,Match>();
+            for (var m : matches) {
+                if (!Double.isFinite(m.baseDistance)) continue;
+                nearest.merge(m.trunk(),m.baseDistance,Math::min);
+                aimed.merge(m.trunk(),m,(a,b) -> centered.compare(a,b) <= 0 ? a : b);
+            }
+            matches.sort(Comparator.comparingDouble((Match m) -> {
+                if (m.baseDistance <= nearest.getOrDefault(m.trunk(),-1.)+.05) return m.baseDistance;
+                return m == aimed.get(m.trunk()) ? Double.MAX_VALUE : Double.POSITIVE_INFINITY;
+            }).thenComparing(centered));
             matches = matches.subList(0,160);
         }
         matches.sort(centered);

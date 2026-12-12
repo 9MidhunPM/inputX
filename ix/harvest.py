@@ -210,7 +210,7 @@ def _beneath(session, bridge, tree):
     raise Fault("I couldn't reach the rest of the trunk")
 
 
-def collect(session, bridge, axe=False, selector=""):
+def collect(session, bridge, axe=False, selector="", species=""):
     """Take at most six contiguous logs from a single natural tree."""
     session.progress("Checking the trunk and your inventory", "Scanning")
     start = bridge.read("trees")
@@ -219,7 +219,7 @@ def collect(session, bridge, axe=False, selector=""):
         raise Fault("Collect logs in Survival with the updated InputX mod")
     if not start["grounded"]:
         raise Fault("Stand on the ground in Survival to collect logs")
-    tree = _plan_tree(session, start, selector=selector, harvesting=True)
+    tree = _plan_tree(session, start, selector=selector, species=species, harvesting=True)
     x,y,z = _point(tree)
     name = tree["id"]
     total = min(6, tree["height"])

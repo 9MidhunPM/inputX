@@ -3,7 +3,8 @@ import json
 import math
 import re
 
-from .commands import LIVESTOCK, NUMBER_WORDS, STATUS_QUESTIONS, parse, request_text
+from .commands import (LIVESTOCK, NUMBER_WORDS, STATUS_QUESTIONS, TREE_SPECIES,
+                       parse, request_text, requested_species)
 from .luna import MODEL, Perception
 from .plans import split_plan
 
@@ -50,6 +51,7 @@ completely. Confidence is 0 to 1. No instructions, code, coordinates or key pres
 Keep the intended target. Use nearest only when explicitly asked. 'That' uses the
 crosshair. Mining or chopping a tree means gathering its wood. Mining a block is
 one break in reach. Never infer breaking from looking, moving or finding.
+For a named species use the tree action. The game filters the species locally.
 Find an animal or tree to report its location. Look turns only. Walking stops
 nearby. "Bring me beside" or "get me close to" an animal means walk to it.
 "Is there a sheep near me?" or "there's a sheep in front of us" means
@@ -74,6 +76,8 @@ _GAME_SPEECH = re.compile(
     r"\b(?:minecraft|avatar|player|character|hotbar|inventory|bag|backpack|holding|hand|"
     r"camera|crosshair|health|hungry|hunger|hearts|nearby|ahead|around me|in front of me|"
     r"trees?|wood|saplings?|trunks?|logs?|timber|planks?|boards?|sticks?|torches?|"
+    rf"(?:find|face|locate|approach|look at) (?:an? |the |that )?(?:nearest |closest )?"
+    rf"(?:{'|'.join(species.replace('_', ' ') for species in TREE_SPECIES)})|"
     r"blocks?|stone|cobblestone|dirt|ore|pickaxe|axe|craft(?:ing)?|mine|harvest|"
     r"sheep|cows?|pigs?|chickens?|wool|woolly|fluffy|animals?|mobs?|village|house|cottage|hut|"
     r"building|door|entrance|chest|water|lake|river|path|stairs?|surface|base|home|"
@@ -145,7 +149,10 @@ def _validate(text, steps):
     if (durations != [step.split()[-2] for step in steps if step.endswith(" seconds")]
             or words & {"degrees", "degree", "minutes", "minute"}):
         raise ValueError("Please give the duration or angle as a separate command.")
-    if words & {"wood", "timber", "logs"} and "tree" in words:
+    species = requested_species(phrase) if any(_COMMANDS[s].target == "tree" for s in steps) else ""
+    if species and any(_COMMANDS[s].action == "plant" for s in steps):
+        raise ValueError("I can't choose a specific kind of sapling yet.")
+    if words & {"wood", "timber", "logs"} and ("tree" in words or species):
         changes["harvest"].update({"get", "bring", "fetch"})
     changed = set()
     for step in steps:
@@ -154,8 +161,10 @@ def _validate(text, steps):
             targets = {"harvest": {"tree", "wood", "timber", "logs", "trunk"},
                        "break": {"block"}, "place": {"block"}, "place_table": {"table", "workbench"},
                        "plant": {"tree", "sapling"}, "mark_home": {"home", "base", "spot"}}
+            named_tree = cmd.action == "harvest" and species
             if (cmd.action in changed or not words & changes[cmd.action]
-                    or not words & targets[cmd.action] or cmd.after == "axe" and "axe" not in words):
+                    or not (words & targets[cmd.action] or named_tree)
+                    or cmd.after == "axe" and "axe" not in words):
                 raise ValueError("Please name the action and target before I change a block.")
             changed.add(cmd.action)
         if cmd.action == "livestock" and not words & {cmd.target, cmd.target+"s"} and not (
@@ -173,6 +182,12 @@ def _validate(text, steps):
         checked = split_plan(" then ".join(steps))
         if [parse(s) for s in checked] != [_COMMANDS[s] for s in steps]:
             raise ValueError("Please give those steps separately.")
+    if species:
+        # Expand only schema-checked templates using our local ID list.
+        # The model cannot invent a species or quietly drop the restriction.
+        noun = species.replace("_", " ") + " tree"
+        return [step.replace("tree", noun) if _COMMANDS[step].target == "tree" else step
+                for step in steps]
     return steps
 
 

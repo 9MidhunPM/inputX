@@ -15,6 +15,7 @@ class Command:
     after: str = ""
     degrees: float = 0
     selector: str = ""
+    species: str = ""
 
 
 _HOUSE = r"(?:the|that|this|a) house"
@@ -57,21 +58,53 @@ _QUARRY = re.compile(
     rf"(?:at ?least )?({_COUNT}) (?:(?:pieces|blocks) of )?cobble ?stone|"
     rf"cobble ?stone,? (?:at ?least )?({_COUNT})(?: of it)?)")
 
+# Match the natural log IDs observed by the 26.4 companion. In particular
+# oak, dark oak and pale oak must never match each other by suffix.
+TREE_SPECIES = ("oak", "birch", "spruce", "jungle", "acacia", "dark_oak",
+                "mangrove", "cherry", "pale_oak", "poplar")
+_TREE_NAMES = "|".join(name.replace("_", " ") for name in TREE_SPECIES)
+
+
+def tree_species(log_id):
+    if not isinstance(log_id, str) or not log_id.endswith("_log"):
+        return ""
+    species = log_id.removeprefix("minecraft:").removesuffix("_log")
+    return species if species in TREE_SPECIES else ""
+
+
+def requested_species(phrase):
+    """Keep explicit species constraints through free-form interpretation."""
+    names = set(re.findall(rf"\b(?:{_TREE_NAMES})\b", phrase.casefold().replace("-", " ")))
+    if len(names) > 1:
+        raise ValueError("Choose one kind of tree at a time.")
+    return next(iter(names), "").replace(" ", "_")
+
+
 # A target reference is independent of the action. Keep the selector
 # through a plan instead of treating "nearest" as another filler word.
-_TREE = (r"(?:(?:a|that|this|the) )?(?:(?P<near>closest|nearest) )?(?:visible )?tree"
+_TREE = (r"(?:(?:an?|that|this|the) )?(?:(?P<near>closest|nearest) )?(?:visible )?"
+         rf"(?:(?P<species>{_TREE_NAMES})(?: tree)?|tree)"
          r"(?: (?:(?P<relative>(?:(?:that|which) is )?(?:closest|nearest)(?: to (?:me|us))?)"
          r"|(?:right )?(?:in front of me|over there|ahead|here)|(?:that )?i(?: am|'m) (?:looking|pointing) at))?")
 _WOOD = r"(?:get|bring|gather|collect|harvest|mine|chop)(?: me)? (?:(?:some|more|the) )?(?:wood|logs)"
 _AXE = r"(?: (?:with|using) (?:that|this|the|my|an?) axe)?"
+_SPECIFIC_WOOD = re.compile(
+    rf"(?:get|bring|gather|collect|harvest|mine|chop)(?: me)? (?:(?:some|more|the) )?"
+    rf"(?P<species>{_TREE_NAMES}) (?:wood|logs)(?P<axe>{_AXE})")
 _HARVEST = re.compile(
     rf"(?P<verb>mine|harvest|break|fell|(?:cut|chop)(?: down)?|{_WOOD} from) {_TREE}"
     rf"(?P<down> down)?(?P<axe>{_AXE})(?: now| for me)?")
-_TREE_GOAL = re.compile(rf"(?P<verb>{_APPROACH}|(?P<find>find|locate|show me)|"
+_TREE_GOAL = re.compile(rf"(?P<verb>{_APPROACH}|bring me to|head (?:over )?to|walk me to|"
+                        rf"(?P<find>find(?: me)?|locate|show me|where is|where's)|"
                         rf"(?P<face>look at|look towards?|turn towards?|face|aim at)) {_TREE}")
 
 
 def _tree_command(text):
+    text = re.sub(r"\b(dark|pale)-oak\b", r"\1 oak", text)
+    wood = _SPECIFIC_WOOD.fullmatch(text)
+    if wood:
+        return Command("harvest", target="tree", after="axe" if wood["axe"] else "",
+                       species=wood["species"].replace(" ", "_"))
     match = _HARVEST.fullmatch(text)
     if match:
         if match["down"] and match["verb"] not in {"cut", "chop", "break"}:
@@ -83,7 +116,8 @@ def _tree_command(text):
             return None
         action = "face" if match["face"] else "find" if match["find"] else "approach"
     return Command(action, target="tree", after="axe" if action == "harvest" and match["axe"] else "",
-                   selector="nearest" if match["near"] or match["relative"] else "")
+                   selector="nearest" if match["near"] or match["relative"] else "",
+                   species=(match["species"] or "").replace(" ", "_"))
 
 
 def _survival(text: str) -> Command | None:
@@ -236,8 +270,14 @@ def parse(text: str) -> Command:
         if walk[2]:
             return Command("strafe_" + walk[2], duration)
         return Command("back" if walk[1].startswith("back") else "forward", duration)
-    if re.fullmatch(rf"(?:{_APPROACH}|stop near) (?:the |that |this )?tree and look up", text):
-        return Command("approach", target="tree", after="up")
+    if text.endswith(" and look up"):
+        toward = text.removesuffix(" and look up")
+        if toward.startswith("stop near "):
+            toward = "walk to " + toward.removeprefix("stop near ")
+        tree = _tree_command(toward)
+        if tree and tree.action == "approach":
+            return Command("approach", target="tree", after="up",
+                           selector=tree.selector, species=tree.species)
     if re.fullmatch(rf"{_APPROACH} (?:the |that |this )?door and open it", text):
         return Command("approach", target="door", after="open")
     if re.fullmatch(r"follow (?:the |this |that )?(?:visible )?path", text):

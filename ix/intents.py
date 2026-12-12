@@ -3,7 +3,7 @@ from dataclasses import replace
 import math
 import re
 
-from .commands import Command, parse, request_text
+from .commands import Command, parse, request_text, requested_species
 from .luna import MODEL, Perception
 
 
@@ -82,7 +82,13 @@ def _ground(text):
         return None
     middle = prefix[verb.end():].split()
     words = set(middle)
-    if not words <= _MIDDLE:
+    tree_words = set()
+    if noun == "tree":
+        try:
+            tree_words = set(requested_species(phrase).replace("_", " ").split())
+        except ValueError:
+            return None
+    if not words <= _MIDDLE | tree_words:
         return None
     entering = (bool(words & {"inside", "into"}) or action == "enter"
                 or action == "approach" and "in" in words and "front" not in words)
@@ -152,6 +158,7 @@ def resolve(session, image, text: str) -> Command:
     if not _confirmed(data, expected, set(commands) | {_OTHER}):
         raise ValueError("I couldn't confirm which navigation action you meant")
     command = commands[expected]
-    if noun == "tree" and set(phrase.split()) & {"nearest", "closest"}:
-        return replace(command, selector="nearest")
+    if noun == "tree":
+        nearest = set(phrase.split()) & {"nearest", "closest"}
+        return replace(command, selector="nearest" if nearest else "", species=requested_species(phrase))
     return command

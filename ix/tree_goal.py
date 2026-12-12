@@ -1,6 +1,7 @@
 """Track one visible tree by its base, even when only the crown is visible."""
 import math
 
+from .commands import TREE_SPECIES, tree_species
 from .desktop import Fault
 from .glide import glide
 from .luna import Target
@@ -39,17 +40,23 @@ def _hit(tree, hit):
             and tree["y"] <= hit["y"] < tree["y"] + tree["height"]) or _matches_crown(tree, hit)
 
 
-def _select(view, pin=None, *, harvesting=False, selector=""):
+def _select(view, pin=None, *, harvesting=False, selector="", species=""):
     """Keep a pinned tree. Otherwise use the requested selection rule once."""
     if selector not in {"", "nearest"}:
         raise Fault("Unknown tree selection")
+    if species != "" and species not in TREE_SPECIES:
+        raise Fault("Unknown tree species")
     candidates = view["trees"]
+    if species:
+        candidates = [t for t in candidates if tree_species(t.get("id")) == species]
     if pin:
         for t in candidates:
             if pin == ("tree", (t["x"], t["y"], t["z"])):
                 return t
         raise Fault("The selected tree changed between steps")
     if not candidates:
+        if species:
+            raise Fault(f"I can't see any {species.replace('_', ' ')} trees. Try another view.")
         raise Fault("I can't see a tree in the loaded view. Aim at its trunk or leaves")
     hit = view.get("hit")
     if selector == "nearest":
@@ -109,8 +116,8 @@ def _identity(tree):
     return tree["x"], tree["y"], tree["z"], tree["height"], tree.get("id")
 
 
-def _plan_tree(session, view, *, selector="", harvesting=False):
-    tree = _select(view, session.plan_target, selector=selector, harvesting=harvesting)
+def _plan_tree(session, view, *, selector="", species="", harvesting=False):
+    tree = _select(view, session.plan_target, selector=selector, species=species, harvesting=harvesting)
     identity = _identity(tree)
     signature = (view["world"], identity)
     previous = getattr(session, "tree_signature", None)
@@ -196,17 +203,20 @@ def perform(session, bridge, cmd, image, debug):
             or cmd.after and (cmd.action != "approach" or cmd.after != "up")):
         raise Fault("Unsupported tree command")
     selector = cmd.selector
-    session.progress("Finding the nearest tree" if selector == "nearest" else "Finding the tree", "Scanning")
+    label = (cmd.species.replace("_", " ") + " tree").strip()
+    session.progress(("Finding the nearest " if selector == "nearest" else "Finding the ") + label, "Scanning")
     view = bridge.read("trees")
     routed = getattr(bridge, "supports_routes", False) is True
-    tree = _plan_tree(session, view, selector=selector) if routed else _select(view, selector=selector)
+    tree = (_plan_tree(session, view, selector=selector, species=cmd.species) if routed
+            else _select(view, selector=selector, species=cmd.species))
     identity = _identity(tree)
+    label = (tree_species(tree.get("id")).replace("_", " ") + " tree").strip()
     if debug or cmd.action == "find":
         target = _projection(view, tree, image.size, session.profile.fov)
         preview(image, target, "tree")
         if cmd.action == "find":
             x, y = map(round, target.aim)
-            session.report(f"Tree at ({x}, {y})   ·   {_distance(view,tree):.1f} blocks away")
+            session.report(f"{label.capitalize()} at ({x}, {y})   ·   {_distance(view,tree):.1f} blocks away")
             return
 
     def observe():
@@ -248,7 +258,8 @@ def perform(session, bridge, cmd, image, debug):
         if _angle(view, tree) > .8 or hit and not (
                 hit["x"] == tree["x"] and hit["z"] == tree["z"]
                 and tree["y"] <= hit["y"] < tree["y"]+tree["height"]
-                and hit["id"].endswith(("_log", "_stem", "_wood", "_hyphae"))):
+                and hit["id"].endswith(("_log", "_stem", "_wood", "_hyphae"))
+                and (not tree.get("id") or hit["id"] == tree["id"])):
             raise Fault("I couldn't confirm the tree at the crosshair")
 
     def clearance():
@@ -259,6 +270,8 @@ def perform(session, bridge, cmd, image, debug):
         from .travel import approach
         view = approach(session, bridge, tree, "tree", clearance())
         tree = dict(view["focus"], height=tree["height"])
+        if _identity(tree) != identity:
+            raise Fault("The selected tree changed during the approach")
         verify_bark()
         if debug:
             frame = world(session)
@@ -266,15 +279,15 @@ def perform(session, bridge, cmd, image, debug):
         if cmd.after == "up":
             session.progress("Looking up at the tree", "Aiming")
             bridge.rotate(view["yaw"], max(-89., view["pitch"] - session.profile.look))
-            session.report("Stopped near the tree and looked up")
+            session.report(f"Stopped near the {label} and looked up")
         else:
-            session.report("Stopped near the tree")
+            session.report(f"Stopped near the {label}")
         return
     align()
     if cmd.action == "face":
         if routed:
             verify_bark()
-        session.report("Facing the tree")
+        session.report(f"Facing the {label}")
         return
 
     def verify():
@@ -315,9 +328,9 @@ def perform(session, bridge, cmd, image, debug):
                 observe()
                 if view["pitch"] >= pitch - .5:
                     raise Fault("I couldn't confirm the upward look")
-                session.report("Stopped near the tree and looked up")
+                session.report(f"Stopped near the {label} and looked up")
             else:
-                session.report("Stopped near the tree" if step else "Already near the tree")
+                session.report(("Stopped near the " if step else "Already near the ") + label)
             return
         dx, dz, offset = _stride(view, tree, stop, image.size, session.profile.fov)
         displayed = distance

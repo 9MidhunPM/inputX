@@ -67,6 +67,23 @@ public final class VisibleTest implements BlockGetter {
         }
     }
 
+    private void mixedForest() {
+        var matches = new ArrayList<Visible.Match>();
+        for (int i = 0; i < 200; i++) {
+            var data = new JsonObject();
+            data.addProperty("index",i);
+            data.addProperty("id", i < 196 ? "oak_log" : "dark_oak_log");
+            double distance = i == 196 ? 35 : i == 197 ? 24 : i == 198 ? 18.02 : i == 199 ? 18 : 1+i*.1;
+            matches.add(new Visible.Match(i,100,distance,data));
+        }
+        var trees = Visible.results(matches);
+        check(trees.size() == 160,"Bound mixed forest");
+        check(trees.get(0).getAsJsonObject().get("index").getAsInt() == 0,"Closest oak");
+        check(trees.get(157).getAsJsonObject().get("index").getAsInt() == 196,"Most centered dark oak");
+        check(trees.get(158).getAsJsonObject().get("index").getAsInt() == 198,"Dark oak near tie");
+        check(trees.get(159).getAsJsonObject().get("index").getAsInt() == 199,"Nearest dark oak");
+    }
+
     private void ridge() {
         blocks.clear();
         Vec3 from = new Vec3(355.501,65.62,346.308);
@@ -149,6 +166,7 @@ public final class VisibleTest implements BlockGetter {
         test.test();
         test.ridge();
         test.crowded();
+        test.mixedForest();
         System.out.println("InputX visible tree checks passed (" + test.checks + ")");
     }
 }

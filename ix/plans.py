@@ -24,8 +24,13 @@ def _resolve(phrase: str, previous: Command | None) -> str:
     if phrase == "pick it up" and previous.action == "harvest":
         return "pick up the wood"
     if previous.target == "tree" and previous.action in {"find", "face", "approach"}:
-        if phrase in {"mine it", "chop it", "chop it down", "cut it down", "harvest it", "break it"}:
-            return "mine that tree"
+        noun = ("that " + previous.species.replace("_", " ") + " tree"
+                if previous.species else "that tree")
+        if re.fullmatch(r"(?:mine|chop|cut|harvest|break) it(?: down)?(?: (?:with|using) (?:my|an?|the) axe)?",
+                        phrase):
+            return phrase.replace(" it", " " + noun, 1)
+        if _REFERENCE.fullmatch(phrase):
+            return phrase.removesuffix("it") + noun
     if previous.action == "livestock" and _REFERENCE.fullmatch(phrase):
         return phrase.removesuffix("it") + "that " + previous.target
     if (previous.action in {"find", "face", "approach"} and not previous.after
@@ -120,9 +125,12 @@ def split_plan(text: str) -> list[str]:
                 steps[-1] = combined
                 previous = joined
                 continue
-        if reference.endswith(" it") or reference == "pick it up":
+        if "it" in reference.split():
             part = _resolve(reference, previous)
         command = parse(part)
+        if (previous and command.species and previous.species
+                and previous.species != command.species):
+            raise ValueError("Choose one kind of tree per sequence.")
         if command.action == "animal":
             raise ValueError("Animal commands must be given separately")
         if command.action == "stop":
