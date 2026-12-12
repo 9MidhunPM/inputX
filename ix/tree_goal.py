@@ -1,0 +1,227 @@
+"""Use visible, ray-tested trunks from the local Minecraft companion."""
+import math
+
+from .desktop import Fault
+from .glide import glide
+from .luna import Target
+from .pointer import turn
+from .screen import world
+from .vision import preview
+
+
+def _center(tree):
+    return tree["x"] + .5, tree["aim"], tree["z"] + .5
+
+
+def _camera(view, point):
+    """Position relative to the camera in Minecraft's right, up, forward axes."""
+    x, y, z = point
+    x, y, z = x-view["x"], y-view["eye"], z-view["z"]
+    yaw, pitch = math.radians(view["yaw"]), math.radians(view["pitch"])
+    forward = z*math.cos(yaw) - x*math.sin(yaw)
+    return (-x*math.cos(yaw) - z*math.sin(yaw),
+            y*math.cos(pitch) + forward*math.sin(pitch),
+            forward*math.cos(pitch) - y*math.sin(pitch))
+
+
+def _angle(view, tree):
+    right, up, depth = _camera(view, _center(tree))
+    return math.degrees(math.atan2(math.hypot(right, up), depth))
+
+
+def _select(view):
+    """Trust a direct hit first. Reject competing trees near the crosshair."""
+    candidates = view["trees"]
+    if not candidates:
+        raise Fault("I need to see a tree with some trunk showing")
+    hit = view.get("hit")
+    if hit:
+        for t in candidates:
+            if (hit["x"] == t["x"] and hit["z"] == t["z"]
+                    and t["y"] <= hit["y"] < t["y"] + t["height"]):
+                return t
+    ranked = sorted(candidates, key=lambda t: _angle(view, t))
+    first = _angle(view, ranked[0])
+    if len(ranked) > 1 and _angle(view, ranked[1]) - first < max(2, .2*first):
+        raise Fault("Two trees look possible. Aim closer to the one you want")
+    return ranked[0]
+
+
+def _projection(view, tree, size, fov):
+    """Project a short section of trunk around the actual visible aim point."""
+    w, h = size
+    focal = h / (2 * math.tan(math.radians(fov/2)))
+
+    def pixel(point):
+        right, up, depth = _camera(view, point)
+        depth = max(.001, depth)
+        return (min(w-1, max(0, w/2 + right*focal/depth)),
+                min(h-1, max(0, h/2 - up*focal/depth)))
+
+    x, y, z = _center(tree)
+    bottom = tree["y"]
+    top = min(bottom+tree["height"], y+.35)
+    xs, ys = zip(*(pixel((x+dx, height, z+dz))
+                   for dx in (-.5, .5) for dz in (-.5, .5) for height in (bottom, top)))
+    return Target((min(xs), min(ys), max(xs), max(ys)), pixel((x, y, z)), pixel((x, bottom, z)))
+
+
+def _check_lane(view, dx, dz):
+    """Check the player's full footprint along the next stride and coast."""
+    if view["flying"] or not view["grounded"]:
+        raise Fault("Stand on solid ground before walking to a tree")
+    distance = math.hypot(dx, dz)
+    # 0.30 block player radius, with enough margin to cover the gaps between
+    # samples. The extra quarter block accounts for coasting after release.
+    count = math.ceil((distance+.25)/.09)
+    cells = set()
+    for i in range(count+1):
+        fraction = i * (distance+.25) / (count * distance)
+        x, z = view["x"] + dx*fraction, view["z"] + dz*fraction
+        for a in (math.floor(x-.35), math.floor(x+.35)):
+            for b in (math.floor(z-.35), math.floor(z+.35)):
+                cells.add((a-view["x0"], b-view["z0"]))
+    for col, row in cells:
+        if not (0 <= row < len(view["terrain"]) and 0 <= col < len(view["terrain"][row])):
+            raise Fault("The ground ahead is out of view")
+        floor = view["heights"][row][col]
+        if (view["terrain"][row][col] not in {".", "i"} or floor is None
+                or not abs(floor - view["y"]) <= .125):
+            raise Fault("The route to the tree is blocked or uneven")
+
+
+def _distance(view, tree):
+    x, _, z = _center(tree)
+    return math.hypot(x-view["x"], z-view["z"])
+
+
+def _stride(view, tree, stop, size, fov):
+    """Choose a clear next segment that keeps the same trunk in sight."""
+    distance = _distance(view, tree)
+    length = min(1.3, distance-stop+.15)
+    half = math.atan(math.tan(math.radians(fov*.5))*size[0]/size[1])
+    x,_,z = _center(tree)
+    angle = math.atan2(x-view["x"],z-view["z"])
+    options = [0] + [sign*a for a in range(6,43,6) for sign in (1,-1)]
+    for offset in options:
+        # Parallax during this stride can shift the tree further off-center.
+        delta = math.radians(offset)
+        error = math.atan2(distance*abs(math.sin(delta)),distance*math.cos(delta)-length)
+        if error > half - .08:
+            continue
+        dx, dz = math.sin(angle+delta)*length, math.cos(angle+delta)*length
+        try:
+            _check_lane(view,dx,dz)
+        except Fault:
+            continue
+        return dx, dz, offset
+    raise Fault("The route to the tree is blocked or uneven")
+
+
+def perform(session, bridge, cmd, image, debug):
+    if (cmd.target != "tree" or cmd.action not in {"face", "find", "approach"}
+            or cmd.after and (cmd.action != "approach" or cmd.after != "up")):
+        raise Fault("Unsupported tree command")
+    session.progress("Finding the tree", "Vision")
+    view = bridge.read("trees")
+    tree = _select(view)
+    identity = tuple(tree[k] for k in ("x", "y", "z", "height"))
+    if debug or cmd.action == "find":
+        target = _projection(view, tree, image.size, session.profile.fov)
+        preview(image, target, "tree")
+        if cmd.action == "find":
+            x, y = map(round, target.aim)
+            session.report(f"Tree at ({x}, {y})   ·   {_distance(view,tree):.1f} blocks away")
+            return
+
+    def observe():
+        nonlocal view, tree
+        updated = bridge.read("trees")
+        if updated["world"] != view["world"] or updated["tick"] <= view["tick"]:
+            raise Fault("The world changed or the tree observation expired")
+        view = updated
+        for candidate in view["trees"]:
+            if tuple(candidate[k] for k in ("x", "y", "z", "height")) == identity:
+                tree = candidate
+                return
+        raise Fault("I lost sight of that tree")
+
+    def align():
+        if _angle(view, tree) > .4:
+            session.progress("Looking at the tree", "Aiming")
+            bridge.face(*_center(tree))
+            observe()
+        if _angle(view, tree) > .7:
+            raise Fault("I couldn't confirm the tree at the crosshair")
+
+    align()
+    if cmd.action == "face":
+        session.report("Facing the tree")
+        return
+
+    def clearance():
+        # Stop outside low foliage before it obscures the trunk.
+        return 5.25 if tree["aim"] - tree["y"] < 1.25 else 3.25
+
+    def verify():
+        nonlocal displayed
+        observe()
+        distance = _distance(view, tree)
+        left = distance - clearance()
+        if left <= 0:
+            return view, False
+        if displayed - distance >= 1.5:
+            session.progress(f"Toward the tree   ·   {distance:.1f} blocks away", "Walking")
+            displayed = distance
+        yaw = math.radians(view["yaw"])
+        lookahead = min(1.3, max(.7, left+.15))
+        try:
+            # Check the player's actual heading, including any detour, well
+            # beyond the compositor's release deadline and stopping distance.
+            _check_lane(view, -lookahead*math.sin(yaw), lookahead*math.cos(yaw))
+        except Fault:
+            # Release before the planner chooses an alternate heading.
+            return view, False
+        return view, True
+
+    stalls = 0
+    for step in range(40):
+        session.check()
+        distance = _distance(view, tree)
+        stop = clearance()
+        if distance <= stop:
+            align()
+            if debug:
+                frame = world(session)
+                preview(frame, _projection(view, tree, frame.size, session.profile.fov), "tree")
+            if cmd.after == "up":
+                session.progress("Looking up at the tree", "Aiming")
+                pitch = view["pitch"]
+                turn(session, "up")
+                observe()
+                if view["pitch"] >= pitch - .5:
+                    raise Fault("I couldn't confirm the upward look")
+                session.report("Stopped near the tree and looked up")
+            else:
+                session.report("Stopped near the tree" if step else "Already near the tree")
+            return
+        dx, dz, offset = _stride(view, tree, stop, image.size, session.profile.fov)
+        displayed = distance
+        if offset:
+            session.progress("Going around an obstacle", "Walking")
+            print(f"Clear detour {offset:+d} degrees", flush=True)
+        else:
+            session.progress(f"Toward the tree   ·   {distance:.1f} blocks away", "Walking")
+        if hasattr(bridge, "rotate") and math.hypot(dx,dz) > .65:
+            if not offset:
+                scale = (distance-stop+.15) / math.hypot(dx,dz)
+                dx, dz = dx*scale, dz*scale
+            glide(bridge, view["x"]+dx, view["z"]+dz, verify)
+        else:
+            bridge.walk_to(view["x"]+dx, view["z"]+dz)
+            observe()
+        progress = distance - _distance(view, tree)
+        stalls = stalls + 1 if progress < .05 else 0
+        if stalls >= 2 or progress < -.1:
+            raise Fault("I couldn't move closer to the tree")
+    raise Fault("Tree approach exceeded its movement limit")

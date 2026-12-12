@@ -1,0 +1,146 @@
+"""Offline fixtures for the local tree controller. No game, microphone or API."""
+from copy import deepcopy
+import math
+import unittest
+from unittest.mock import Mock, patch
+
+from ix.commands import parse
+from ix.desktop import Fault
+from ix.tree_goal import _check_lane, _projection, _select, perform
+
+
+def trunk(x=0, z=13, aim=1.5):
+    return dict(x=x, y=0, z=z, height=5, aim=aim)
+
+
+class Scene:
+    def __init__(self, tree):
+        self.view = dict(x=.5, y=0, z=.5, eye=1.62, yaw=0, pitch=0, world=2, tick=5,
+                         grounded=True, flying=False, trees=[tree], hit=None)
+        self.after = lambda view: None
+        self.actions = []
+        self.reads = 0
+        self.advance = 1
+
+    def read(self, query):
+        assert query == "trees"
+        self.reads += 1
+        view = deepcopy(self.view)
+        view.update(x0=math.floor(view["x"])-10, z0=math.floor(view["z"])-10,
+                    terrain=["."*21 for _ in range(21)],
+                    heights=[[0]*21 for _ in range(21)])
+        if self.actions:
+            self.after(view)
+        return view
+
+    def face(self, x, y, z):
+        self.actions.append("face")
+        v = self.view
+        v["yaw"] = math.degrees(math.atan2(v["x"]-x, z-v["z"]))
+        v["pitch"] = math.degrees(math.atan2(v["eye"]-y, math.hypot(v["x"]-x, z-v["z"])))
+        v["tick"] += 4
+
+    def walk_to(self, x, z):
+        self.actions.append("walk")
+        v = self.view
+        assert math.hypot(x-v["x"], z-v["z"]) <= 1.301
+        v["x"] += (x-v["x"]) * self.advance
+        v["z"] += (z-v["z"]) * self.advance
+        v["tick"] += 6
+
+
+class TreeGoal(unittest.TestCase):
+    def setUp(self):
+        self.session = Mock()
+        self.session.profile.fov = 70
+        self.image = Mock(size=(1406, 843))
+
+    def execute(self, scene, text="walk to that tree"):
+        perform(self.session, scene, parse(text), self.image, False)
+
+    def test_prefer_crosshair_over_nearer_tree_and_reject_ties(self):
+        scene = Scene(trunk(0, 18))
+        scene.view["trees"].append(trunk(4, 5))
+        self.assertEqual(_select(scene.view)["z"], 18)
+        scene.view["trees"] = [trunk(-1, 3), trunk(1, 3)]
+        with self.assertRaisesRegex(Fault, "Two trees"):
+            self.execute(scene)
+        self.assertFalse(scene.actions)
+        scene.view["hit"] = dict(x=1, y=1, z=3)
+        self.assertEqual(_select(scene.view)["x"], 1)
+
+    def test_projected_pixels_follow_pitch_and_yaw(self):
+        t = trunk(-3, 8)
+        scene = Scene(t)
+        target = _projection(scene.view, t, self.image.size, 70)
+        self.assertGreater(target.aim[0], self.image.size[0]/2)
+        self.assertGreater(target.foot[1], target.aim[1])
+        self.execute(scene, "look at that tree")
+        self.assertEqual(scene.actions, ["face"])
+        self.assertEqual(scene.reads, 2)
+        target = _projection(scene.view, t, self.image.size, 70)
+        for p, size in zip(target.aim, self.image.size):
+            self.assertAlmostEqual(p, size/2)
+
+    def test_find_previews_without_any_input(self):
+        scene = Scene(trunk())
+        with patch("ix.tree_goal.preview") as preview:
+            self.execute(scene, "find a tree")
+        preview.assert_called_once()
+        self.assertFalse(scene.actions)
+
+    def test_low_canopy_stops_earlier_and_every_step_is_checked(self):
+        for aim, limit in ((1.5,3.25), (.45,5.25)):
+            scene = Scene(trunk(6, 27, aim))
+            scene.advance = .8
+            self.execute(scene)
+            remaining = math.hypot(scene.view["x"]-6.5, scene.view["z"]-27.5)
+            self.assertAlmostEqual(remaining, limit, delta=.16)
+            self.assertEqual(len(scene.actions)+1, scene.reads)
+            self.session.report.assert_called_with("Stopped near the tree")
+
+    def test_stopped_look_up_verified(self):
+        scene = Scene(trunk(0, 2))
+        def look_up(session, direction):
+            scene.view["pitch"] -= 15
+            scene.view["tick"] += 2
+        with patch("ix.tree_goal.turn", side_effect=look_up) as turn:
+            self.execute(scene, "stop near that tree and look up")
+        turn.assert_called_once_with(self.session, "up")
+        self.assertNotIn("walk", scene.actions)
+        self.session.report.assert_called_with("Stopped near the tree and looked up")
+
+    def test_changed_world_stale_data_or_lost_identity_stops_after_turn(self):
+        for change in ({"tick":5}, {"world":3}, {"trees":[trunk(x=1)]}, {"trees":[]}):
+            scene = Scene(trunk(3))
+            scene.after = lambda v: v.update(change)
+            with self.assertRaises(Fault):
+                self.execute(scene)
+            self.assertEqual(scene.actions, ["face"])
+
+    def test_stalled_walk_and_new_obstacle_stop_input(self):
+        scene = Scene(trunk(aim=1.62))
+        scene.advance = 0
+        with self.assertRaisesRegex(Fault, "closer"):
+            self.execute(scene)
+        self.assertEqual(scene.actions, ["walk", "walk"])
+        scene = Scene(trunk(aim=1.62))
+        def obstruction(view):
+            view["terrain"][11] = "."*10 + "#" + "."*10
+        scene.after = obstruction
+        with self.assertRaisesRegex(Fault, "blocked"):
+            self.execute(scene)
+        self.assertEqual(scene.actions, ["walk"])
+
+    def test_footprint_catches_diagonal_corner_drop_and_coasting(self):
+        for row, col, dx, dz in ((10,11,.8,.8), (12,10,0,1.25)):
+            view = Scene(trunk()).read("trees")
+            _check_lane(view, dx, dz)
+            view["heights"][row][col] = -1
+            with self.assertRaisesRegex(Fault, "uneven"):
+                _check_lane(view, dx, dz)
+            view["heights"][row][col] = -.0625
+            _check_lane(view, dx, dz)
+            view["flying"] = True
+            with self.assertRaisesRegex(Fault, "solid ground"):
+                _check_lane(view, dx, dz)
