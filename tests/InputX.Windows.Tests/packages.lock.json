@@ -98,6 +98,12 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
+      "inputx.ai": {
+        "type": "Project",
+        "dependencies": {
+          "InputX.Core": "[0.1.0, )"
+        }
+      },
       "inputx.core": {
         "type": "Project"
       },
