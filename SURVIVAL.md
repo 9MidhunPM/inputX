@@ -33,7 +33,7 @@ For a particular wood type, type **find the nearest birch then walk to it** or c
 | 3 | **Pick up all the wood** | Use this if logs remain on the ground. It looks for reachable loose logs within eight blocks of where you start. |
 | 4 | **Craft a crafting table then place it** | Start with a clear inventory crafting grid. Aim at a clear top face nearby. If needed, InputX looks for suitable nearby ground. |
 | 5 | **Make a pickaxe** | Stay within reach of the table. InputX opens it, makes missing planks and sticks, crafts a wooden pickaxe and closes the table. Three unstripped logs cover the table and pickaxe from scratch. |
-| 6 | **Dig down** | Start outdoors in the Overworld on a full block with headroom, two clear blocks ahead and one behind. **Mine down** and **mine a staircase down** also work. InputX digs forward and down, stopping after reaching stone or descending two levels. Soil can be cleared by hand. Rock and cobblestone collection need a pickaxe. |
+| 6 | **Dig down** | Stand on solid ground in the Survival Overworld. InputX checks nearby openings and can move up to two blocks to start, turn around obstacles and make a landing. **Mine down** and **mine a staircase down** also work. One request stops after reaching stone or descending two levels. Soil can be cleared by hand. Rock and cobblestone collection need a pickaxe. |
 | 7 | **Collect twelve cobblestone** | Choose a minimum inventory total from 1 to 16. Existing cobblestone counts. Shallow digging and cobblestone collection stop at eight levels below the entrance. |
 | 8 | **Get back to the surface** | Stand on the recorded staircase. InputX rechecks each landing and retraces the steps to the entrance. |
 | 9 | **Craft a stone pickaxe and a stone axe** | Return within reach of the table. The pair needs six cobblestone and four sticks. InputX can make missing sticks from wood. |
@@ -50,7 +50,7 @@ Start in the Survival Overworld with room for drops. Try **where are the diamond
 
 | Standalone request | What to expect |
 | --- | --- |
-| **Keep digging down** | Attempt up to four staircase landings, even past the shallow limit. Repeat from the last landing to go deeper. InputX stops if diamond ore blocks the next cut. |
+| **Keep digging down** | Attempt up to four staircase landings, even past the shallow limit. From an earlier recorded step, InputX rechecks the route as it walks back down to the working end. It stops if diamond ore blocks the next cut. |
 | **Get diamonds** | Search for one new diamond. InputX can turn to check walls, collect loose diamonds, dig toward Y = −54 and then tunnel horizontally. Each request lasts up to 20 minutes. A route can include up to 64 level tunnel sections. A search can end without finding diamonds. |
 | **Get three diamonds** | Choose 1–8 new diamonds. With two already in your inventory, the target is five. InputX checks the inventory gain after pickup. Keep your starting diamonds with you. |
 | **Dig until I have three diamonds** | Set an inventory total. With two already in your inventory, the search needs one more. |

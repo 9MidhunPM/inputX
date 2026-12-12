@@ -10,7 +10,7 @@ from .blocks import SOIL, _inventory
 from .desktop import Fault
 from .home import _identity
 from .profile import ROOT
-from .terrain import _Grid, Segment
+from .terrain import _Grid, Segment, validate
 from .travel import _move, _safe
 
 
@@ -121,6 +121,37 @@ def _terrain(bridge, stair):
     return view
 
 
+def _tap_to_center(session, bridge, stair, view, target):
+    """Use a single short tap when waiting for a movement sample would overshoot."""
+    x, _, z = _feet(view)
+    if (x,z) in _Grid(view).ice or not validate(view, view, target):
+        raise Fault("The edge of the step changed")
+    yaw = math.degrees(math.atan2(view["x"]-target.x, target.z-view["z"]))
+    bridge.rotate(yaw, max(-12., min(16., view["pitch"])))
+    before = _terrain(bridge, stair)
+    _check(before, stair)
+    if ((x,z) in _Grid(before).ice or not validate(before, view, target) or before["tick"] <= view["tick"]
+            or abs((before["yaw"]-yaw+180)%360-180) > .8
+            or math.hypot(before["x"]-view["x"], before["z"]-view["z"]) > .04):
+        raise Fault("Hold still while I line up on the step")
+    if _centered(before):
+        return
+    # One walking tick and its inertia cover about .21 blocks. Release
+    # independently of rendering latency, then wait for movement to settle.
+    session.press(session.profile.keys["forward"], .042, travel=True)
+    current = before
+    for _ in range(14):
+        previous, current = current, _terrain(bridge, stair)
+        _check(current, stair)
+        if (not 1 <= current["tick"]-previous["tick"] <= 3 or not validate(current, before, target)
+                or abs((current["yaw"]-yaw+180)%360-180) > 1.25):
+            raise Fault("The landing changed during the adjustment")
+        if (current["tick"]-before["tick"] >= 2
+                and math.hypot(current["x"]-previous["x"], current["z"]-previous["z"]) < .009):
+            return
+    raise Fault("I couldn't verify that movement stopped")
+
+
 def _center(session, bridge, stair):
     """A takeoff or cut at the edge of a tile can undermine the player."""
     start = None
@@ -135,8 +166,12 @@ def _center(session, bridge, stair):
         if attempt == 5:
             raise Fault("I couldn't center on the step")
         x,y,z = _feet(view)
-        end = _move(session, bridge, lambda: _terrain(bridge, stair), view,
-                    Segment(x+.5,z+.5,y,"walk"))
+        target = Segment(x+.5,z+.5,y,"walk")
+        distance = math.hypot(view["x"]-target.x,view["z"]-target.z)
+        if distance <= .40 and (attempt or distance < .16):
+            _tap_to_center(session, bridge, stair, view, target)
+            continue
+        end = _move(session, bridge, lambda: _terrain(bridge, stair), view, target)
         if math.dist((end["x"],end["z"]), (view["x"],view["z"])) < .01:
             raise Fault("The path to the center of the step is blocked")
 
