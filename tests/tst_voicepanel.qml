@@ -45,6 +45,43 @@ Item {
             verify(panel.listening)
             compare(panel.levels[16], .8)
         }
+        function test_stop_only_data() {
+            return [280, 305, 320, 340, 360, 380, 400, 440, 456].map(w => ({tag: w + "px", width: w}))
+        }
+        function test_stop_only(data) {
+            const trace = findChild(panel, "equalizer")
+            const mic = findChild(panel, "micState")
+            const hint = findChild(panel, "stopHint")
+            const state = findChild(panel, "armedState")
+            const privacy = findChild(panel, "privacy")
+            const shortcut = findChild(panel, "stopShortcut")
+            const command = {mode: "busy", armed: true, width: data.width, mic: true, level: .9,
+                             title: "Walking to the tree", stage: "2/3 Walking",
+                             detail: "Say stop or press Ctrl + Shift + F10"}
+            panel.receive({mode: "listen", armed: true, mic: true, level: .6})
+            verify(trace.visible && !hint.visible)
+            panel.receive(command)
+            for (const source of ["Local", "Luna"]) {
+                panel.receive(Object.assign({}, command, {source: source}))
+                panel.waitSeconds = 150
+                panel.receive(update)
+                waitForRendering(panel)
+                verify(panel.stopOnly && hint.visible && mic.visible)
+                compare(mic.text, "Mic on")
+                verify(!trace.visible && panel.levels.every(v => v === 0))
+                verify(shortcut.text.includes("F10") && !shortcut.truncated)
+                verify(state.x + state.width + 4 <= privacy.x,
+                       source + " • armed and mic labels overlap at width " + panel.width)
+                verify(hint.y + hint.height <= hint.parent.height)
+                verify(hint.x + hint.width <= hint.parent.width)
+            }
+            panel.receive({mode: "done", armed: true, mic: true})
+            verify(!hint.visible && !trace.visible)
+            compare(mic.text, "Mic on")
+            panel.receive(Object.assign({}, command, {mic: false}))
+            verify(!hint.visible && !trace.visible)
+            compare(mic.text, "Mic off")
+        }
         function test_expiry() {
             panel.receive({mode: "busy", width: 280, armed: true, source: "Luna",
                            stage: "Verifying", title: "Checking the crosshair on the tree",

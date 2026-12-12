@@ -11,6 +11,7 @@ Rectangle {
     readonly property bool listening: notice.mode === "listen"
     readonly property bool mic: notice.mic === true
     readonly property bool working: notice.mode === "busy"
+    readonly property bool stopOnly: mic && working
     readonly property bool compact: notice.mode === "idle"
     readonly property bool armed: notice.armed === true
     readonly property bool luna: notice.source === "Luna"
@@ -96,7 +97,8 @@ Rectangle {
 
     Item {
         id: header
-        anchors { top: parent.top; left: parent.left; right: parent.right; leftMargin: 14; rightMargin: 14 }
+        readonly property int inset: root.width < 320 ? 10 : 14
+        anchors { top: parent.top; left: parent.left; right: parent.right; leftMargin: inset; rightMargin: inset }
         height: 42
         Row {
             id: brand
@@ -120,13 +122,14 @@ Rectangle {
                 }
             }
             Label {
-                visible: header.width >= 300 + (source.width - 57)
+                visible: header.width >= 180 + privacy.width
                 anchors.verticalCenter: parent.verticalCenter
                 text: "InputX"; font.pixelSize: 16; font.weight: Font.Bold; font.letterSpacing: -.45
             }
         }
         Row {
-            anchors { left: brand.right; leftMargin: 13; verticalCenter: parent.verticalCenter }
+            objectName: "armedState"
+            anchors { left: brand.right; leftMargin: root.width < 320 ? 7 : 13; verticalCenter: parent.verticalCenter }
             spacing: 6
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
@@ -140,8 +143,10 @@ Rectangle {
             }
         }
         Row {
+            id: privacy
+            objectName: "privacy"
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            spacing: 12
+            spacing: root.width < 320 ? 7 : 12
             Row {
                 spacing: 4
                 anchors.verticalCenter: parent.verticalCenter
@@ -169,11 +174,40 @@ Rectangle {
                         }
                     }
                 }
-                Label {
+                Item {
+                    // Busy hands-free input still listens for cancellation.
+                    // Preserve the mic indicator even when the two labels stack.
+                    readonly property bool stacked: root.stopOnly && header.width < 264 + source.width
+                    width: stacked ? Math.max(micState.width, stopHint.width)
+                        : micState.width + (root.stopOnly ? 7 + stopHint.width : 0)
+                    height: stacked ? micState.height + stopHint.height : Math.max(micState.height, stopHint.height)
                     anchors.verticalCenter: parent.verticalCenter
-                    text: root.mic ? "Mic on" : "Mic off"
-                    color: root.mic ? root.mint : root.muted
-                    font.pixelSize: 12
+                    Label {
+                        id: micState
+                        objectName: "micState"
+                        y: parent.stacked ? 0 : (parent.height - height) / 2
+                        text: root.mic ? "Mic on" : "Mic off"
+                        color: root.mic ? root.mint : root.muted
+                        font.pixelSize: 12
+                    }
+                    Rectangle {
+                        id: stopHint
+                        objectName: "stopHint"
+                        visible: root.stopOnly
+                        x: parent.stacked ? 0 : micState.width + 7
+                        y: parent.stacked ? micState.height : 0
+                        width: stopLabel.implicitWidth + (parent.stacked ? 0 : 12)
+                        height: stopLabel.implicitHeight + (parent.stacked ? 0 : 7)
+                        radius: 7
+                        color: parent.stacked ? "transparent" : "#44342b"
+                        Label {
+                            id: stopLabel
+                            anchors.centerIn: parent
+                            text: "Stop only"
+                            color: "#ffca96"
+                            font { pixelSize: 11; weight: Font.DemiBold }
+                        }
+                    }
                 }
             }
             Rectangle {
@@ -276,6 +310,7 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
             }
             Label {
+                objectName: "stopShortcut"
                 width: parent.width - stageLabel.width - parent.spacing
                 text: root.working && root.width < 380 ? (root.notice.detail || "").replace(/ *\+ */g, "+")
                     : root.notice.detail || ""
@@ -286,6 +321,7 @@ Rectangle {
         }
     }
     Row {
+        objectName: "equalizer"
         visible: root.listening
         anchors { top: body.top; right: rail.right }
         height: 22; spacing: 2

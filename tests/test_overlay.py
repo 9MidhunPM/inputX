@@ -70,6 +70,19 @@ class Display(unittest.TestCase):
         with self.assertRaisesRegex(Fault, "disconnected"):
             session.progress("Turning right", "Aiming")
 
+    def test_hands_free_work_keeps_mic_notice_and_both_stop_methods(self):
+        self.hud.sync(self.armed, True)
+        self.hud.mic = True
+        session = Session(Mock(), self.armed, self.hud)
+        session.progress("Checking the house", "2/3 Vision")
+        event = self.event()
+        self.assertEqual((event["mode"], event["source"]), ("busy", "Luna"))
+        self.assertTrue(event["mic"])
+        self.assertEqual(event["detail"], "Say stop or press Ctrl + Shift + F10")
+        self.hud.sync(replace(self.standby, reason="stopped", epoch=3), True)
+        self.assertFalse(self.event()["mic"])
+        self.assertEqual(self.event()["mode"], "stopped")
+
     def test_hud_exit_during_typed_walk_releases_before_renewal(self):
         state = replace(self.armed, phase="running")
         guard = Mock()
