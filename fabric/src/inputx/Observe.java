@@ -71,7 +71,7 @@ public final class Observe {
         return stack.isEmpty() ? "air" : BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
     }
 
-    private static String block(BlockState state) {
+    static String block(BlockState state) {
         return BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
     }
 
@@ -94,14 +94,17 @@ public final class Observe {
         JsonArray counts = new JsonArray(36);
         for (int i = 0; i < 36; i++) counts.add(player.getInventory().getItem(i).getCount());
         o.add("counts", counts);
+        String target = null;
         if (mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
             JsonObject b = point(hit.getBlockPos());
+            target = block(level.getBlockState(hit.getBlockPos()));
             b.addProperty("face", hit.getDirection().getName());
-            b.addProperty("id", block(level.getBlockState(hit.getBlockPos())));
+            b.addProperty("id", target);
             o.add("hit", b);
         } else {
             o.add("hit", JsonNull.INSTANCE);
         }
+        o.add("signals", Signals.read(mc, target));
         return o;
     }
 
@@ -156,14 +159,23 @@ public final class Observe {
             for (int dz = -32; dz <= 32; dz++) {
                 double x = center.getX()+dx+.5-eye.x, z = center.getZ()+dz+.5-eye.z;
                 if (x*x + z*z > 32*32) continue;
-                BlockPos base = center.offset(dx, 0, dz);
-                if (!loaded(base)) continue;
-                if (!level.getBlockState(base).is(BlockTags.LOGS)) {
-                    base = base.above();
-                    if (!level.getBlockState(base).is(BlockTags.LOGS)) continue;
+                // Slopes may place a visible trunk above or below our feet.
+                // Cull columns outside the horizontal view before scanning Y.
+                double ahead = -x*Math.sin(Math.toRadians(player.getYRot()))
+                              + z*Math.cos(Math.toRadians(player.getYRot()));
+                if (ahead < -Math.abs(forward.y)*9) continue;
+                BlockPos column = center.offset(dx, 0, dz);
+                if (!loaded(column)) continue;
+                BlockPos base = null;
+                for (int offset = -6; offset <= 6; offset++) {
+                    BlockPos candidate = column.above(offset);
+                    if (level.getBlockState(candidate).is(BlockTags.LOGS)
+                            && level.getBlockState(candidate.below()).is(BlockTags.SUBSTRATE_OVERWORLD)) {
+                        base = candidate;
+                        break;
+                    }
                 }
-                if (level.getBlockState(base.below()).is(BlockTags.LOGS)) base = base.below();
-                if (!level.getBlockState(base.below()).is(BlockTags.SUBSTRATE_OVERWORLD)) continue;
+                if (base == null) continue;
                 int height = 1;
                 while (height < 18 && level.getBlockState(base.above(height)).is(BlockTags.LOGS)) height++;
                 if (height < 2 || !canopy(base.above(height - 1))) continue;

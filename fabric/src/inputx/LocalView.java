@@ -98,6 +98,9 @@ public final class LocalView {
         } else if (ok) {
             switch (a[0]) {
                 case "state", "trees", "near", "plot" -> out = Observe.read(mc, query);
+                case "terrain" -> out = Terrain.read(mc, a);
+                case "ground" -> out = Terrain.ground(mc);
+                case "landmarks" -> out = Landmarks.read(mc);
                 case "block" -> {
                     out = Observe.read(mc, "state");
                     BlockView.add(mc,out);
@@ -132,6 +135,7 @@ public final class LocalView {
         out.addProperty("tick", tick);
         out.addProperty("pid", PID);
         out.addProperty("protocol", 2);
+        out.addProperty("terrainVersion", 1);
         return out;
     }
 

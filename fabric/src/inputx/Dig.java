@@ -35,7 +35,9 @@ final class Dig {
                 || !(mc.hitResult instanceof BlockHitResult hit) || hit.getType()!=HitResult.Type.BLOCK
                 || !hit.getBlockPos().equals(pos) || mc.options.keyAttack.isDown()
                 || mc.player.isUsingItem() || !mc.player.onGround()) return false;
-        JsonObject view = Observe.read(mc,"state");
+        // BlockView validates the current hit directly. Keep the telemetry
+        // and inventory scans out of the time-sensitive mining loop.
+        JsonObject view = new JsonObject();
         BlockView.add(mc,view);
         if (!view.get("safeBreak").getAsBoolean()) return false;
         target = pos;

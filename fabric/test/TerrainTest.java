@@ -1,0 +1,196 @@
+package inputx;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.TagLoader;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.block.state.properties.Half;
+import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.level.block.state.properties.StairsShape;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+
+/** Vanilla collision shapes and ray casts on in-memory blocks. No client or save. */
+public final class TerrainTest implements BlockGetter {
+    private final Map<BlockPos, BlockState> blocks = new HashMap<>();
+    private final BlockPos target = new BlockPos(0, 0, 4);
+    private final Vec3 eye = new Vec3(.5, 1.62, .5);
+    private final CollisionContext context = CollisionContext.empty();
+    private int checks;
+
+    public BlockState getBlockState(BlockPos pos) {
+        return blocks.getOrDefault(pos, Blocks.AIR.defaultBlockState());
+    }
+    public BlockEntity getBlockEntity(BlockPos pos) { return null; }
+    public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
+    public int getHeight() { return 384; }
+    public int getMinY() { return -64; }
+
+    private void check(boolean ok, String label) {
+        if (!ok) throw new AssertionError(label + " for " + blocks);
+        checks++;
+    }
+
+    private void column(Terrain.Cell expected, AABB... mobs) {
+        Terrain.Cell got = Terrain.column(this, BlockPos.ZERO, List.of(mobs));
+        check(Objects.equals(got, expected), "Expected " + expected + ", got " + got);
+    }
+
+    private void put(int y, Block b) {
+        blocks.put(new BlockPos(0, y, 0), b.defaultBlockState());
+    }
+
+    private void surfaces() {
+        column(null);
+        for (int h = -5; h <= 5; h++) {
+            blocks.clear();
+            for (int y = -6; y < h; y++) put(y, Blocks.STONE);
+            column(Math.abs(h) > 4 ? null : new Terrain.Cell('.', h, h+4, null));
+        }
+        blocks.clear();
+        put(-1, Blocks.OAK_SLAB);
+        column(new Terrain.Cell('.', -.5, 3.5, null));
+        put(2, Blocks.STONE);
+        column(new Terrain.Cell('i', -.5, 2, null));
+        put(1, Blocks.STONE);
+        column(null);
+        blocks.clear();
+        put(-1, Blocks.DIRT_PATH);
+        column(new Terrain.Cell('.', -.0625, 3.9375, null));
+        put(-1, Blocks.STONE);
+        column(null, new AABB(.8, 0, .9, 2, 2, 2));
+        column(new Terrain.Cell('.', 0, 2, null), new AABB(.8, 2, .9, 2, 3, 2));
+        put(0, Blocks.OAK_STAIRS);
+        column(new Terrain.Cell('.', 1, 5, Direction.NORTH));
+        BlockState stair = Blocks.OAK_STAIRS.defaultBlockState();
+        blocks.put(BlockPos.ZERO, stair.setValue(StairBlock.SHAPE, StairsShape.INNER_LEFT));
+        column(null);
+        blocks.put(BlockPos.ZERO, stair.setValue(StairBlock.HALF, Half.TOP));
+        column(null);
+        BlockState slab = Blocks.OAK_SLAB.defaultBlockState();
+        blocks.put(BlockPos.ZERO, slab.setValue(SlabBlock.WATERLOGGED, true));
+        column(null);
+        for (Block b : List.of(Blocks.OAK_DOOR, Blocks.FIRE, Blocks.WATER, Blocks.LAVA, Blocks.MAGMA_BLOCK,
+                Blocks.WITHER_ROSE, Blocks.POWDER_SNOW, Blocks.CACTUS, Blocks.CAMPFIRE, Blocks.CHEST,
+                Blocks.SAND, Blocks.GRAVEL, Blocks.SWEET_BERRY_BUSH, Blocks.OAK_FENCE, Blocks.ICE)) {
+            // Neither a roof above a hazard nor a floor below it is a valid alternative.
+            blocks.clear();
+            put(-1, Blocks.STONE);
+            put(0, b);
+            put(3, Blocks.STONE);
+            column(null);
+            blocks.clear();
+            put(-1, b);
+            put(-4, Blocks.STONE);
+            column(null);
+        }
+        blocks.clear();
+        put(-1, Blocks.STONE);
+        put(0, Blocks.SHORT_GRASS);
+        column(new Terrain.Cell('.', 0, 4, null));
+        blocks.put(new BlockPos(0, 2, 0), slab.setValue(SlabBlock.TYPE, SlabType.TOP));
+        column(new Terrain.Cell('i', 0, 2.5, null));
+    }
+
+    private Vec3 aim(BlockPos pos) {
+        return Terrain.aim(this, pos, eye, context, end -> false);
+    }
+
+    private void landmarks() {
+        blocks.clear();
+        blocks.put(target, Blocks.CHEST.defaultBlockState());
+        check(aim(target) != null, "Visible chest");
+        check(Terrain.aim(this, target, eye, context, end -> true) == null, "Mob in sight line");
+        BlockPos between = new BlockPos(0, 0, 2);
+        for (Block b : List.of(Blocks.WATER, Blocks.STONE)) {
+            blocks.put(between, b.defaultBlockState());
+            blocks.put(between.above(), b.defaultBlockState());
+            check(aim(target) == null, "Obstructed chest");
+        }
+        blocks.clear();
+        for (Block b : List.of(Blocks.STONE, Blocks.IRON_DOOR, Blocks.TNT, Blocks.TRAPPED_CHEST)) {
+            blocks.put(target, b.defaultBlockState());
+            check(aim(target) == null, "Unexpected landmark");
+        }
+        for (Direction d : List.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
+            for (boolean open : List.of(true, false)) {
+                BlockState door = Blocks.OAK_DOOR.defaultBlockState()
+                        .setValue(DoorBlock.FACING, d).setValue(DoorBlock.OPEN, open);
+                blocks.put(target, door);
+                blocks.put(target.above(), door.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+                Vec3 hit = aim(target);
+                check(hit != null && door.getShape(this, target).bounds().move(target.above()).contains(hit),
+                        "Aim inside the actual door panel");
+                check(hit.equals(aim(target.above())), "Same target for either half");
+            }
+        }
+        blocks.clear();
+        for (int i = 0; i <= 2; i++) blocks.put(target.above(i), Blocks.OAK_LOG.defaultBlockState());
+        check(aim(target) != null, "Visible trunk");
+        blocks.put(between.above(), Blocks.STONE.defaultBlockState());
+        check(aim(target) == null, "Hidden trunk");
+        blocks.remove(between.above());
+        blocks.put(target.above(), Blocks.AIR.defaultBlockState());
+        check(aim(target).y < 1, "Disconnected log is not the trunk");
+    }
+
+    private void ground() {
+        blocks.clear();
+        BlockPos floor = target.below();
+        blocks.put(floor, Blocks.STONE.defaultBlockState());
+        Vec3 top = Vec3.upFromBottomCenterOf(floor, 1);
+        check(top.equals(Terrain.groundAim(this, floor, eye, context, List.of())), "Visible top center");
+        check(Terrain.groundAim(this, floor, new Vec3(.5, -.5, .5), context, List.of()) == null,
+                "Side face");
+        check(Terrain.groundAim(this, floor, eye, context, List.of(new AABB(target))) == null, "Occupied");
+        for (Block b : List.of(Blocks.WATER, Blocks.LAVA, Blocks.FIRE, Blocks.STONE, Blocks.POWDER_SNOW)) {
+            blocks.put(target, b.defaultBlockState());
+            check(Terrain.groundAim(this, floor, eye, context, List.of()) == null, "Unsafe landing");
+        }
+        blocks.remove(target);
+        blocks.put(target.above(), Blocks.STONE.defaultBlockState());
+        check(Terrain.groundAim(this, floor, eye, context, List.of()) == null, "Low ceiling");
+        blocks.remove(target.above());
+        blocks.put(new BlockPos(0, 0, 2), Blocks.STONE.defaultBlockState());
+        check(Terrain.groundAim(this, floor, eye, context, List.of()) == null, "Blocked line of sight");
+        blocks.clear();
+        for (Block b : List.of(Blocks.AIR, Blocks.OAK_SLAB, Blocks.SAND, Blocks.MAGMA_BLOCK, Blocks.ICE)) {
+            blocks.put(floor, b.defaultBlockState());
+            check(Terrain.groundAim(this, floor, eye, context, List.of()) == null, "Unsafe support");
+        }
+    }
+
+    public static void main(String[] args) {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        // This standalone process has no resource packs. Bind the fixture tags
+        // explicitly so log and ice checks exercise the same tag predicates.
+        var registry = BuiltInRegistries.BLOCK;
+        registry.prepareTagReload(new TagLoader.LoadResult<>(registry.key(), Map.of(
+                BlockTags.LOGS, List.of(registry.wrapAsHolder(Blocks.OAK_LOG)),
+                BlockTags.ICE, List.of(registry.wrapAsHolder(Blocks.ICE))))).apply();
+        TerrainTest test = new TerrainTest();
+        test.surfaces();
+        test.landmarks();
+        test.ground();
+        System.out.println("InputX terrain checks passed (" + test.checks + ")");
+    }
+}
