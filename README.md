@@ -1,19 +1,24 @@
 # InputX
 
-**Start with [Minecraft-First.md](Minecraft-First.md).** Its prompt takes priority for this build. Minecraft Java is the first game to test. All mappings must come from the user’s visible settings or manual teaching. Check the lab first. The PDF explains the product, technical choices and validation plan.
-
-**A Windows companion that lets a player carry familiar controls into an unfamiliar game.**
-
-The player opens a game's control settings. InputX reads the visible mappings through an approved screenshot or learns them manually. It builds large, stable picture buttons. The player can then tap, select with a switch or optionally speak. A local controller translates approved actions into ordinary key or mouse input. Help can show the current goal, the last confirmed step and a single suggestion.
-
-This is a **Codex handoff**, with a runnable test fixture and offline contract tests. The native Windows application has not been built yet. Compatibility, timing and accessibility outcomes are targets for testing.
+**InputX is a private Windows 11 x64 accessibility prototype for offline single-player games.** The current milestone is a floating command bar. Type an intention, see what the model identified and stop at any point. The local controller checks the foreground window before sending each bounded action. The [evidence log](docs/Status.md) separates real trials from generated scenes.
 
 ## Start on Windows
 
-1. Extract the whole archive. Open the folder that directly contains [AGENTS.md](AGENTS.md) in Codex. Keep the subdirectories alongside it.
-2. Use the prompt in the guide, also copied in [START-CODEX.md](START-CODEX.md), in a fresh session. The agent should create the solution in this folder. [How Codex loads project instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md).
-3. Double-click [tools/InputLab.html](tools/InputLab.html) to try the offline test target now. Read the visible letters and use them to move the circle onto the diamond and activate it. Shuffle changes the test. The file never controls other windows.
-4. When the solution exists, follow [Build](docs/Build.md). Start in practice with no credentials. Provide your own API access securely only when you want to test the optional hosted model. Never store an API key in these documents or source files.
+Open `InputX.App.exe` from the extracted win-x64 folder. From source, use PowerShell at the repository root with the .NET 10 SDK.
+
+```powershell
+dotnet restore .\InputX.slnx --locked-mode
+dotnet build .\InputX.slnx -c Release --no-restore
+dotnet test .\InputX.slnx -c Release --no-build
+dotnet run --project .\src\InputX.App -c Release --no-build
+```
+
+1. Start on safe, flat ground in a permitted windowed offline world. Close other InputX sessions so the Stop shortcut is available. Choose the window and check your controls. **Edit controls** opens the capture and manual teaching tools. Set the forward role to use visual approach.
+2. For visual commands, configure your personal account under **Edit controls → Access → Personal cloud access**. Return to **Play**. Enabling AI vision allows up to five views of the selected client per visual command, with the command, action labels and opaque IDs sent to OpenAI. Use a private, sanitised scene. API charges may apply.
+3. Confirm the offline session and select **Arm session**. Use **Ctrl+Shift+F8** to open the command bar. Wait for its text field before typing. Enter submits one command and returns focus to the selected game. **Ctrl+Shift+F10** or **Stop** disarms. Both shortcut choices are configurable.
+4. Try a reviewed local action, then a visual command such as “Look at that tree” or “Walk to that tree”. Use a single distinct subject. Stop if the game pauses on focus loss, a menu is open or anything unexpected happens. A near stop is a visual estimate. Check the actual result in the game.
+
+Use `--practice` for isolated recording or `--access` for the picture panel, local goals, single-switch and speech options. [Minecraft-First](Minecraft-First.md) and [Input Lab](tools/InputLab.html) are operator-only QA resources. The game trial and withheld application remain open until documented in Status.
 
 ## Reading guide
 
@@ -44,6 +49,6 @@ The experimental point-and-step workflow can align or advance a small distance o
 
 ## Included developer check
 
-Run `python tools/check_pack.py` with Python 3.10 or later to check the example files and nine decision cases. No network or external packages are required. Python is not a runtime dependency for the planned Windows app.
+The .NET test suite covers the shipped contracts. The optional `python tools/check_pack.py` also checks the original examples and nine decision cases. Python is not required to run InputX.
 
 The Markdown and contracts are the implementation source of truth. Read [InputX-Brief.pdf](InputX-Brief.pdf) for a five-page introduction to the product and architecture. The agent should keep docs and tests synchronised as the build evolves.
