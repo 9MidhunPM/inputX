@@ -354,7 +354,13 @@ internal sealed partial class CommandBar : Window
                 live.Generation==generation && live.Foreground;
             var vision=new PlayVision(clock,live.Lease,map,frames,planner,Current,
                 (frame,ct)=>Task.Run(()=>Still.Png(Still.Bitmap(frame,frame.Bounds,[])),ct),
-                (step,observed,ct)=>live.StepAsync(ticket,step,observed,ct),
+                async (step,observed,ct)=>
+                {
+                    if (!await live.StepAsync(ticket,step,observed,ct)) return false;
+                    // Let the renderer present the post-action view. There is no owned down during this delay.
+                    await Task.Delay(step.Motion!=null ? 100 : 135,ct);
+                    return Current();
+                },
                 (text,frame,plan)=>Dispatcher.InvokeAsync(()=>
                 {
                     if (!Current() || session!=live || closing) return;

@@ -73,6 +73,8 @@ public sealed partial class PlayVision(IClock clock, TargetLease lease, Profile 
         }
         await present($"Found {plan.Target}.",check,plan).ConfigureAwait(false);
         Check(token);
-        return $"Located {plan.Target}. No movement.";
+        if (plan.Kind=="locate") return $"Located {plan.Target}. No movement.";
+        using var route=new Route(this,check,plan,token);
+        return await route.Execute().ConfigureAwait(false);
     }
 }
