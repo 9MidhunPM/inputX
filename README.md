@@ -1,6 +1,6 @@
 # InputX
 
-Control Minecraft Java with picture buttons, local English speech or a floating command bar on Arch Linux and Hyprland. The InputX 1.8.1 Fabric client companion targets Minecraft 26.4 in a private, single-player world.
+Control Minecraft Java with picture buttons, local English speech or a floating command bar on Arch Linux and Hyprland. The InputX 1.8.2 Fabric client companion targets Minecraft 26.4 in a private, single-player world.
 
 Run `./play` after [setting up the instance](START.md). Focus Minecraft in first person. Press **Super + F9**, type **jump** and press Enter. InputX is ready for your first command with the mic off.
 

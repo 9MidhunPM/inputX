@@ -1,6 +1,6 @@
 # Playing Survival with InputX
 
-Use the [InputX 1.8.1 setup](START.md#setup-on-another-arch-machine) in a private Survival world. Start in first person on dry ground with the HUD visible. Leave several inventory slots free and empty your offhand. These commands work offline with `./inputx --voice` or `./inputx --pictures`. For [more flexible phrasing through Luna](START.md#using-your-own-words), use `./play`.
+Use the [InputX 1.8.2 setup](START.md#setup-on-another-arch-machine) in a private Survival world. Start in first person on dry ground with the HUD visible. Leave several inventory slots free and empty your offhand. These commands work offline with `./inputx --voice` or `./inputx --pictures`. For [more flexible phrasing through Luna](START.md#using-your-own-words), use `./play`.
 
 Focus Minecraft and give a command. Use **Super + F9** to type or **Super + Shift + ]** to listen in voice mode. Give one request at a time. **Ctrl + Shift + F10** releases controls and turns the microphone off. Completed changes stay in the world.
 
@@ -55,7 +55,7 @@ Start in the Survival Overworld with room for drops. Try **where are the diamond
 | **Get three diamonds** | Choose 1–8 new diamonds. With two already in your inventory, the target is five. InputX checks the inventory gain after pickup. Keep your starting diamonds with you. |
 | **Dig until I have three diamonds** | Set an inventory total. With two already in your inventory, the search needs one more. |
 
-When the next landing is blocked, InputX can turn or clear up to two short level sections to make space for the return jump. It checks both directions before stepping down. Starting in a tight space can involve a short move to a nearby dry tile. If you step off a recorded staircase, rejoin the indicated step before continuing.
+Each step needs two spaces with a solid floor and enough room to jump back up. When blocked, InputX can turn or clear up to two short level sections. It leaves the floor intact while turning, then checks for a new step from the far end. If no downward step is available, **Keep digging down** and **Get diamonds** can follow a verified level passage for up to 16 blocks, checking every two blocks. That limit survives interruptions. Starting in a tight space can involve a short move to a nearby dry tile. If you step off a recorded staircase, rejoin the indicated step before continuing.
 
 Pack spare digging picks and an **iron, diamond or netherite pickaxe** with at least two uses left and no Silk Touch. To make one yourself, type **craft an iron pickaxe** near a table with three iron ingots and two sticks.
 

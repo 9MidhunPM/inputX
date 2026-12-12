@@ -51,6 +51,7 @@ Choose **More** → **Game details** to ask about supplies, time, weather, healt
 | Goal | Examples and limits |
 | --- | --- |
 | Local status | **Check my status**, **what am I holding?**, **what is that block?**, **what is ahead?**, **what is nearby?** These read the Fabric companion without moving or calling Luna. |
+| Tunnel lighting | Say or type **full bright on** or **full bright off**. **Turn on full brightness** and **normal brightness** also work. Only the private single-player view changes. The setting stays in this instance under `config/inputx-fullbright.txt`. |
 | Display and supplies | **Show details**, **hide details**, **show commands**, **what time is it?**, **which way am I facing?**, **how many sticks do I have?** |
 | Camera | **Turn left**, **turn right**, **look down**, **turn a little left**, **look straight up**, **look straight ahead**. A little turn is 10 degrees. Straight up, down and ahead use the companion to align the camera. |
 | Survival | **Mark home**, **collect some wood from that tree**, **make a pickaxe**, **mine a staircase down**, **collect twelve cobblestone**, **get back to the surface**, **take me back home**. Check the [materials and limits](SURVIVAL.md) before starting. |
@@ -97,7 +98,7 @@ Navigation cannot cross arbitrary gaps, swim, bridge or dig through obstacles. T
 
 1. Use a regular x86-64 Wayland session with Hyprland's Lua API, Python with Pillow, rofi, grim, Lua, Quickshell, PipeWire, WirePlumber, SpeexDSP and a JDK supporting Java 25. The WebRTC fallback needs `webrtc-audio-processing-1`.
 2. Create a MultiMC instance named **InputX** using Minecraft Java **26.4** with Fabric Loader **0.20.1**. Run it once, then close the game. Check the instance path in `minecraft.toml`. The file reads the game's actual key bindings and camera options. Overrides must match the game.
-3. Run `./fabric/build`. Add `.local/InputX-26.4.jar` to that instance's **Loader mods**. Replace any older InputX jar and restart Minecraft and InputX. Use companion 1.8.1 for close-range mining, block feedback, exposed ore checks, tools and furnace support. The build reads the local MultiMC libraries and packages only InputX code. Set `MULTIMC_ROOT` if your libraries are elsewhere.
+3. Run `./fabric/build`. Add `.local/InputX-26.4.jar` to that instance's **Loader mods**. Replace any older InputX jar and restart Minecraft and InputX. Use companion 1.8.2 for close-range mining, block feedback, exposed ore checks, tools and furnace support. The build reads the local MultiMC libraries and packages only InputX code. Set `MULTIMC_ROOT` if your libraries are elsewhere.
 4. Run `./inputx --setup-cv` and `./inputx --setup-voice`. The speech setup installs Vosk, Silero, [Parakeet TDT](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-transducer/nemo-transducer-models.html) and [TitaNet Small](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models). The Parakeet download is 482 MB. Run `./inputx --check` to check the desktop, controls and microphone source. `tests/mic-check` checks the source without listening.
 5. For Luna, set `OPENAI_API_KEY` through the environment or a private `.env` in the project directory with permissions 600. Start with `./play`. For offline speech and Fabric commands only, run `./inputx --voice`. For typed local controls, run `./inputx`.
 
