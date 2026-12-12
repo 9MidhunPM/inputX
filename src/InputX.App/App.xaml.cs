@@ -24,7 +24,7 @@ public partial class App : Application
         if (!localOnly)
         {
             http = new HttpClient(new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false });
-            planner = new(http, clock, () => Environment.GetEnvironmentVariable("OPENAI_API_KEY"));
+            planner = new(http, clock, LocalCredential.Resolve);
         }
         var shell = new Shell(localOnly, new RecordingSink(), clock, targets, new WindowFrames(targets,clock), planner);
         MainWindow = shell;

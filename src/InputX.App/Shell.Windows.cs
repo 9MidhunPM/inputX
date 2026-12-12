@@ -107,5 +107,6 @@ internal sealed partial class Shell
                 Contrast=prefs.Contrast;
                 Tell("Preferences saved. Restart to apply colours everywhere.");
             }),"check",Tone.Primary))));
+        if (!practiceOnly) body.Children.Add(Btn("Personal cloud access",CredentialPage,"key"));
     }
 }

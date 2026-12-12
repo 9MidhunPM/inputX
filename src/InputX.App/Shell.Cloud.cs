@@ -143,6 +143,7 @@ internal sealed partial class Shell
         panel.Children.Add(Text(ready ? "For consenting adults. Check that all text and pictures are safe to share. OpenAI data policies apply." :
             "Cloud help is off. Start with your own runtime API credential or use local controls.",17,Muted));
         panel.Children.Add(Row(send,Btn("Change",change,"edit"),Btn("Keep local",ControlsPage,"back")));
+        if (!ready) panel.Children.Insert(0,Btn("Set up cloud access",CredentialPage,"key",Tone.Soft));
         Page("Ready to share?", $"One request to OpenAI  ·  {planner.Calls} of 40 used",Card(panel));
     }
 
