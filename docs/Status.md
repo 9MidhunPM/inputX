@@ -8,6 +8,11 @@
 |---|---|---|---|
 | Floating bar 27813c5 | `& .\artifacts\command-bar\win-x64\InputX.App.exe` | Inspected the disarmed WPF picker and profile summary. Application DLL SHA-256 `0C267FC144982F2B20FD2E49210E4535AC1DED1AE529F61C1641DC7DC7EC4544`. | Superseded by timed commands. |
 | Text actions 44525e2 | `& .\artifacts\text-actions\win-x64\InputX.App.exe` | Release build, 120 tests passed, one opt-in skipped. Inspected the five-action summary with session-only 200 ms and 240 ms presses. Application DLL SHA-256 `57DA2DA1C310D1F2B0115C5F4D14C2ED9A379C5BDBC7B72AA5E826F14107F4D3`. | Real typed gameplay pending. |
+| Locate f547e83 | `& .\artifacts\visual-target\win-x64\InputX.App.exe` | 155 offline passes. Client-only cropping, late response and changed view tests. DLL `64E4CD9862041F1FF9B24F8FF24C1DB96C553AD043FA7CB6F8F2C064EA01F412`. | Real target visual localisation untested. |
+| Face 26cd750 | `& .\artifacts\look\win-x64\InputX.App.exe` | 171 offline passes. Measured synthetic shifts at different simulated sensitivities. DLL `777603267E041DEC4F6E1A1D73DF5B689B7A5C013F1D64698684080AFDAF571D`. | Actual camera response untested. |
+| Approach 5e92f77 | `& .\artifacts\approach\win-x64\InputX.App.exe` | Release build, 177 passes, one opt-in skipped. DLL `11033F2A4DED38520BF2E5D6BA68846C11474DD9CF9834A0FD69F8E8444228F8`. | Java approach, correction and near-stop trials pending. |
+
+`NavigationTests` uses deterministic camera frames, a fake planner and a recording callback. It tests both horizontal directions and a centred landmark, three approach runs including an induced drift, blocked movement, reversed motion, cancellation and loss. These trials exercised no game, real API or OS input. The visual loop uses one initial Responses localisation and up to four [Decisions](https://developers.openai.com/api/docs/guides/decisions) checks with local tracking between. Stopping near a target is a visual estimate. Verify it in the world.
 
 Use `--access` for the existing rail setup or `--practice` for isolated recording. These preview builds were published with `dotnet publish src/InputX.App -c Release -r win-x64 --self-contained true -p:DebugType=None -p:DebugSymbols=false -o artifacts/<name>/win-x64`. Restore the solution again after publishing.
 
