@@ -1,0 +1,13 @@
+#!/bin/bash
+# Only compile our code. The game and loader stay in the player's MultiMC libraries.
+set -eu
+cd -- "$(dirname -- "$0")/.."
+libs="${MULTIMC_ROOT:-$HOME/.local/share/multimc}/libraries"
+test -f "$libs/com/mojang/minecraft/26.4/minecraft-26.4-client.jar"
+cp=$(find "$libs" -name '*.jar' -type f ! -name '*-natives-*' ! -name 'minecraft-*-server.jar' -printf '%p:' )
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+mkdir -p .local
+javac -proc:none --release 25 -cp "$cp" -d "$tmp" $(find fabric/src -name '*.java')
+jar --create --file .local/InputX-26.4.jar -C "$tmp" . -C fabric/resources .
+jar --list --file .local/InputX-26.4.jar
