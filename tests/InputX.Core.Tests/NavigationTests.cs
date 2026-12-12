@@ -213,6 +213,18 @@ public sealed class NavigationTests : IFrameSource
     }
 
     [Fact]
+    public async Task DisagreementAtTheDestinationStopsWithoutAnArrivalClaim()
+    {
+        kind="approach";
+        shift=-93;
+        response=()=>new(.99,"center",.95,walked>=4?.96:.03,.02,"advance",.99);
+        var result=await Run("Walk to the sign");
+        Assert.DoesNotContain("near",result);
+        Assert.Contains("Stopped",result);
+        Assert.Equal(4,walked);
+    }
+
+    [Fact]
     public async Task ApproachCanCorrectAfterAnInitialTurnWithoutExhaustingTheImageBudget()
     {
         kind="approach";

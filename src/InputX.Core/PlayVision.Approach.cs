@@ -16,8 +16,9 @@ public sealed partial class PlayVision
                 if (decision.Near>=.73)
                 {
                     await owner.Show("Stopped. Check the distance.",view,plan,token);
-                    if (walked==0 || growth<1.045 || !Aligned)
-                        return "It looks close. Stopped without confirming the distance.";
+                    if (walked==0 || growth<1.045 || !Aligned || decision.Side!="center" ||
+                        decision.Next!="stop" || decision.NextConfidence<.65)
+                        return "Stopped. I couldn’t confirm the distance.";
                     if (plan.After!="none") return await Finish(decision,forward);
                     return $"Stopped near {plan.Target}. Check the view.";
                 }
