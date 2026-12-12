@@ -158,6 +158,7 @@ public final class LocalView {
                 }
                 case "quarry" -> out = Excavation.read(mc);
                 case "ground" -> out = Terrain.ground(mc);
+                case "pointed" -> out = Terrain.pointed(mc);
                 case "landmarks" -> out = Landmarks.read(mc);
                 case "block" -> {
                     out = Observe.read(mc, "state");

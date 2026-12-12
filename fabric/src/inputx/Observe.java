@@ -29,7 +29,6 @@ import net.minecraft.world.phys.Vec3;
 
 /** Client-thread observations only. No server queries, game actions or retained game references. */
 public final class Observe {
-    private static final double[] BARK_HEIGHTS = {1.5, 1.15, .75, .45, .25, 1.9, 2.25};
     private static final int[] FLOOR_OFFSETS = {0, 1, -1};
     private final ClientLevel level;
     private final LocalPlayer player;
@@ -194,71 +193,38 @@ public final class Observe {
     }
 
     private void trees(Minecraft mc, JsonObject out) {
-        JsonArray trees = new JsonArray();
-        out.add("trees", trees);
-        // Project each candidate into the current first-person frustum.
-        Vec3 forward = Vec3.directionFromRotation(player.getXRot(), player.getYRot());
-        Vec3 side = Vec3.directionFromRotation(0, player.getYRot() + 90);
-        Vec3 up = side.cross(forward);
-        double vertical = Math.tan(Math.toRadians(mc.options.fov().get() / 2.0));
-        double horizontal = vertical * mc.getWindow().getWidth() / Math.max(1, mc.getWindow().getHeight());
-        for (int dx = -32; dx <= 32; dx++) {
-            for (int dz = -32; dz <= 32; dz++) {
-                double x = center.getX()+dx+.5-eye.x, z = center.getZ()+dz+.5-eye.z;
-                if (x*x + z*z > 32*32) continue;
-                // Slopes may place a visible trunk above or below our feet.
-                // Cull columns outside the horizontal view before scanning Y.
-                double ahead = -x*Math.sin(Math.toRadians(player.getYRot()))
-                              + z*Math.cos(Math.toRadians(player.getYRot()));
-                if (ahead < -Math.abs(forward.y)*9) continue;
-                BlockPos column = center.offset(dx, 0, dz);
-                if (!loaded(column)) continue;
-                BlockPos base = null;
-                for (int offset = -6; offset <= 6; offset++) {
-                    BlockPos candidate = column.above(offset);
-                    if (level.getBlockState(candidate).is(BlockTags.LOGS)
-                            && level.getBlockState(candidate.below()).is(BlockTags.SUBSTRATE_OVERWORLD)) {
-                        base = candidate;
-                        break;
-                    }
-                }
-                if (base == null) continue;
-                int height = 1;
-                while (height < 18 && level.getBlockState(base.above(height)).is(BlockTags.LOGS)) height++;
-                if (height < 2 || !canopy(base.above(height - 1))) continue;
-                // Low leaves sometimes hide everything except the bottom half
-                // of a log. Require the first actual intersection to be bark.
-                for (double dy : BARK_HEIGHTS) {
-                    if (dy >= height) continue;
-                    Vec3 target = Vec3.upFromBottomCenterOf(base, dy);
-                    Vec3 v = target.subtract(eye);
-                    double depth = forward.dot(v);
-                    if (depth <= 0 || Math.abs(side.dot(v)) >= depth*horizontal
-                            || Math.abs(up.dot(v)) >= depth*vertical) continue;
-                    BlockHitResult hit = ray(target);
-                    if (hit.getType() != HitResult.Type.BLOCK || hit.getBlockPos().getX() != base.getX()
-                            || hit.getBlockPos().getZ() != base.getZ()
-                            || !level.getBlockState(hit.getBlockPos()).is(BlockTags.LOGS)) continue;
-                    if (!level.getEntities(player, new AABB(eye, target).inflate(.1),
-                            e -> e.isPickable() && e.getBoundingBox().clip(eye, target).isPresent()).isEmpty()) continue;
-                    JsonObject tree = point(base);
-                    tree.addProperty("id", block(level.getBlockState(base)));
-                    tree.addProperty("height", height);
-                    tree.addProperty("aim", target.y);
-                    trees.add(tree);
-                    break;
-                }
+        Visible frame = new Visible(mc,out);
+        frame.scan(state -> state.is(BlockTags.LOGS), Visible.MAX_TRUNK, (base,state) -> {
+            var ground = level.getBlockState(base.below());
+            if (!ground.is(BlockTags.SUBSTRATE_OVERWORLD) && !ground.is(Blocks.SNOW_BLOCK)
+                    && !ground.is(Blocks.MANGROVE_ROOTS) && !ground.is(Blocks.MUDDY_MANGROVE_ROOTS)) return;
+            int height = Visible.height(level,base);
+            if (height < 2 || !canopy(base.above(height-1))) return;
+            Vec3 target = Visible.treeAim(level,base,eye,frame.context,frame::obstructed,height,frame::inFrame);
+            if (target == null) return;
+            JsonObject tree = point(base);
+            tree.addProperty("id", block(state));
+            tree.addProperty("height", height);
+            tree.addProperty("aim", target.y);
+            if (level.getBlockState(BlockPos.containing(target)).is(BlockTags.LEAVES)) {
+                tree.addProperty("crown",true);
+                tree.addProperty("aimX",target.x);
+                tree.addProperty("aimZ",target.z);
             }
-        }
+            frame.add(tree,target);
+        });
+        out.add("trees",frame.results());
     }
 
     private boolean canopy(BlockPos crown) {
         int count = 0;
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dz = -1; dz <= 1; dz++) {
-                for (int dy = 0; dy <= 1; dy++) {
-                    if (level.getBlockState(crown.offset(dx, dy, dz)).is(BlockTags.LEAVES)
-                            && ++count >= 3) return true;
+        // Giant spruces may have a narrow tip and broad skirts below it.
+        for (int dy = 1; dy >= -2; dy--) {
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    BlockPos leaf = crown.offset(dx,dy,dz);
+                    if (loaded(leaf) && level.getBlockState(leaf).is(BlockTags.LEAVES) && ++count >= 3)
+                        return true;
                 }
             }
         }

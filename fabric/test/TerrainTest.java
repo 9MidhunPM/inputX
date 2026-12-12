@@ -18,6 +18,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.SegmentableBlock;
 import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -66,28 +67,28 @@ public final class TerrainTest implements BlockGetter {
         for (int h = -5; h <= 5; h++) {
             blocks.clear();
             for (int y = -6; y < h; y++) put(y, Blocks.STONE);
-            column(Math.abs(h) > 4 ? null : new Terrain.Cell('.', h, h+4, null));
+            column(Math.abs(h) > 4 ? null : new Terrain.Cell('.', h, h+4, null, false));
         }
         blocks.clear();
         put(-1, Blocks.OAK_SLAB);
-        column(new Terrain.Cell('.', -.5, 3.5, null));
+        column(new Terrain.Cell('.', -.5, 3.5, null, false));
         put(2, Blocks.STONE);
-        column(new Terrain.Cell('i', -.5, 2, null));
+        column(new Terrain.Cell('i', -.5, 2, null, false));
         put(1, Blocks.STONE);
         column(null);
         blocks.clear();
         put(-1, Blocks.DIRT_PATH);
-        column(new Terrain.Cell('.', -.0625, 3.9375, null));
+        column(new Terrain.Cell('.', -.0625, 3.9375, null, false));
         put(-1, Blocks.STONE);
         for (Block cover : List.of(Blocks.LEAF_LITTER, Blocks.FERN, Blocks.SHORT_DRY_GRASS)) {
             put(0,cover);
-            column(new Terrain.Cell('.', 0, 4, null));
+            column(new Terrain.Cell('.', 0, 4, null, false));
         }
         put(0,Blocks.AIR);
         column(null, new AABB(.8, 0, .9, 2, 2, 2));
-        column(new Terrain.Cell('.', 0, 2, null), new AABB(.8, 2, .9, 2, 3, 2));
+        column(new Terrain.Cell('.', 0, 2, null, false), new AABB(.8, 2, .9, 2, 3, 2));
         put(0, Blocks.OAK_STAIRS);
-        column(new Terrain.Cell('.', 1, 5, Direction.NORTH));
+        column(new Terrain.Cell('.', 1, 5, Direction.NORTH, false));
         BlockState stair = Blocks.OAK_STAIRS.defaultBlockState();
         blocks.put(BlockPos.ZERO, stair.setValue(StairBlock.SHAPE, StairsShape.INNER_LEFT));
         column(null);
@@ -98,7 +99,7 @@ public final class TerrainTest implements BlockGetter {
         column(null);
         for (Block b : List.of(Blocks.OAK_DOOR, Blocks.FIRE, Blocks.WATER, Blocks.LAVA, Blocks.MAGMA_BLOCK,
                 Blocks.WITHER_ROSE, Blocks.POWDER_SNOW, Blocks.CACTUS, Blocks.CAMPFIRE, Blocks.CHEST,
-                Blocks.SAND, Blocks.GRAVEL, Blocks.SWEET_BERRY_BUSH, Blocks.OAK_FENCE, Blocks.ICE)) {
+                Blocks.SAND, Blocks.GRAVEL, Blocks.SWEET_BERRY_BUSH, Blocks.OAK_FENCE, Blocks.FROSTED_ICE)) {
             // Neither a roof above a hazard nor a floor below it is a valid alternative.
             blocks.clear();
             put(-1, Blocks.STONE);
@@ -113,9 +114,52 @@ public final class TerrainTest implements BlockGetter {
         blocks.clear();
         put(-1, Blocks.STONE);
         put(0, Blocks.SHORT_GRASS);
-        column(new Terrain.Cell('.', 0, 4, null));
+        column(new Terrain.Cell('.', 0, 4, null, false));
         blocks.put(new BlockPos(0, 2, 0), slab.setValue(SlabBlock.TYPE, SlabType.TOP));
-        column(new Terrain.Cell('i', 0, 2.5, null));
+        column(new Terrain.Cell('i', 0, 2.5, null, false));
+    }
+
+    private void winter() {
+        blocks.clear();
+        for (Block surface : List.of(Blocks.GRASS_BLOCK, Blocks.ICE, Blocks.PACKED_ICE, Blocks.BLUE_ICE)) {
+            boolean ice = surface != Blocks.GRASS_BLOCK;
+            put(-1, surface);
+            if (ice) put(-2, Blocks.WATER);
+            column(new Terrain.Cell('.', 0, 4, null, ice));
+            for (int layers = 1; layers <= 8; layers++) {
+                blocks.put(BlockPos.ZERO, Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, layers));
+                double height = (layers - 1) / 8.0;
+                Terrain.Cell expected = new Terrain.Cell('.', height, height+4, null, ice && height <= .5);
+                column(expected);
+                // The nominal foot level rounds up on the higher layers.
+                BlockPos feet = BlockPos.containing(0, height + .5, 0);
+                check(expected.equals(Terrain.column(this, feet, List.of())), "Standing in snow");
+            }
+            blocks.clear();
+        }
+        for (Block hazard : List.of(Blocks.WATER, Blocks.LAVA, Blocks.POWDER_SNOW, Blocks.FROSTED_ICE,
+                Blocks.MAGMA_BLOCK, Blocks.AIR)) {
+            put(-1, hazard);
+            for (int layers : List.of(1, 4, 8)) {
+                blocks.put(BlockPos.ZERO, Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, layers));
+                column(null);
+            }
+        }
+        blocks.clear();
+        put(-1, Blocks.ICE);
+        put(0, Blocks.WATER);
+        column(null);
+        put(0, Blocks.POWDER_SNOW);
+        column(null);
+        put(0, Blocks.SNOW);
+        column(null, new AABB(BlockPos.ZERO));
+        put(2, Blocks.STONE);
+        column(new Terrain.Cell('i', 0, 2, null, true));
+        blocks.put(BlockPos.ZERO, Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 4));
+        column(null);
+        blocks.clear();
+        put(-6, Blocks.PACKED_ICE);
+        column(null);
     }
 
     private Vec3 aim(BlockPos pos) {
@@ -180,7 +224,7 @@ public final class TerrainTest implements BlockGetter {
         blocks.put(new BlockPos(0, 0, 2), Blocks.STONE.defaultBlockState());
         check(Terrain.groundAim(this, floor, eye, context, List.of()) == null, "Blocked line of sight");
         blocks.clear();
-        for (Block b : List.of(Blocks.AIR, Blocks.OAK_SLAB, Blocks.SAND, Blocks.MAGMA_BLOCK, Blocks.ICE)) {
+        for (Block b : List.of(Blocks.AIR, Blocks.OAK_SLAB, Blocks.SAND, Blocks.MAGMA_BLOCK, Blocks.FROSTED_ICE)) {
             blocks.put(floor, b.defaultBlockState());
             check(Terrain.groundAim(this, floor, eye, context, List.of()) == null, "Unsafe support");
         }
@@ -196,7 +240,7 @@ public final class TerrainTest implements BlockGetter {
         blocks.put(target, litter);
         var ordinary = clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, context));
         check(ordinary.getBlockPos().equals(target), "Ordinary interaction still targets litter");
-        for (BlockState cover : List.of(litter, Blocks.SHORT_GRASS.defaultBlockState(),
+        for (BlockState cover : List.of(litter, Blocks.SNOW.defaultBlockState(), Blocks.SHORT_GRASS.defaultBlockState(),
                 Blocks.TALL_GRASS.defaultBlockState(), Blocks.FERN.defaultBlockState(),
                 Blocks.SHORT_DRY_GRASS.defaultBlockState(), Blocks.TALL_DRY_GRASS.defaultBlockState(),
                 Blocks.LARGE_FERN.defaultBlockState())) {
@@ -220,6 +264,39 @@ public final class TerrainTest implements BlockGetter {
         }
     }
 
+    private void pointed() {
+        blocks.clear();
+        Vec3 center = Vec3.atCenterOf(target);
+        blocks.put(target, Blocks.STONE.defaultBlockState());
+        for (Direction face : Direction.values()) {
+            Vec3 from = center.relative(face, 10);
+            var hit = Terrain.pointedRay(this, from, center, context, end -> false);
+            check(hit != null && hit.getDirection() == face && hit.getBlockPos().equals(target), "Select " + face);
+            check(hit.getLocation().equals(Terrain.pointedAim(this, target, from, context, end -> false, 10)),
+                    "Recheck " + face);
+        }
+        blocks.clear();
+        BlockPos high = new BlockPos(0, 50, 150);
+        blocks.put(high, Blocks.OAK_LOG.defaultBlockState());
+        check(Terrain.pointedAim(this, high, eye, context, end -> false, 192) != null, "High distant log");
+        check(Terrain.pointedAim(this, high, eye, context, end -> false, 128) == null, "Out of range");
+        check(Terrain.pointedAim(this, high, eye, context, end -> true, 192) == null, "Obstructed ray");
+        blocks.clear();
+        blocks.put(target, Blocks.STONE.defaultBlockState());
+        BlockPos between = new BlockPos(0, 0, 2);
+        for (Block b : List.of(Blocks.LAVA, Blocks.WATER, Blocks.POWDER_SNOW, Blocks.MAGMA_BLOCK,
+                Blocks.FROSTED_ICE, Blocks.SAND, Blocks.TNT, Blocks.CHEST, Blocks.CRAFTING_TABLE)) {
+            blocks.put(between, b.defaultBlockState());
+            check(Terrain.pointedRay(this, new Vec3(.5,.5,.5), center, context, end -> false) == null,
+                    "Rejected foreground block");
+        }
+        blocks.put(between, Blocks.STONE.defaultBlockState());
+        check(Terrain.pointedAim(this, target, new Vec3(.5,.5,.5), context, end -> false, 32) == null,
+                "Same material occluding original target");
+        blocks.clear();
+        check(Terrain.pointedRay(this, eye, center, context, end -> false) == null, "Empty crosshair");
+    }
+
     public static void main(String[] args) {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
@@ -228,12 +305,15 @@ public final class TerrainTest implements BlockGetter {
         var registry = BuiltInRegistries.BLOCK;
         registry.prepareTagReload(new TagLoader.LoadResult<>(registry.key(), Map.of(
                 BlockTags.LOGS, List.of(registry.wrapAsHolder(Blocks.OAK_LOG)),
-                BlockTags.ICE, List.of(registry.wrapAsHolder(Blocks.ICE))))).apply();
+                BlockTags.ICE, List.of(registry.wrapAsHolder(Blocks.ICE), registry.wrapAsHolder(Blocks.PACKED_ICE),
+                        registry.wrapAsHolder(Blocks.BLUE_ICE), registry.wrapAsHolder(Blocks.FROSTED_ICE))))).apply();
         TerrainTest test = new TerrainTest();
         test.surfaces();
+        test.winter();
         test.landmarks();
         test.ground();
         test.groundCover();
+        test.pointed();
         System.out.println("InputX terrain checks passed (" + test.checks + ")");
     }
 }

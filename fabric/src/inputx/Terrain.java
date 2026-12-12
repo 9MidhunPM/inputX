@@ -10,6 +10,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.FallingBlockEntity;
@@ -19,6 +20,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.Fallable;
 import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
@@ -35,7 +37,6 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 /** Local walking surfaces and line of sight to one previously chosen landmark. */
 public final class Terrain {
     private static final int RADIUS = 10, SIZE = RADIUS * 2 + 1, VERTICAL = 4;
-    private static final double[] TRUNK = {1.5, 1.15, .75, .45, .25, 1.9, 2.25};
     private static final double[] PANEL = {1.35, .5, 1.75, .3};
     private static final double[] CHEST = {.5, .75, .25};
 
@@ -56,16 +57,30 @@ public final class Terrain {
     }
 
     private static boolean open(BlockState b) {
+        // The first layer has an outline but no collision. Stand on its support.
         return b.isAir() || b.getFluidState().isEmpty() && (undergrowth(b) || b.is(BlockTags.SAPLINGS)
+                || b.is(Blocks.SNOW) && b.getValue(SnowLayerBlock.LAYERS) == 1
                 || b.is(BlockTags.FLOWERS) && !b.is(Blocks.WITHER_ROSE));
+    }
+
+    private static boolean ice(BlockState b) {
+        return b.is(Blocks.ICE) || b.is(Blocks.PACKED_ICE) || b.is(Blocks.BLUE_ICE);
     }
 
     private static boolean support(BlockGetter level, BlockPos at, BlockState b) {
         if (!b.getFluidState().isEmpty() || b.getBlock() instanceof Fallable
                 || b.getBlock() instanceof DoorBlock || b.is(BlockTags.LEAVES)
-                || b.is(Blocks.MAGMA_BLOCK) || b.is(BlockTags.ICE) || b.is(Blocks.POWDER_SNOW)
+                || b.is(Blocks.MAGMA_BLOCK) || b.is(Blocks.POWDER_SNOW) || b.is(Blocks.FROSTED_ICE)
+                || b.is(BlockTags.ICE) && !ice(b)
                 || b.is(Blocks.SLIME_BLOCK) || b.is(Blocks.HONEY_BLOCK) || b.is(Blocks.CACTUS)
                 || b.is(BlockTags.CAMPFIRES)) return false;
+        if (b.is(Blocks.SNOW)) {
+            // Layered snow must rest on safe terrain, never mask a hazard.
+            BlockPos below = at.below();
+            BlockState under = level.getBlockState(below);
+            return !under.is(Blocks.SNOW) && under.isFaceSturdy(level, below, Direction.UP)
+                    && support(level, below, under);
+        }
         if (b.getBlock() instanceof StairBlock)
             return b.getValue(StairBlock.HALF) == Half.BOTTOM
                     && b.getValue(StairBlock.SHAPE) == StairsShape.STRAIGHT;
@@ -73,7 +88,7 @@ public final class Terrain {
                 || b.isCollisionShapeFullBlock(level, at);
     }
 
-    record Cell(char code, double height, double ceiling, Direction stair) {}
+    record Cell(char code, double height, double ceiling, Direction stair, boolean slippery) {}
 
     static Cell column(BlockGetter level, BlockPos feet, List<AABB> occupied) {
         // Follow the surface contiguous with foot level. Never skip a blocked
@@ -121,7 +136,10 @@ public final class Terrain {
             }
         }
         Direction stair = base.getBlock() instanceof StairBlock ? base.getValue(StairBlock.FACING) : null;
-        return new Cell(indoor ? 'i' : '.', height, ceiling, stair);
+        // Vanilla samples friction just over half a block below the feet.
+        // Thin snow on ice can therefore still leave the player coasting.
+        BlockState friction = height <= floor.getY() + .5 ? level.getBlockState(floor.below()) : base;
+        return new Cell(indoor ? 'i' : '.', height, ceiling, stair, ice(friction));
     }
 
     private static boolean loaded(ClientLevel level, BlockPos p) {
@@ -132,14 +150,14 @@ public final class Terrain {
     static Vec3 aim(BlockGetter level, BlockPos at, Vec3 eye, CollisionContext context,
                     Predicate<Vec3> obstructed) {
         BlockState state = level.getBlockState(at);
-        boolean trunk = state.is(BlockTags.LOGS);
+        if (state.is(BlockTags.LOGS)) return Visible.treeAim(level, at, eye, context, obstructed);
         boolean door = DoorBlock.isWoodenDoor(state);
-        if (!trunk && !door && !state.is(Blocks.CHEST)) return null;
+        if (!door && !state.is(Blocks.CHEST)) return null;
         BlockPos base = door && state.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER ? at.below() : at;
         // Aim at the panel itself, even when the door is edge-on or open.
         Vec3 center = door ? state.getShape(level, at).bounds().move(base).getCenter()
                            : Vec3.atCenterOf(base);
-        for (double dy : trunk ? TRUNK : door ? PANEL : CHEST) {
+        for (double dy : door ? PANEL : CHEST) {
             Vec3 target = new Vec3(center.x, base.getY() + dy, center.z);
             var hit = level.clip(new ClipContext(eye, target, ClipContext.Block.OUTLINE,
                                                 ClipContext.Fluid.ANY, context));
@@ -147,9 +165,8 @@ public final class Terrain {
             if (hit.getType() != HitResult.Type.BLOCK || hit.isInside() || hit.isWorldBorderHit()
                     || p.getX() != base.getX() || p.getZ() != base.getZ()) continue;
             int offset = p.getY() - base.getY();
-            if (offset < 0 || offset > (trunk ? 2 : door ? 1 : 0)
+            if (offset < 0 || offset > (door ? 1 : 0)
                     || !level.getBlockState(p).is(state.getBlock())) continue;
-            if (offset == 2 && !level.getBlockState(base.above()).is(state.getBlock())) continue;
             if (!obstructed.test(hit.getLocation())) return target;
         }
         return null;
@@ -179,7 +196,9 @@ public final class Terrain {
         return level.clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, context) {
             @Override
             public VoxelShape getBlockShape(BlockState state, BlockGetter world, BlockPos at) {
-                if (undergrowth(state) && state.getFluidState().isEmpty()) return Shapes.empty();
+                if (state.getFluidState().isEmpty() && (undergrowth(state)
+                        || state.is(Blocks.SNOW) && state.getValue(SnowLayerBlock.LAYERS) == 1))
+                    return Shapes.empty();
                 return super.getBlockShape(state, world, at);
             }
         });
@@ -199,14 +218,15 @@ public final class Terrain {
         return top(hit) && hit.getBlockPos().equals(at) ? target : null;
     }
 
-    private static JsonObject focus(ClientLevel level, LocalPlayer player, BlockPos at, boolean ground) {
+    private static JsonObject focus(ClientLevel level, LocalPlayer player, BlockPos at, boolean ground, int range) {
         JsonObject out = point(at);
         out.addProperty("visible", false);
         out.addProperty("id", "");
         out.addProperty("aim", at.getY() + .5);
         Vec3 eye = player.getEyePosition();
         Vec3 middle = Vec3.upFromBottomCenterOf(at, ground ? 1 : .5);
-        if (eye.distanceToSqr(middle) > (ground ? 26 * 26 : 36 * 36) || !loaded(level, at)) return out;
+        // A high visible crown can be closer than the foot of the tree.
+        if (Math.hypot(eye.x-middle.x, eye.z-middle.z) > range+5 || !loaded(level, at)) return out;
         BlockPos origin = BlockPos.containing(eye);
         for (int x = Math.min(origin.getX(), at.getX()) >> 4; x <= Math.max(origin.getX(), at.getX()) >> 4; x++)
             for (int z = Math.min(origin.getZ(), at.getZ()) >> 4; z <= Math.max(origin.getZ(), at.getZ()) >> 4; z++)
@@ -220,7 +240,9 @@ public final class Terrain {
             target = aim(level, at, eye, CollisionContext.of(player),
                     surface -> obstructed(level, player, eye, surface));
         }
-        if (target == null) return out;
+        if (target == null || eye.distanceToSqr(target) > range*range) return out;
+        if (!ground && level.getBlockState(BlockPos.containing(target)).is(BlockTags.LEAVES))
+            out.addProperty("crown", true);
         out.addProperty("visible", true);
         out.addProperty("id", Observe.block(level.getBlockState(at)));
         out.addProperty("aim", target.y);
@@ -235,12 +257,14 @@ public final class Terrain {
         out.add("ground", JsonNull.INSTANCE);
         LocalPlayer player = mc.player;
         Vec3 eye = player.getEyePosition();
-        Vec3 end = eye.add(player.getViewVector(1).scale(24));
+        int range = Visible.range(mc);
+        out.addProperty("renderDistance", range);
+        Vec3 end = eye.add(player.getViewVector(1).scale(range));
         var hit = groundRay(mc.level, eye, end, CollisionContext.of(player));
-        if (!top(hit) || eye.distanceToSqr(hit.getLocation()) > 24 * 24
+        if (!top(hit) || eye.distanceToSqr(hit.getLocation()) > range * range
                 || obstructed(mc.level, player, eye, hit.getLocation())) return out;
         BlockPos at = hit.getBlockPos();
-        JsonObject pin = focus(mc.level, player, at, true);
+        JsonObject pin = focus(mc.level, player, at, true, range);
         if (!pin.get("visible").getAsBoolean()) return out;
         JsonObject floor = point(at);
         floor.add("id", pin.get("id"));
@@ -249,9 +273,87 @@ public final class Terrain {
         return out;
     }
 
+    // Do not skip grass, snow, or any other outline here. The first face under
+    // the crosshair is the only possible destination, even on an overhead wall.
+    static BlockHitResult pointedRay(BlockGetter level, Vec3 from, Vec3 end, CollisionContext context,
+                                      Predicate<Vec3> obstructed) {
+        var hit = level.clip(new ClipContext(from, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, context));
+        if (hit.getType() != HitResult.Type.BLOCK || hit.isInside() || hit.isWorldBorderHit()) return null;
+        BlockPos at = hit.getBlockPos();
+        BlockState b = level.getBlockState(at);
+        if (!b.isCollisionShapeFullBlock(level, at) || !support(level, at, b)
+                || b.hasBlockEntity() || b.isSignalSource() || b.is(Blocks.TNT) || b.is(Blocks.CRAFTING_TABLE)
+                || !BuiltInRegistries.BLOCK.getKey(b.getBlock()).getNamespace().equals("minecraft")
+                || level instanceof ClientLevel client && (!loaded(client, at) || b.getMenuProvider(client, at) != null)
+                || obstructed.test(hit.getLocation())) return null;
+        return hit;
+    }
+
+    static Vec3 pointedAim(BlockGetter level, BlockPos at, Vec3 eye, CollisionContext context,
+                           Predicate<Vec3> obstructed, int range) {
+        if (new AABB(at).distanceToSqr(eye) > range * range) return null;
+        // A long, shallow ray to the center can hit the neighboring floor.
+        // Recheck the six face centers too, stopping at the first visible one.
+        Vec3 center = Vec3.atCenterOf(at);
+        for (int i = -1; i < 6; i++) {
+            Vec3 sample = i < 0 ? center : center.relative(Direction.values()[i], .49999);
+            var hit = pointedRay(level, eye, sample, context, obstructed);
+            if (hit != null && at.equals(hit.getBlockPos()) && eye.distanceToSqr(hit.getLocation()) <= range * range)
+                return hit.getLocation();
+        }
+        return null;
+    }
+
+    private static JsonObject pointedBlock(ClientLevel level, BlockPos at, Vec3 aim) {
+        JsonObject result = point(at);
+        result.addProperty("kind", "pointed");
+        result.addProperty("id", Observe.block(level.getBlockState(at)));
+        result.addProperty("aim", aim.y);
+        result.addProperty("aimX", aim.x);
+        result.addProperty("aimZ", aim.z);
+        return result;
+    }
+
+    public static JsonObject pointed(Minecraft mc) {
+        if (!LocalView.available(mc)) throw new IllegalStateException("No private single-player view");
+        JsonObject out = Observe.read(mc, "state");
+        out.add("pointed", JsonNull.INSTANCE);
+        Visible view = new Visible(mc, out);
+        var camera = mc.gameRenderer.mainCamera();
+        if (!camera.isInitialized() || camera.isDetached() || camera.entity() != mc.player) return out;
+        Vec3 from = camera.position();
+        var forward = camera.forwardVector();
+        Vec3 end = from.add(new Vec3(forward.x(), forward.y(), forward.z()).normalize().scale(Visible.range(mc)));
+        var hit = pointedRay(mc.level, from, end, view.context, view::obstructed);
+        if (hit == null || !view.inFrame(hit.getLocation())) return out;
+        // A partial-tick camera can be offset from the player's current eye.
+        if (!view.eye.equals(from) && mc.level.clip(new ClipContext(view.eye,
+                view.eye.lerp(hit.getLocation(), .99999), ClipContext.Block.OUTLINE,
+                ClipContext.Fluid.ANY, view.context)).getType() != HitResult.Type.MISS) return out;
+        out.add("pointed", pointedBlock(mc.level, hit.getBlockPos(), hit.getLocation()));
+        return out;
+    }
+
+    private static JsonObject pointedFocus(Minecraft mc, BlockPos at, int range, JsonObject out) {
+        Visible view = new Visible(mc, out);
+        Vec3 aim = loaded(mc.level, at) ? pointedAim(mc.level, at, view.eye, view.context,
+                view::obstructed, range) : null;
+        if (aim == null) {
+            JsonObject hidden = point(at);
+            hidden.addProperty("visible", false);
+            hidden.addProperty("id", "");
+            hidden.addProperty("aim", at.getY() + .5);
+            return hidden;
+        }
+        JsonObject pin = pointedBlock(mc.level, at, aim);
+        pin.addProperty("visible", true);
+        return pin;
+    }
+
     public static JsonObject read(Minecraft mc, String[] a) {
         boolean ground = a.length == 5 && "ground".equals(a[4]);
-        if (!LocalView.available(mc) || (a.length != 1 && a.length != 4 && !ground) || !"terrain".equals(a[0]))
+        boolean pointed = a.length == 5 && "pointed".equals(a[4]);
+        if (!LocalView.available(mc) || (a.length != 1 && a.length != 4 && !ground && !pointed) || !"terrain".equals(a[0]))
             throw new IllegalArgumentException("Invalid terrain request");
         ClientLevel level = mc.level;
         LocalPlayer player = mc.player;
@@ -263,13 +365,14 @@ public final class Terrain {
         out.addProperty("z0", start.getZ());
         List<AABB> occupied = occupied(level, player, new AABB(center).inflate(RADIUS, VERTICAL + 4, RADIUS));
         JsonArray terrain = new JsonArray(SIZE), heights = new JsonArray(SIZE);
-        JsonArray ceiling = new JsonArray(SIZE), steps = new JsonArray();
+        JsonArray ceiling = new JsonArray(SIZE), steps = new JsonArray(), slippery = new JsonArray(SIZE);
         for (int dz = 0; dz < SIZE; dz++) {
-            StringBuilder row = new StringBuilder(SIZE);
+            StringBuilder row = new StringBuilder(SIZE), iceRow = new StringBuilder(SIZE);
             JsonArray y = new JsonArray(SIZE), clear = new JsonArray(SIZE);
             for (int dx = 0; dx < SIZE; dx++) {
                 BlockPos feet = start.offset(dx, 0, dz);
                 Cell cell = loaded(level, feet) ? column(level, feet, occupied) : null;
+                iceRow.append(cell != null && cell.slippery() ? 'i' : '.');
                 if (cell == null) {
                     row.append('#');
                     y.add(JsonNull.INSTANCE);
@@ -286,6 +389,7 @@ public final class Terrain {
                 }
             }
             terrain.add(row.toString());
+            slippery.add(iceRow.toString());
             heights.add(y);
             ceiling.add(clear);
         }
@@ -293,9 +397,13 @@ public final class Terrain {
         out.add("heights", heights);
         out.add("ceiling", ceiling);
         out.add("steps", steps);
-        if (a.length >= 4)
-            out.add("focus", focus(level, player, new BlockPos(Integer.parseInt(a[1]),
-                    Integer.parseInt(a[2]), Integer.parseInt(a[3])), ground));
+        out.add("slippery", slippery);
+        int range = Visible.range(mc);
+        out.addProperty("renderDistance", range);
+        if (a.length >= 4) {
+            BlockPos at = new BlockPos(Integer.parseInt(a[1]), Integer.parseInt(a[2]), Integer.parseInt(a[3]));
+            out.add("focus", pointed ? pointedFocus(mc, at, range, out) : focus(level, player, at, ground, range));
+        }
         return out;
     }
 }
