@@ -59,6 +59,10 @@ public sealed class LiveSession : IDisposable
     {
         lock (gate) return Ready && policy.Arm(listener.Ready, Foreground);
     }
+    public bool BeginEditing()
+    {
+        lock (gate) return Ready && Armed && targets.Matches(Lease) && focus.Edit(Native.GetForegroundWindow());
+    }
     public bool ReturnToTarget() => Ready && targets.Matches(Lease) && focus.ReturnToTarget();
     public CommandTicket? BeginCommand(long generation)
     {

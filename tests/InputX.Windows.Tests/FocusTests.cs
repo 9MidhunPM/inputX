@@ -36,6 +36,26 @@ public sealed class FocusTests
     }
 
     [Fact]
+    public void TypingCannotSilentlyReturnToTheGameOrStartMovement()
+    {
+        var focus=new CommandFocus(11,22);
+        Assert.False(focus.Edit(11));
+        Assert.False(focus.Edit(33));
+        Assert.True(focus.Edit(22));
+        Assert.False(focus.Allows(11));
+        Assert.True(focus.Allows(22));
+        Assert.False(focus.Start(11));
+        Assert.False(focus.Leave(11));
+        Assert.False(focus.Leave(33));
+        Assert.True(focus.Leave(22));
+        Assert.True(focus.Allows(11));
+        Assert.True(focus.Start(11));
+        Assert.False(focus.Edit(22));
+        Assert.False(focus.Leave(22));
+        Assert.False(focus.Allows(22));
+    }
+
+    [Fact]
     public void RailNeverGetsAnEditorException()
     {
         var focus = new CommandFocus(11, 0);
@@ -43,6 +63,8 @@ public sealed class FocusTests
         Assert.False(focus.Allows(22));
         Assert.True(focus.Allows(11));
         Assert.False(focus.Start(11));
+        Assert.False(focus.Edit(0));
+        Assert.False(focus.Leave(0));
     }
 
     [Theory]

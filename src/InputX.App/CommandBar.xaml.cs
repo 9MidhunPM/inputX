@@ -25,7 +25,7 @@ internal sealed partial class CommandBar : Window
     private SessionNotifications? notifications;
     private Profile? profile;
     private CancellationTokenSource? pending;
-    private bool collapsed, switching, closing, enterPressed, fault;
+    private bool collapsed, switching, closing, enterPressed, escapePressed, fault;
     private string shortcut = "";
     private record Option(Profile Value)
     {
@@ -58,7 +58,12 @@ internal sealed partial class CommandBar : Window
         VisionConsent.Text=AllowVision.IsEnabled ?
             "Enable AI vision for this session. Visual commands use local capture and share your words, action labels and up to 5 game views with OpenAI. Charges may apply." :
             "For visual commands, choose Edit controls → Access → Personal cloud access. Local commands work offline.";
-        Deactivated += (_,_) => enterPressed=false;
+        Deactivated += (_,_) =>
+        {
+            enterPressed=escapePressed=false;
+            if (!closing && !collapsed && !switching && session?.Armed==true)
+                Halt("Typing interrupted. Input is off.");
+        };
         SourceInitialized += (_,_) =>
         {
             var hwnd=new WindowInteropHelper(this).Handle;
@@ -151,7 +156,7 @@ internal sealed partial class CommandBar : Window
         if (e.Key==Key.Escape)
         {
             e.Handled=true;
-            if (!e.IsRepeat && session!=null) Toggle();
+            if (!e.IsRepeat && session!=null) escapePressed=true;
         }
         if (e.Key==Key.Enter && Entry.IsKeyboardFocused)
         {
@@ -162,6 +167,13 @@ internal sealed partial class CommandBar : Window
 
     private void KeyUpInBar(object sender,KeyEventArgs e)
     {
+        if (e.Key==Key.Escape && escapePressed)
+        {
+            e.Handled=true;
+            escapePressed=false;
+            Toggle();
+            return;
+        }
         if (e.Key!=Key.Enter || !enterPressed) return;
         e.Handled=true;
         enterPressed=false;
@@ -224,8 +236,12 @@ internal sealed partial class CommandBar : Window
             return;
         }
         FoldTo(false);
-        if (!Activate() && !IsActive) { Status("Click the command bar to type."); return; }
-        Entry.Focus();
+        if ((!Activate() && !IsActive) || !Entry.Focus() || !session.BeginEditing())
+        {
+            Halt("Couldn’t focus the command field. Input is off.");
+            return;
+        }
+        Status("Type here. Enter to send, Esc to close.");
     }
 
     private void ToggleFromShortcut()
