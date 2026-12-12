@@ -69,7 +69,7 @@ internal sealed partial class Shell
                 return;
             }
             string? rejected = null;
-            var currentRail = new Rail(session,mode,Map,prefs,selected.Caption,worked,id => rejected=id);
+            var currentRail = new Rail(session,mode,Map,prefs,selected.Caption,worked,id => rejected=id,notes,()=>TryLocal(KeepNotes));
             rail = currentRail;
             currentRail.Closed += (_,_) =>
             {
@@ -81,7 +81,7 @@ internal sealed partial class Shell
                     teaching.Reject(rejected);
                 }
                 Show();
-                ShowPage(ControlsTitle);
+                ShowPage(currentRail.ReviewGoal ? GoalTitle : ControlsTitle);
                 Tell(faulted ? "Input fault. Check for stuck keys and restart." : rejected!=null ?
                     "Control disabled. Change its binding." : "Disarmed. Check your controls.");
             };

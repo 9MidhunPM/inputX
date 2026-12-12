@@ -38,11 +38,13 @@ internal sealed partial class Shell : Window
         pages.Add(("Practice", "hand", Practice));
         if (!practiceOnly) pages.Add((WindowsTitle,"window",ChooseWindow));
         pages.Add((ControlsTitle, "controls", ControlsPage));
+        pages.Add((GoalTitle,"flag",Goals));
         pages.Add(("Access","settings",AccessPage));
         TryLocal(() => prefs = store.PreferencesOrDefault());
         Contrast = prefs.Contrast;
         BuildLayout();
-        ShowPage("Practice");
+        if (!practiceOnly) RestoreNotes();
+        ShowPage(notes.InReview ? GoalTitle : "Practice");
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -125,6 +127,7 @@ internal sealed partial class Shell : Window
     }
     private void Help()
     {
+        if (notes.Goal.Length > 0) { notes.More(); ShowPage(GoalTitle); return; }
         back = () => ShowPage(current);
         Page("Help", "Take as long as you need.", Card(Stack(
             Text("Practice records your choices here. The game receives nothing."),
@@ -159,6 +162,8 @@ internal sealed partial class Shell : Window
         var next = Row(Btn("Teach a button", () => { ShowPage(ControlsTitle); EditTile(); }, "add"));
         if (!practiceOnly) next.Children.Add(Btn("Choose a window",()=>ShowPage(WindowsTitle),"window",Tone.Primary));
         body.Children.Add(next);
+        if (notes.Goal.Length > 0)
+            body.Children.Add(Btn(notes.Goal,()=>ShowPage(GoalTitle),notes.Picture,Tone.Soft));
         if (!Map.Actions.IsEmpty)
         {
             var tiles = Columns(2);

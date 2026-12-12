@@ -25,6 +25,10 @@ internal sealed partial class Rail : Window
     private readonly Preferences prefs;
     private readonly HashSet<string> worked;
     private readonly Action<string> reject;
+    private readonly GoalNotes notes;
+    private readonly Action save;
+    private readonly StackPanel support = new();
+    public bool ReviewGoal { get; private set; }
     private RailSurface? surface;
     private int page;
     private Tile? testing;
@@ -32,13 +36,15 @@ internal sealed partial class Rail : Window
     public bool Faulted => session.Faulted;
 
     public Rail(LiveSession session, PlayMode mode, Profile profile, Preferences preferences, string caption,
-        HashSet<string> worked, Action<string> reject)
+        HashSet<string> worked, Action<string> reject, GoalNotes notes, Action save)
     {
         this.session = session;
         this.mode = mode;
         this.profile = profile;
         this.worked = worked;
         this.reject = reject;
+        this.notes = notes;
+        this.save = save;
         prefs = preferences;
         Title = "InputX rail";
         WindowStyle = WindowStyle.None;
@@ -63,7 +69,9 @@ internal sealed partial class Rail : Window
         DockPanel.SetDock(top,Dock.Top);
         root.Children.Add(top);
         AutomationProperties.SetLiveSetting(message,AutomationLiveSetting.Polite);
-        root.Children.Add(new ScrollViewer { Content=Stack(message,extra,tiles),VerticalScrollBarVisibility=ScrollBarVisibility.Auto });
+        message.Height=66;
+        message.TextTrimming=TextTrimming.CharacterEllipsis;
+        root.Children.Add(new ScrollViewer { Content=Stack(message,extra,tiles,support),VerticalScrollBarVisibility=ScrollBarVisibility.Auto });
         Content = root;
         session.Stopped += OnStopped;
         SourceInitialized += (_,_) =>
@@ -144,6 +152,19 @@ internal sealed partial class Rail : Window
             grid.Children.Add(tile);
         }
         tiles.Children.Add(grid);
+        support.Children.Clear();
+        if (notes.Goal.Length > 0)
+        {
+            support.Children.Add(Key("goal",notes.Goal,notes.Picture,GoalReview,Tone.Soft));
+            if (notes.Next.Length > 0)
+                support.Children.Add(Key("done","I finished  ·  "+notes.Next,"check",() =>
+                {
+                    notes.Verify(true);
+                    save();
+                    Render();
+                    Say("Step marked. Help is still available.");
+                }));
+        }
         if (profile.Actions.Length>4)
             tiles.Children.Add(Key("more","More","more",()=>{ page=(page+1)%((profile.Actions.Length+3)/4); Render(); }));
     }
@@ -188,7 +209,26 @@ internal sealed partial class Rail : Window
         Close();
     }
 
-    private void Help() => Say($"Choose a picture. Back returns to setup. Ctrl+Shift+F{prefs.StopKey} stops control.");
+    private void GoalReview()
+    {
+        session.Stop("Taking a break.");
+        ReviewGoal=true;
+        save();
+        Close();
+    }
+
+    private void Help()
+    {
+        if (testing != null) { Say("Choose Worked or No. Stop is always available."); return; }
+        if (notes.Goal.Length == 0) { Say($"Choose a picture. Back returns to setup. Ctrl+Shift+F{prefs.StopKey} stops control."); return; }
+        notes.More();
+        extra.Children.Clear();
+        extra.Children.Add(Card(Stack(Text(notes.Hint),
+            Columns(2,Key("less","Less","undo",()=>{ notes.Less(); extra.Children.Clear(); Say(notes.Hint); }),
+                      Key("dismiss","Hide","close",()=>{notes.Hide();extra.Children.Clear();})),
+            Key("break","Take a break","pause",GoalReview)),Tint));
+        Say("Help again for more detail.");
+    }
     private void Say(string note)
     {
         message.Text = note;
