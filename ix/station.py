@@ -1,4 +1,4 @@
-"""Place and open a specific nearby crafting table with normal player controls."""
+"""Place a workstation and open a specific table with normal player controls."""
 import math
 
 from .desktop import Fault
@@ -11,31 +11,41 @@ TABLE = "crafting_table"
 def _standing(view, previous=None):
     if (not view["grounded"] or view["flying"]
             or view.get("signals", {}).get("crouching")):
-        raise Fault("Stand still without crouching to use a crafting table")
+        raise Fault("Stand still without crouching to use a workstation")
     if view["offhand"] != "air":
         raise Fault("Empty your offhand first")
     if previous and (view["world"] != previous["world"] or view["tick"] <= previous["tick"]
                      or math.dist(_position(view), _position(previous)) > .06):
-        raise Fault("You moved or the view of the crafting table expired")
+        raise Fault("You moved or the view of the workstation expired")
 
 
-def _can_place(view):
-    return (view["safePlace"] is True and view["heldBlock"] == TABLE
-            and view["items"][view["selected"]] == TABLE
+def _can_place(view, item=TABLE):
+    return (view["safePlace"] is True and view["heldBlock"] == item
+            and view["items"][view["selected"]] == item
             and view["hit"] and view["hit"]["face"] == "up")
 
 
-def place(session, bridge):
-    session.progress("Equipping the crafting table", "Building")
+def place(session, bridge, *, destination=None, item=TABLE):
+    if item not in (TABLE, "furnace") or (item == "furnace" and destination is None):
+        raise Fault("Choose a supported workstation and a safe spot")
+    label = item.replace("_", " ")
+    session.progress(f"Equipping the {label}", "Building")
     initial = bridge.read()
     _standing(initial)
-    bridge.equip(TABLE)
+    bridge.equip(item)
+    if destination is not None:
+        # A mining goal has reserved its exit. Never redirect this placement
+        # to a garden plot or to a different block under the crosshair.
+        x, y, z = destination
+        bridge.face(x+.5, y, z+.5)
     view = bridge.read("block")
     _standing(view, initial)
     slot = view["selected"]
-    if view["items"][slot] != TABLE:
-        raise Fault("I couldn't equip a crafting table")
-    direct = _can_place(view)
+    if view["items"][slot] != item:
+        raise Fault(f"I couldn't equip a {label}")
+    direct = _can_place(view, item)
+    if destination is not None and (not direct or _position(view["hit"]) != (x,y-1,z)):
+        raise Fault(f"I couldn't verify the chosen spot for the {label}")
     if direct:
         base = view["hit"]
         soil = base["id"]
@@ -48,14 +58,14 @@ def place(session, bridge):
     x, y, z = _position(base)
     destination = x, y+1, z
     session.waypoint(x+.5, y+1.5, z+.5)
-    session.progress("Placing one crafting table", "Building")
+    session.progress(f"Placing one {label}", "Building")
     if not direct:
         bridge.face(x+.5, y+1., z+.5)
     aimed = bridge.read("block")
     _standing(aimed, view)
-    if (not _can_place(aimed) or aimed["selected"] != slot
+    if (not _can_place(aimed, item) or aimed["selected"] != slot
             or _position(aimed["hit"]) != (x,y,z) or aimed["hit"]["id"] != soil):
-        raise Fault("I couldn't confirm a clear spot for the crafting table")
+        raise Fault(f"I couldn't confirm a clear spot for the {label}")
     session.check()
     bridge.use()
     # Require a second observation after Minecraft's initial prediction.
@@ -63,11 +73,12 @@ def place(session, bridge):
     for _ in range(6):
         session.wait(.07)
         block = bridge.inspect(*destination)
-        if block == TABLE:
+        if block == item:
             if seen:
-                session.memory.table = destination
-                session.report("Placed a crafting table")
-                return
+                if item == TABLE:
+                    session.memory.table = destination
+                session.report(f"Placed a {label}")
+                return destination
             seen = True
         elif seen or block != "air":
             break
@@ -90,12 +101,14 @@ def _table(view, remembered):
     raise Fault("Stand within reach of a crafting table")
 
 
-def open_table(session, bridge):
+def open_table(session, bridge, *, expected=None):
     session.progress("Finding your crafting table", "Scanning")
     view = bridge.read("tables")
     _standing(view)
     table = _table(view, getattr(session.memory, "table", None))
     pos = _position(table)
+    if expected is not None and pos != expected:
+        raise Fault("I lost the selected crafting table")
     aim = table["aimX"], table["aim"], table["aimZ"]
     session.waypoint(*aim)
     session.progress("Opening the crafting table", "Using")

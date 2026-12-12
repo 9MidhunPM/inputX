@@ -371,6 +371,14 @@ class Jump(unittest.TestCase):
             return dict(self.start, tick=self.m.connection.tick, x=x, y=y, grounded=grounded)
         return travel._move(self.m.session, self.m, sample, self.start, self.seg)
 
+    def test_short_correction_brakes_after_motion_is_observed(self):
+        cell(self.start,-1,0,64)
+        self.start.update(x=.2)
+        self.seg = Segment(.5,.5,64., "walk")
+        end = self.move([(x,64.,True) for x in (.2,.2,.298,.352,.381,.397,.406,.41)])
+        self.assertEqual([op for op,_ in self.m.events], ["hold","renew","up"])
+        self.assertLess(abs(end["x"]-.5), .12)
+
     def test_release_before_landing_and_wait_for_momentum_to_settle(self):
         frames = [(.5,64.,True), (.598,64.42,False), (.671,64.753,False),
                   (.757,65.001,False), (.855,65.166,False), (.964,65.249,False),

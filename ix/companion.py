@@ -12,6 +12,63 @@ from .profile import KEY, Profile
 from .signals import decode
 
 
+_DIAMOND_ORES = {"diamond_ore", "deepslate_diamond_ore"}
+_VISIBLE_ORES = _DIAMOND_ORES | {"iron_ore", "deepslate_iron_ore"}
+_DIAMOND_PICKS = {"iron_pickaxe", "diamond_pickaxe", "netherite_pickaxe"}
+
+
+def _check_mining(kind, view):
+    """Validate the bounded observations before any aiming, digging or stepping."""
+    try:
+        for key, expected in (("remaining", int), ("silkTouch", bool)):
+            values = view[key]
+            if (not isinstance(values, list) or len(values) != 36
+                    or any(type(v) is not expected for v in values)):
+                raise ValueError
+        if not all(0 <= n < 2**31 for n in view["remaining"]):
+            raise ValueError
+        if kind == "quarry":
+            options = view["tunnel"]
+            if not isinstance(options, list) or len(options) > 4:
+                raise ValueError
+            for step in options:
+                if (any(type(step[k]) is not int for k in ("dx","dz","near","far"))
+                        or abs(step["dx"])+abs(step["dz"]) != 1
+                        or step["near"] not in range(4) or step["far"] not in range(4)):
+                    raise ValueError
+            if len({(s["dx"],s["dz"]) for s in options}) != len(options):
+                raise ValueError
+        elif kind == "ores":
+            ores = view["ores"]
+            eye = view["x"], view["eye"], view["z"]
+            reach = view["reach"]
+            if (not isinstance(ores, list) or len(ores) > 32 or reach <= 0
+                    or any(type(n) not in (float,int) or not math.isfinite(n) for n in (*eye,reach))):
+                raise ValueError
+            for ore in ores:
+                aim = ore["aimX"], ore["aim"], ore["aimZ"]
+                if (ore["id"] not in _VISIBLE_ORES
+                        or any(type(ore[k]) is not int or type(n) not in (float,int)
+                               or not ore[k] <= n <= ore[k]+1 for k,n in zip("xyz",aim))
+                        or math.dist(eye,aim) > min(6,reach)+.001):
+                    raise ValueError
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise Fault("Invalid mining observation. Check the InputX mod version") from exc
+
+
+def _diamond_ready(view):
+    hit = view.get("hit")
+    if (not hit or hit["id"] not in _DIAMOND_ORES or view.get("safeBreak") is not True
+            or view.get("grounded") is not True or view.get("flying") is not False):
+        return False
+    if view.get("creative") is True:
+        return True  # Preserve manual Creative block removal without promising a drop.
+    slot = view.get("selected")
+    return (view.get("survival") is True and view.get("canHarvest") is True
+            and type(slot) is int and 0 <= slot < 9 and view["remaining"][slot] > 0
+            and view["items"][slot] in _DIAMOND_PICKS)
+
+
 def location(pid):
     return Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / f"inputx-{pid}" / "view"
 
@@ -84,11 +141,14 @@ class Bridge:
         self.supports_routes = False
         self.supports_survival = False
         self.supports_livestock = False
+        self.supports_mining = False
+        self._diamond_hit = None
 
     def _record(self, view):
         self.supports_routes = view.get("terrainVersion") == 1
         self.supports_survival = view.get("survivalVersion") == 1
         self.supports_livestock = view.get("livestockVersion") == 1
+        self.supports_mining = type(view.get("miningVersion")) is int and view["miningVersion"] == 1
         if "signals" in view:
             view["signals"] = decode(view)
             if self.supports_survival:
@@ -113,14 +173,23 @@ class Bridge:
 
     def read(self, kind="state"):
         if kind not in {"state", "near", "trees", "plot", "block", "landmarks", "terrain", "ground", "pointed",
-                        "tables", "drops", "quarry", "animal", "livestock", "table"}:
+                        "tables", "furnaces", "drops", "quarry", "ores", "animal", "livestock", "table"}:
             raise Fault("Unknown observation")
+        self._diamond_hit = None
         self.session.check()
         view = self.connection.request(kind)
         self.session.check()
         if kind == "table" and view.get("table") is not True:
             raise Fault("The crafting table is no longer open")
-        return self._record(view)
+        mining = type(view.get("miningVersion")) is int and view["miningVersion"] == 1
+        if kind == "ores" and not mining:
+            raise Fault("Update the InputX mod before looking for diamonds")
+        if mining and kind in {"ores", "quarry", "block"}:
+            _check_mining(kind,view)
+        self._record(view)
+        if kind == "block" and (mining or view.get("creative") is True) and _diamond_ready(view):
+            self._diamond_hit = (view["world"],view["tick"],view["hit"].copy())
+        return view
 
     def terrain(self, target):
         coords = tuple(target[k] for k in ("x","y","z"))
@@ -136,7 +205,8 @@ class Bridge:
         self.session.check()
         c = self.connection
         if c.world is None or name not in {"aim", "pan", "craft", "check", "dig", "mine", "equip",
-                                          "interactanimal", "bench", "benchcheck", "closetable"}:
+                                          "interactanimal", "bench", "benchcheck", "closetable",
+                                          "smelt", "smeltcheck", "closefurnace"}:
             raise Fault("Missing a fresh Minecraft observation")
         reply = c.request(f"{name} {c.world} {c.tick} {args}".rstrip())
         self.session.check()
@@ -165,6 +235,12 @@ class Bridge:
         return value
 
     def break_block(self, hit):
+        if hit["id"] in _DIAMOND_ORES:
+            # A visible ore sample is not sufficient to start a dig. Require a
+            # fresh crosshair and tool check, consumed once even on cancellation.
+            checked, self._diamond_hit = self._diamond_hit, None
+            if checked != (self.connection.world,self.connection.tick,hit):
+                raise Fault("Check the diamond ore under the crosshair and equip an iron or better pickaxe")
         args = f"{hit['x']:d} {hit['y']:d} {hit['z']:d} {hit['id']}"
         end = time.monotonic() + 10
         if self._action("dig", args)["done"]:
@@ -229,15 +305,19 @@ class Bridge:
         if self.read()["selected"] != index:
             raise Fault("I couldn't equip the requested hotbar slot")
 
-    def equip(self, item):
+    def equip(self, item, src=None):
         choices = {material+"_"+kind for material in ("wooden","stone","iron","diamond","netherite","golden","copper")
                    for kind in ("axe","pickaxe")}
-        if item != "crafting_table" and item not in choices:
+        if item not in {"crafting_table", "furnace"} and item not in choices:
             raise Fault("Unsupported equipment")
         state = self.read()
         if item not in state["items"]:
             raise Fault("I need a " + item.replace("_"," "))
-        src = slot = state["items"].index(item)
+        if src is None:
+            src = state["items"].index(item)
+        elif type(src) is not int or not 0 <= src < 36 or state["items"][src] != item:
+            raise Fault("Your equipment changed")
+        slot = src
         if src >= 9:
             hotbar = state["items"][:9]
             old = next((v for v in ("air", "leaf_litter", "dirt", "cobblestone") if v in hotbar), None)

@@ -56,6 +56,8 @@ def _move(session, bridge, sample, start, seg, onward=None, *, path=None):
     previous = length
     key = session.profile.keys["forward"]
     jump = seg.kind == "jump"
+    recenter = (seg.kind == "walk" and length <= .315
+                and (seg.x,seg.z) == (math.floor(start["x"])+.5,math.floor(start["z"])+.5))
     stalls = 0
     epoch = session.state.epoch
     deadline = time.monotonic() + 11
@@ -110,6 +112,11 @@ def _move(session, bridge, sample, start, seg, onward=None, *, path=None):
                         if cue:
                             preview(bridge, view, path, cue)
             coast = friction if friction is not None else min(.40, max(.10, speed * 1.65))
+            # The first normal walking tick plus inertia covers about .21
+            # blocks. Another held tick can overshoot a small correction and
+            # put the player just as far off center on the opposite side.
+            if recenter and not sliding and progress >= .085:
+                break
             if jump and not view["grounded"]:
                 coast = min(.50, max(.30, speed * 3.0))
             elif seg.kind == "drop":

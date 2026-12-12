@@ -5,7 +5,8 @@ import math
 import os
 import tempfile
 
-from .blocks import _inventory
+from . import dig_route
+from .blocks import SOIL, _inventory
 from .desktop import Fault
 from .home import _identity
 from .profile import ROOT
@@ -13,13 +14,21 @@ from .terrain import _Grid, Segment
 from .travel import _move, _safe
 
 
-_DIRT = {"dirt", "rooted_dirt", "grass_block", "podzol", "coarse_dirt"}
-_ROCK = {"stone", "granite", "andesite", "diorite"}
-_GRASS = {"short_grass", "tall_grass", "leaf_litter", "fern", "large_fern", "short_dry_grass", "tall_dry_grass"}
-_PICKS = ("stone_pickaxe", "wooden_pickaxe")
+_DIRT = SOIL
+_ROCK = {"stone", "granite", "andesite", "diorite", "deepslate", "tuff", "calcite"}
+_ORES = {prefix + mineral + "_ore" for prefix in ("", "deepslate_")
+         for mineral in ("coal", "copper", "iron", "lapis", "redstone", "gold", "emerald", "diamond")}
+_DIAMONDS = {"diamond_ore", "deepslate_diamond_ore"}
+_GRASS = {"short_grass", "tall_grass", "leaf_litter", "fern", "large_fern", "short_dry_grass", "tall_dry_grass", "snow"}
+_PICKS = tuple(f"{material}_pickaxe" for material in
+               ("stone", "wooden", "copper", "iron", "diamond", "netherite", "golden"))
 _MAX_DEPTH = 8
+_MIN_Y = -54
+_MAX_STEPS = 384
+_MAX_TUNNEL = 64
+_BATCH = 4
+_STRONG = {"iron_pickaxe", "diamond_pickaxe", "netherite_pickaxe"}
 _MINES = ROOT / ".local" / "mines"
-_DIRECTIONS = {(1,0),(-1,0),(0,1),(0,-1)}
 
 
 @dataclass
@@ -28,6 +37,7 @@ class Staircase:
     path: list[tuple[int, int, int]]
     direction: tuple[int, int] | None = None
     save: str | None = None
+    detours: int = 0
 
 
 def _record(view):
@@ -51,7 +61,7 @@ def _save(view, stair):
         fd, name = tempfile.mkstemp(dir=_MINES, prefix=".stair-")
         try:
             with os.fdopen(fd, "w") as f:
-                json.dump([*stair.path[0], *stair.direction, len(stair.path)//2], f)
+                json.dump(dig_route.encode(stair), f)
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(name, path)
@@ -68,19 +78,17 @@ def _restore(view):
         return None
     try:
         with record.open("rb") as f:
-            values = json.loads(f.read(256))
-        if not isinstance(values, list) or not all(type(n) is int for n in values):
+            raw = f.read(dig_route.MAX_BYTES+1)
+        if len(raw) > dig_route.MAX_BYTES:
             raise ValueError
-        x,y,z,dx,dz,depth = values
-        if (not 0 <= depth <= _MAX_DEPTH or (dx,dz) not in _DIRECTIONS
-                or max(abs(x),abs(z)) > 30_000_000 or abs(y)>4096):
-            raise ValueError
-        path = [(x+i*dx,y-(i+1)//2,z+i*dz) for i in range(2*depth+1)]
-        if _feet(view) in path:
-            return Staircase(view["world"], path, (dx,dz), view["save"])
+        path, direction, detours = dig_route.decode(json.loads(raw), _MAX_STEPS, _MAX_TUNNEL)
+        # A side pickup or an interrupted move can leave the player off the
+        # path. Keep a completed exit so _start cannot replace it after rearm.
+        if len(path) > 1 or _feet(view) in path:
+            return Staircase(view["world"], path, direction, view["save"], detours)
     except FileNotFoundError:
         return None
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, RecursionError) as error:
         raise Fault("I couldn't verify the recorded staircase") from error
 
 
@@ -94,8 +102,10 @@ def _check(view, stair):
             or view["signals"]["dimension"] != "overworld"
             or not view["grounded"] or abs(view["y"] - round(view["y"])) > .02):
         raise Fault("I need stable, dry ground in the same Overworld")
-    if _feet(view) not in stair.path:
-        raise Fault("Stand on the recorded steps before continuing")
+    here = _feet(view)
+    if here not in stair.path:
+        x,y,z = min(stair.path, key=lambda p: math.dist(here,p))
+        raise Fault(f"Rejoin the saved steps near X {x} Y {y} Z {z} and say get back to the surface")
 
 
 def _centered(view, limit=.12):
@@ -113,16 +123,22 @@ def _terrain(bridge, stair):
 
 def _center(session, bridge, stair):
     """A takeoff or cut at the edge of a tile can undermine the player."""
-    for attempt in range(4):
+    start = None
+    for attempt in range(6):
         view = _terrain(bridge, stair)
         _check(view, stair)
+        if start is not None and _feet(view) != start:
+            raise Fault("I left the step while centering")
+        start = _feet(view)
         if _centered(view):
             return view
-        if attempt == 3:
+        if attempt == 5:
             raise Fault("I couldn't center on the step")
         x,y,z = _feet(view)
-        _move(session, bridge, lambda: _terrain(bridge, stair), view,
-              Segment(x+.5,z+.5,y,"walk"))
+        end = _move(session, bridge, lambda: _terrain(bridge, stair), view,
+                    Segment(x+.5,z+.5,y,"walk"))
+        if math.dist((end["x"],end["z"]), (view["x"],view["z"])) < .01:
+            raise Fault("The path to the center of the step is blocked")
 
 
 def _cross(session, bridge, stair, goal):
@@ -138,6 +154,8 @@ def _cross(session, bridge, stair, goal):
     depth = stair.path[0][1] - y
     if stair.path.index(goal) < stair.path.index((x,y,z)):
         session.progress(f"Back to the surface   ·   {depth} blocks below", "Climbing")
+    elif y == b:
+        session.progress(f"Crossing the landing   ·   Y {y}", "Mining")
     else:
         session.progress("Stepping down and picking up drops", "Going down")
     end = _move(session, bridge, lambda: _terrain(bridge, stair), view,
@@ -148,50 +166,75 @@ def _cross(session, bridge, stair, goal):
     return end
 
 
-def _next_cut(view, stair):
+def _next_cut(view, stair, level=False):
     """Accept only the next opening in the selected direction."""
     _check(view, stair)
     if _feet(view) != stair.path[-1] or not _centered(view):
         raise Fault("Stay on the last step while digging")
     x,y,z = stair.path[-1]
     dx,dz = stair.direction
-    option = next((o for o in view["quarry"] if (o["dx"],o["dz"]) == (dx,dz)), None)
+    options = dig_route.options(view, level)
+    option = next((o for o in options if (o["dx"],o["dz"]) == (dx,dz)), None)
     if option is None:
-        raise Fault("No safe room for the next step. Say get back to the surface")
+        raise Fault("The opening changed while I was aiming. Stopped before breaking the block.")
     for distance, field in ((1,"near"), (2,"far")):
         dy = option[field]
-        if type(dy) is not int or dy not in range(-1,4):
+        if type(dy) is not int or dy not in range(0 if level else -1,4):
             raise Fault("I couldn't check the next landing")
         if dy != 3:
             return x+distance*dx, y+dy, z+distance*dz
     return None
 
 
-def _choose(view, terrain):
-    grid = _Grid(terrain)
-    x,y,z = _feet(view)
-    if (grid.floor.get((x,z)) != y or grid.ceiling[(x,z)] < y+3.08
-            or terrain["terrain"][z-grid.z0][x-grid.x0] != "."):
-        raise Fault("Start on a full block outside with clear space above")
+def _choose(view, terrain, level=False):
+    entrance = Staircase(view["world"], [_feet(view)])
+    return dig_route.choose_heading(terrain, view, entrance, level).direction
+
+
+def _reserve(view):
+    """Reserve two uses of a single pick that will actually drop diamonds."""
+    remaining = view.get("remaining", ())
+    silk = view.get("silkTouch", ())
+    if len(remaining) != 36 or len(silk) != 36:
+        raise Fault("I couldn't check the pickaxes for a diamond search")
+    spare = [i for i, item in enumerate(view["items"])
+             if item in _STRONG and not silk[i] and remaining[i] >= 2]
+    if not spare:
+        raise Fault("Bring an iron or better pickaxe with two uses left and no Silk Touch")
+    return min(spare, key=remaining.__getitem__)
+
+
+def _tool(view, material, diamonds):
+    held = view["selected"]
+    items = view["items"]
+    uses = view.get("remaining")
+    reserve = _reserve(view) if diamonds else None
+    if material not in _ROCK | _ORES:
+        if items[held] not in _PICKS:
+            return held
+        if "air" in items[:9]:
+            return items[:9].index("air")
+        if held == reserve and uses[held] <= 2:
+            raise Fault("Free a hotbar slot to protect the last pickaxe")
+        return held
     choices = []
-    for option in view["quarry"]:
-        dx,dz = option["dx"],option["dz"]
-        if (dx,dz) not in _DIRECTIONS:
+    for i,item in enumerate(items):
+        if item not in _PICKS or uses and uses[i] <= (2 if i == reserve else 0):
             continue
-        # Require clear ground on the far side of the return jump as well.
-        back = x-dx,z-dz
-        if grid.floor.get(back) != y or grid.ceiling[back] < y+3.08 or back in grid.stairs:
-            continue
-        if option["entry"] is not True:
-            continue
-        error = abs((math.degrees(math.atan2(-dx,dz))-view["yaw"]+180)%360-180)
-        choices.append((error,(dx,dz)))
+        if material in _ORES:
+            # The companion confirms the actual harvest tier after equipping.
+            if material.endswith(("gold_ore","emerald_ore","redstone_ore","diamond_ore")):
+                if item not in _STRONG:
+                    continue
+            elif not material.endswith("coal_ore") and item in {"wooden_pickaxe","golden_pickaxe"}:
+                continue
+        choices.append((diamonds and item in _STRONG, i != held, _PICKS.index(item), i))
     if not choices:
-        raise Fault("Stand on level ground with two clear blocks in front and one behind")
-    return min(choices)[1]
+        raise Fault("Reached rock. Bring a suitable pickaxe to dig farther or say get back to the surface")
+    return min(choices)[-1]
 
 
-def _cut(session, bridge, stair, target):
+def _cut(session, bridge, stair, target, *, level=False, diamonds=False):
     x,y,z = target
     # At the front edge of the takeoff strip the center ray to the top
     # block can graze the one below. Aim higher on that face.
@@ -210,26 +253,30 @@ def _cut(session, bridge, stair, target):
             if hit and (hit["x"],hit["y"],hit["z"]) == target:
                 break
     if (not hit or (hit["x"],hit["y"],hit["z"]) != target
-            or not view["safeBreak"] or hit["id"] not in _DIRT | _ROCK | _GRASS):
+            or not view["safeBreak"] or hit["id"] not in _DIRT | _ROCK | _GRASS | _ORES):
         raise Fault("I can't safely remove that block. " +
                     ("The route back is recorded" if len(stair.path) > 1 else "Still at the surface"))
-    stone = hit["id"] in _ROCK
-    if stone and view["items"][view["selected"]] not in _PICKS:
-        pick = next((p for p in _PICKS if p in view["items"]), None)
-        if not pick:
-            raise Fault("Make a wooden or stone pickaxe to continue")
-        bridge.equip(pick)
-    elif not stone and view["items"][view["selected"]] in _PICKS and "air" in view["items"][:9]:
-        # Save the pickaxe for rock. Dirt can be cleared by hand.
-        bridge.select(view["items"][:9].index("air"))
+    if hit["id"] in _DIAMONDS:
+        if diamonds:
+            return None  # Let the visible-ore controller verify the drop.
+        raise Fault("Diamond ore ahead. Say collect diamonds to mine it")
+    slot = _tool(view, hit["id"], diamonds)
+    selected = view["items"][slot]
+    if slot != view["selected"]:
+        if slot < 9:
+            bridge.select(slot)
+        else:
+            bridge.equip(selected, src=slot)
     # Re-evaluate the support and neighboring blocks after aiming or equipping.
-    if _next_cut(bridge.read("quarry"), stair) != target:
+    if _next_cut(bridge.read("quarry"), stair, level) != target:
         raise Fault("The block changed while aiming")
     current = bridge.read("block")
     _check(current, stair)
     if (not current["safeBreak"] or current["hit"] != hit or not _centered(current)
             or _feet(current) != stair.path[-1] or current["tick"] <= view["tick"]
-            or stone and current["items"][current["selected"]] not in _PICKS):
+            or current["items"][current["selected"]] != selected
+            or _tool(current, hit["id"], diamonds) != current["selected"]
+            or hit["id"] in _ORES and current.get("canHarvest") is not True):
         raise Fault("Mining stopped because the block or tool changed")
     session.check()
     bridge.break_block(hit)
@@ -238,56 +285,207 @@ def _cut(session, bridge, stair, target):
     return hit["id"] == "stone"
 
 
-def _landing(view, start, direction):
+def _landing(view, start, direction, level=False):
     """Check both cells and the return jump, including on a resumed descent."""
     x, y, z = start
     dx, dz = direction
     grid = _Grid(view)
     first, last = (x+dx, z+dz), (x+2*dx, z+2*dz)
-    if (grid.floor.get((x,z)) != y or grid.floor.get(first) != y-1 or grid.floor.get(last) != y-1
-            or grid.edge((x,z), first) != "drop" or grid.edge(first, (x,z)) != "jump"
-            or grid.edge(first, last) != "walk"):
+    height = y if level else y-1
+    if (grid.floor.get((x,z)) != y or grid.floor.get(first) != height or grid.floor.get(last) != height
+            or grid.edge((x,z), first) != ("walk" if level else "drop")
+            or grid.edge(first, (x,z)) != ("walk" if level else "jump")
+            or grid.edge(first, last) != "walk" or grid.edge(last, first) != "walk"):
         raise Fault("I couldn't confirm a safe landing and a way back up")
-    return [(a,y-1,c) for a,c in (first,last)]
+    return [(a,height,c) for a,c in (first,last)]
 
 
-def _descend(session, bridge, stair, count):
-    view = _center(session, bridge, stair)
-    x,y,z = stair.path[-1]
-    if _feet(view) != (x,y,z):
-        raise Fault("Return to the last step before digging farther")
+def _descend(session, bridge, stair, count, *, level=False, diamonds=False, progress=""):
+    """Choose a new heading only between landings, never during a break."""
+    total = 0
+    for attempt in range(3):
+        terrain = _center(session, bridge, stair)
+        if _feet(terrain) != stair.path[-1]:
+            raise Fault("Return to the last step before digging farther")
+        session.check()
+        view = bridge.read("quarry")
+        _check(view, stair)
+        if _feet(view) != stair.path[-1] or not _centered(view):
+            raise Fault("Stay on the last step while digging")
+        leg = dig_route.choose_heading(terrain, view, stair, level)
+        detour = leg.level and not level
+        if detour and attempt >= 2:
+            raise Fault("The side passage is blocked. Say get back to the surface.")
+        if leg.direction != stair.direction:
+            session.progress("Turning around the obstruction", "Mining")
+            _save(terrain, replace(stair, direction=leg.direction))
+            stair.direction = leg.direction
+        label = "Making room to turn" if detour else progress
+        state, stone = _open_pair(session, bridge, stair, count, view, level=leg.level,
+                                  detour=detour, diamonds=diamonds, progress=label)
+        total += stone
+        if not detour or state.get("oreAhead"):
+            return state, total
+
+
+def _open_pair(session, bridge, stair, count, view, *, level, detour, diamonds, progress):
+    y = stair.path[-1][1]
     stone = 0
     for cuts in range(9):
-        view = bridge.read("quarry")
-        target = _next_cut(view, stair)
+        session.check()
+        if cuts:
+            view = bridge.read("quarry")
+        target = _next_cut(view, stair, level)
+        if diamonds:
+            _reserve(view)
         if target is None:
             break
+        if "air" not in view["items"]:
+            raise Fault("Free space in your inventory for the drops")
         if cuts >= 8:
             raise Fault("The opening isn't getting clearer")
         held = _inventory(view)["cobblestone"]
         depth = stair.path[0][1] - y + 1
-        title = f"Step {depth} below the surface"
+        title = progress or (f"Exploring at Y {y}" if level else f"Step {depth} below the surface")
         if count:
             title += f"   ·   {held}/{count} cobblestone"
         session.waypoint(*(n+.5 for n in target))
         session.progress(title, "Mining")
-        stone += _cut(session, bridge, stair, target)
+        result = _cut(session, bridge, stair, target, level=level, diamonds=diamonds)
+        if result is None:
+            terrain = _terrain(bridge, stair)
+            _check(terrain, stair)
+            return dict(terrain, oreAhead=target), stone
+        stone += result
     terrain = _terrain(bridge, stair)
     _check(terrain, stair)
     if _feet(terrain) != stair.path[-1]:
         raise Fault("The starting step changed before descent")
-    cells = _landing(terrain, stair.path[-1], stair.direction)
+    cells = _landing(terrain, stair.path[-1], stair.direction, level)
     # Keep the old route in memory until the new record replaces it on disk.
-    candidate = replace(stair, path=stair.path + cells)
+    candidate = replace(stair, path=stair.path + cells, detours=stair.detours + int(detour))
     _save(terrain, candidate)
-    stair.path = candidate.path
+    stair.path, stair.detours = candidate.path, candidate.detours
     _cross(session, bridge, stair, stair.path[-2])
     view = _cross(session, bridge, stair, stair.path[-1])
     return view, stone
 
 
-def mine(session, bridge, count=None):
-    """One shallow dig or a bounded request for an inventory minimum."""
+def current_route(session, view):
+    """Preserve the recorded exit and only continue from a verified step."""
+    stair = getattr(session.memory, "mine", None) or _restore(view)
+    if stair is not None:
+        _check(view, stair)
+        session.memory.mine = stair
+    return stair
+
+
+def _return_to_end(session, bridge, state, stair):
+    """Recheck recorded pairs in order, including a partially crossed turn."""
+    index = stair.path.index(_feet(state))
+    while index < len(stair.path)-1:
+        session.check()
+        src = index - index % 2
+        start, first, last = stair.path[src:src+3]
+        direction = dig_route.heading(start, first)
+        _landing(state, start, direction, start[1] == last[1])
+        if index == src:
+            _cross(session, bridge, stair, first)
+        state = _cross(session, bridge, stair, last)
+        index = src+2
+    return state
+
+
+def _entrance(session, bridge, state, level):
+    """Try one nearby, dry starting tile when the first opening is blocked."""
+    stair = Staircase(state["world"], [_feet(state)], save=state.get("save"))
+    _check(state, stair)
+    bearing = state["yaw"]
+    for attempt in range(2):
+        state = _center(session, bridge, stair)
+        options = bridge.read("quarry")
+        _check(options, stair)
+        if _feet(options) != stair.path[-1] or not _centered(options):
+            raise Fault("The starting spot changed while checking the ground")
+        try:
+            stair.direction = _choose(dict(options, yaw=bearing), state, level)
+            return stair, state
+        except dig_route.BlockedEntrance:
+            if attempt or options.get("survival") is False:
+                raise
+            target = dig_route.nearby_start(state, level)
+            if target is None:
+                raise
+        x, z = target
+        y = stair.path[0][1]
+        session.waypoint(x+.5,y,z+.5)
+        session.progress("Moving to open ground nearby", "Mining")
+        view = _move(session, bridge, lambda: _terrain(bridge, stair), state,
+                     Segment(x+.5,z+.5,y,"walk"))
+        if _feet(view) != (x,y,z):
+            raise Fault("The path to the new starting spot changed")
+        stair.path = [(x,y,z)]
+        _check(view, stair)
+
+
+def _start(session, bridge, state, *, level=False):
+    stair = current_route(session, state)
+    if stair is None:
+        stair, state = _entrance(session, bridge, state, level)
+        # An interrupted first opening no longer counts as level ground.
+        # Remember its starting point before changing the first block.
+        _save(state, stair)
+    session.memory.mine = stair
+    _check(state, stair)
+    here = _feet(state)
+    # A stop may occur between saving the completed landing and either move.
+    # Only a new mining request can cross it. Don't repeat the previous cuts.
+    resuming = here != stair.path[-1]
+    if resuming:
+        state = _return_to_end(session, bridge, state, stair)
+    return stair, state, resuming
+
+
+def _depth(stair):
+    return stair.path[0][1] - stair.path[-1][1]
+
+
+def _can_descend(stair):
+    if dig_route.tunnels(stair):
+        raise Fault("The route already has a level tunnel. Say get back to the surface")
+    if stair.path[-1][1] <= _MIN_Y or _depth(stair) >= _MAX_STEPS:
+        raise Fault("Reached the lower digging limit. Say get back to the surface")
+
+
+def travel(session, bridge, target_y=-54, *, limit=4):
+    """Yield after each reversible advance, or stop facing exposed diamond ore."""
+    if type(target_y) is not int or not _MIN_Y <= target_y <= 319:
+        raise Fault("Choose a safe diamond search height")
+    if type(limit) is not int or not 1 <= limit <= _BATCH:
+        raise Fault("Choose one to four search steps")
+    state = bridge.read("terrain")
+    if state.get("creative") or "air" not in state["items"] or state["y"] < _MIN_Y:
+        raise Fault("Search in Survival above the digging limit with room for drops")
+    _reserve(bridge.read("quarry"))
+    stair, state, resumed = _start(session, bridge, state, level=state["y"] <= target_y)
+    if resumed:
+        yield state
+    for _ in range(limit-int(resumed)):
+        level = stair.path[-1][1] <= target_y
+        if not level:
+            _can_descend(stair)
+        elif dig_route.tunnels(stair) >= _MAX_TUNNEL:
+            raise Fault("Reached the tunnel limit. Say get back to the surface")
+        state, _ = _descend(session, bridge, stair, None, level=level, diamonds=True)
+        yield state
+        if state.get("oreAhead"):
+            return
+
+
+def mine(session, bridge, count=None, *, continuous=False):
+    """Dig a short stair, continue up to four landings, or meet a cobblestone goal."""
+    if type(continuous) is not bool or continuous and count is not None:
+        raise Fault("Choose either a staircase or a cobblestone goal")
     if count is not None and (type(count) is not int or not 1 <= count <= 16):
         raise Fault("Choose between 1 and 16 cobblestone")
     state = bridge.read("terrain")
@@ -295,36 +493,26 @@ def mine(session, bridge, count=None):
     if count and inventory["cobblestone"] >= count:
         session.report(f'You already have {inventory["cobblestone"]} cobblestone')
         return
-    if not any(inventory[p] for p in _PICKS):
-        raise Fault("Craft a wooden or stone pickaxe first")
+    if state.get("creative"):
+        raise Fault("Dig down needs Survival mode. Aim at one block and say mine in Creative")
+    if count and not any(inventory[p] for p in _PICKS):
+        raise Fault("Bring a pickaxe to collect cobblestone")
     if "air" not in state["items"]:
         raise Fault("Free space in your inventory for the drops")
-    stair = getattr(session.memory, "mine", None) or _restore(state)
-    if stair is None:
-        stair = Staircase(state["world"], [_feet(state)], save=state.get("save"))
-        _check(state, stair)
-        state = _center(session, bridge, stair)
-        options = bridge.read("quarry")
-        _check(options, stair)
-        stair.direction = _choose(options, state)
-        # An interrupted first opening no longer counts as level ground.
-        # Remember its starting point before changing the first block.
-        _save(state, stair)
-    session.memory.mine = stair
-    _check(state, stair)
-    here = _feet(state)
-    first_depth = stair.path[0][1] - here[1]
-    # A stop may occur between saving the completed landing and either move.
-    # Only a new mining request can cross it. Don't repeat the previous cuts.
-    resuming = here != stair.path[-1]
-    if resuming:
-        if here not in stair.path[-3:-1]:
-            raise Fault("Return to the last step before digging farther")
-        _landing(state, stair.path[-3], stair.direction)
-        if here == stair.path[-3]:
-            _cross(session, bridge, stair, stair.path[-2])
-        state = _cross(session, bridge, stair, stair.path[-1])
-    depth = stair.path[0][1] - stair.path[-1][1]
+    start_y = _feet(state)[1]
+    stair, state, resuming = _start(session, bridge, state)
+    depth = _depth(stair)
+    first_depth = stair.path[0][1] - start_y
+    if continuous:
+        steps = int(resuming)
+        while steps < _BATCH:
+            if steps and (stair.path[-1][1] <= _MIN_Y or _depth(stair) >= _MAX_STEPS):
+                break
+            _can_descend(stair)
+            _descend(session, bridge, stair, None, progress=f"Digging down   ·   {steps+1}/{_BATCH} landings")
+            steps += 1
+        session.report(f"Completed {steps}/{_BATCH} landings   ·   Y {stair.path[-1][1]}   ·   Say get back to the surface")
+        return
     previous = _inventory(state)["cobblestone"]
     if count and previous >= count:
         session.report(f"Collected cobblestone   ·   {previous} in inventory")
@@ -334,6 +522,7 @@ def mine(session, bridge, count=None):
         return
     missed = 0
     for _ in range(_MAX_DEPTH - depth):
+        _can_descend(stair)
         state, stone = _descend(session, bridge, stair, count)
         depth = stair.path[0][1] - stair.path[-1][1]
         total = _inventory(state)["cobblestone"]
@@ -352,7 +541,7 @@ def mine(session, bridge, count=None):
 
 def surface(session, bridge):
     view = bridge.read("terrain")
-    stair = getattr(session.memory, "mine", None) or _restore(view)
+    stair = current_route(session, view)
     if not stair:
         raise Fault("I couldn't find a recorded staircase here")
     _check(view, stair)

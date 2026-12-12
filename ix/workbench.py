@@ -4,8 +4,8 @@ from .craft_space import check_space
 from .desktop import Fault
 
 
-TOOLS = frozenset({"wooden_pickaxe", "wooden_axe", "stone_pickaxe", "stone_axe"})
-RECIPES = TOOLS | {"stick", "planks"}
+TOOLS = frozenset({"wooden_pickaxe", "wooden_axe", "stone_pickaxe", "stone_axe", "iron_pickaxe"})
+RECIPES = TOOLS | {"stick", "planks", "furnace"}
 
 
 def _check(products, limit):
@@ -21,9 +21,12 @@ def plan_tools(state, products):
     logs = sum(n for name,n in counts.items() if name.endswith("_log") and not name.startswith("stripped_"))
     boards = sum(n for name,n in counts.items() if name.endswith("_planks"))
     sticks = counts["stick"]
-    needed = 3 * sum(p.startswith("stone_") for p in products)
+    needed = 3 * sum(p.startswith("stone_") for p in products) + 8 * products.count("furnace")
     if needed > counts["cobblestone"]:
-        raise Fault(f"I need {needed} cobblestone for those tools")
+        raise Fault(f"I need {needed} cobblestone for those recipes")
+    ingots = 3 * products.count("iron_pickaxe")
+    if ingots > counts["iron_ingot"]:
+        raise Fault(f"I need {ingots} iron ingots for those tools")
     batches = []
 
     def make_planks():
@@ -43,6 +46,9 @@ def plan_tools(state, products):
     for product in products:
         if product == "planks":
             make_planks()
+            continue
+        if product == "furnace":
+            batches.append(product)
             continue
         if product == "stick" or sticks < 2:
             use_boards(2)
@@ -70,7 +76,7 @@ def make_tools(session, bridge, products):
         result = bridge.workbench(product)
         session.check()
         actual = result.get("product")
-        count = 1 if product in TOOLS else 4
+        count = 4 if product in {"stick", "planks"} else 1
         if result.get("craft") != "done":
             raise Fault(result.get("reason") or "Check the crafting table grid")
         if (type(result.get("count")) is not int or result["count"] != count

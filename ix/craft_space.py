@@ -12,10 +12,12 @@ _INPUTS = {
     "planks": ("log",),
     "stick": ("plank",) * 2,
     "crafting_table": ("plank",) * 4,
+    "furnace": ("cobblestone",) * 8,
     "torch": ("fuel", "stick"),
     "wooden_pickaxe": ("plank",) * 3 + ("stick",) * 2,
     "wooden_axe": ("plank",) * 3 + ("stick",) * 2,
     "stone_pickaxe": ("cobblestone",) * 3 + ("stick",) * 2,
+    "iron_pickaxe": ("iron_ingot",) * 3 + ("stick",) * 2,
     "stone_axe": ("cobblestone",) * 3 + ("stick",) * 2,
 }
 
