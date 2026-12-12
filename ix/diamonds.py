@@ -7,7 +7,7 @@ import time
 from dataclasses import replace
 
 from . import mining
-from .blocks import _inventory, _point
+from .blocks import _inventory, _point, _underfoot, block_refusal
 from .companion import Bridge
 from .desktop import Fault
 from .home import _identity
@@ -211,8 +211,7 @@ class _Search:
             for o in view["ores"]:
                 if o["id"] not in _ORES or ahead and _point(o) != ahead:
                     continue
-                if (_point(o) in self.protected or
-                        abs(o["x"]+.5-view["x"]) < .8 and abs(o["z"]+.5-view["z"]) < .8):
+                if _point(o) in self.protected or _underfoot(view, _point(o)):
                     blocked = True
                     continue
                 candidates.append(o)
@@ -337,10 +336,12 @@ class _Search:
         for view in (before, self.read("block")):
             held = view["selected"]
             if (not hit or _point(hit) != _point(ore) or hit["id"] != ore["id"]
-                    or view["hit"] != hit or view["safeBreak"] is not True or view["canHarvest"] is not True
+                    or view["hit"] != hit or view["canHarvest"] is not True
                     or held != before["selected"] or view["items"][held] != pick or held != _pick(view)
                     or math.dist(_point(here), _point(view)) > .08):
                 raise Fault("The diamond, footing or pickaxe changed. I stopped before breaking it")
+            if view["safeBreak"] is not True:
+                raise Fault(block_refusal(view))
         previous = _inventory(view)["diamond"]
         self.session.check()
         self.bridge.break_block(hit)

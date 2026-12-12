@@ -314,8 +314,11 @@ def parse(text: str) -> Command:
     vertical = re.fullmatch(r"look (?:straight |all the way )(up|down)", text)
     if vertical:
         return Command("orient", target=vertical[1])
-    if text in {"mine", "mine this", "mine that"}:
+    if text in {"mine", "mine this", "mine that", "break this", "break that"}:
         return Command("break", target="block")
+    if re.fullmatch(r"(?:break|mine|remove) (?:(?:the|a|this|that|my) )?(?:crafting table|workbench)"
+                    r"(?: (?:right )?in front of me| for me)?", text):
+        return Command("break", target="crafting_table")
     dirt = re.fullmatch(r"(?:mine|dig|break|remove) (?:the |a |this |that |these |those |some )?"
                         r"dirt(?: (blocks?))?(?: (?:right )?in front of me| for me)?", text)
     if dirt:

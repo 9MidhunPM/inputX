@@ -6,7 +6,7 @@ import os
 import tempfile
 
 from . import dig_route
-from .blocks import SOIL, _inventory
+from .blocks import SOIL, _inventory, block_refusal
 from .desktop import Fault
 from .home import _identity
 from .profile import ROOT
@@ -287,10 +287,13 @@ def _cut(session, bridge, stair, target, *, level=False, diamonds=False):
             hit = view["hit"]
             if hit and (hit["x"],hit["y"],hit["z"]) == target:
                 break
-    if (not hit or (hit["x"],hit["y"],hit["z"]) != target
-            or not view["safeBreak"] or hit["id"] not in _DIRT | _ROCK | _GRASS | _ORES):
-        raise Fault("I can't safely remove that block. " +
-                    ("The route back is recorded" if len(stair.path) > 1 else "Still at the surface"))
+    if not hit or (hit["x"],hit["y"],hit["z"]) != target:
+        raise Fault("I can't safely remove that block. The crosshair missed the next step.")
+    if view["safeBreak"] is not True:
+        raise Fault(block_refusal(view))
+    if hit["id"] not in _DIRT | _ROCK | _GRASS | _ORES:
+        material = hit["id"].replace("_", " ")
+        raise Fault(f"I can't safely remove {material} while digging stairs. Clear it first.")
     if hit["id"] in _DIAMONDS:
         if diamonds:
             return None  # Let the visible-ore controller verify the drop.
@@ -307,7 +310,9 @@ def _cut(session, bridge, stair, target, *, level=False, diamonds=False):
         raise Fault("The block changed while aiming")
     current = bridge.read("block")
     _check(current, stair)
-    if (not current["safeBreak"] or current["hit"] != hit or not _centered(current)
+    if current["hit"] == hit and current["safeBreak"] is not True:
+        raise Fault(block_refusal(current))
+    if (current["hit"] != hit or not _centered(current)
             or _feet(current) != stair.path[-1] or current["tick"] <= view["tick"]
             or current["items"][current["selected"]] != selected
             or _tool(current, hit["id"], diamonds) != current["selected"]
@@ -327,11 +332,16 @@ def _landing(view, start, direction, level=False):
     grid = _Grid(view)
     first, last = (x+dx, z+dz), (x+2*dx, z+2*dz)
     height = y if level else y-1
-    if (grid.floor.get((x,z)) != y or grid.floor.get(first) != height or grid.floor.get(last) != height
-            or grid.edge((x,z), first) != ("walk" if level else "drop")
-            or grid.edge(first, (x,z)) != ("walk" if level else "jump")
-            or grid.edge(first, last) != "walk" or grid.edge(last, first) != "walk"):
-        raise Fault("I couldn't confirm a safe landing and a way back up")
+    if grid.floor.get((x,z)) != y:
+        raise Fault("The way back is blocked. Check the floor and headroom on the previous step.")
+    if grid.floor.get(first) != height or grid.floor.get(last) != height:
+        raise Fault(f"The landing needs two clear spaces with a floor at Y {height} for the way back.")
+    if grid.edge((x,z), first) != ("walk" if level else "drop"):
+        raise Fault("The first step onto the landing is blocked. Check the edge and headroom.")
+    if grid.edge(first, (x,z)) != ("walk" if level else "jump"):
+        raise Fault("The way back from this landing is blocked. Check the space above the step.")
+    if grid.edge(first, last) != "walk" or grid.edge(last, first) != "walk":
+        raise Fault("The landing is blocked between its two spaces. Clear the way back first.")
     return [(a,height,c) for a,c in (first,last)]
 
 

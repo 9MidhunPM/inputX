@@ -23,7 +23,7 @@ _ACTIONS = (
       for move in ("walk forward", "move backwards", "strafe left", "strafe right")),
     "walk there", "look at that block", "walk to that block", "what am i looking at",
     "open inventory", "close inventory", "pick up the wood", "plant a tree", "equip a sapling",
-    "break that block", "place a block", "mine that tree", "mine the nearest tree",
+    "break that block", "break the crafting table", "place a block", "mine that tree", "mine the nearest tree",
     "mine that tree with my axe", "mine the nearest tree with my axe",
     "walk to the door and open it", "open the door", "enter the house", "leave the house",
     "follow the path", "go home", "mark home", "get back to the surface",
@@ -78,6 +78,7 @@ For digging down use "mine a staircase down"; for resuming, keeping on, digging
 deeper or extending the stairs use "keep digging down". These are bounded safe
 descents. Never use camera movement for digging. Never dig vertically underfoot.
 For cobblestone use "collect N cobblestone" to reach that inventory amount.
+Use "break the crafting table" only for explicit removal of a crafting table or workbench.
 Use "mine the dirt blocks" for the dirt ahead. Never turn a requested material,
 quantity or digging direction into a generic block break.
 If the player wants several separate supported actions, produce ordered steps.
@@ -231,6 +232,13 @@ def _check_meaning(clause, cmd, previous):
             raise ValueError("Please clarify whether to turn or move sideways.")
     if action == "jump" and not words & {"jump", "hop", "leap", "bounce"}:
         raise ValueError("I didn't hear a request to jump.")
+    if action == "break":
+        named_table = bool(re.search(r"\b(?:crafting table|workbench)\b", clause))
+        if named_table != (cmd.target == "crafting_table"):
+            raise ValueError("I couldn't confirm the target. Point at the table and say break this crafting table.")
+        if named_table and (words & {"chest", "furnace", "block", "dirt", "tree", "under", "behind", "beside"}
+                            or any(t.isdigit() or t in NUMBER_WORDS for t in clause.split())):
+            raise ValueError("Aim at just the crafting table and ask to break it.")
     if action == "break" and cmd.target in {"dirt", "dirt_blocks"}:
         if ("dirt" not in words or ("blocks" in words) != (cmd.target == "dirt_blocks")
                 or words & {"stone", "ore", "down", "below", "underneath", "grass"}
@@ -314,6 +322,8 @@ def _validate(text, steps):
                        "plant": {"tree", "sapling"}, "mark_home": {"home", "base", "spot"}}
             if cmd.target in {"dirt", "dirt_blocks"}:
                 targets["break"] = {"dirt"}
+            elif cmd.target == "crafting_table":
+                targets["break"] = {"table", "workbench"}
             named_tree = cmd.action == "harvest" and species
             if (cmd.action in changed or not clause_words & changes[cmd.action]
                     or not (clause_words & targets[cmd.action] or named_tree)

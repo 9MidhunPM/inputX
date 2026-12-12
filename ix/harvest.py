@@ -1,7 +1,7 @@
 """Fell one confirmed, reachable trunk and walk to observed item drops."""
 import math
 
-from .blocks import _inventory, _point
+from .blocks import _inventory, _point, block_refusal
 from .desktop import Fault
 from .terrain import plan
 from .travel import _move, _safe, approach
@@ -113,10 +113,12 @@ def _break(session, bridge, hit, title, axe=None):
     session.progress(title, "Harvesting")
     fresh = bridge.read("block")
     _safe(fresh)
-    if (fresh["hit"] != hit or not fresh["safeBreak"] or not fresh["grounded"]
+    if (fresh["hit"] != hit or not fresh["grounded"]
             or fresh["creative"] or axe and fresh["items"][fresh["selected"]] != axe
             or hit["id"].endswith("_leaves") and not fresh.get("naturalLeaf")):
         raise Fault("The block or your tool changed. Harvesting stopped")
+    if fresh["safeBreak"] is not True:
+        raise Fault(block_refusal(fresh))
     session.check()
     bridge.break_block(hit)
     for _ in range(5):
@@ -168,7 +170,9 @@ def _clear(session, bridge, tree):
         hit = view["hit"]
         if not hit or (hit["id"] == tree["id"] and hit["x"] == x and hit["z"] == z):
             return
-        if (not view["safeBreak"] or hit["y"] not in (y,y+1)
+        if view["safeBreak"] is not True:
+            raise Fault("The tree is blocked. " + block_refusal(view))
+        if (hit["y"] not in (y,y+1)
                 or max(abs(hit["x"]-x),abs(hit["z"]-z)) > 2):
             raise Fault("Something is blocking the selected tree")
         if hit["id"] == leaves and view.get("naturalLeaf"):
@@ -255,9 +259,12 @@ def collect(session, bridge, axe=False, selector="", species=""):
             bridge.face(x+.5,y+offset+.5,z+.5)
         view = bridge.read("block")
         hit = view["hit"]
-        if (not hit or _point(hit) != (x,y+offset,z) or hit["id"] != name
-                or not view["safeBreak"] or not _room(view,name)):
-            raise Fault("I can't safely reach the next log in that trunk")
+        if not hit or _point(hit) != (x,y+offset,z) or hit["id"] != name:
+            raise Fault("The crosshair missed the next log in that trunk.")
+        if view["safeBreak"] is not True:
+            raise Fault(block_refusal(view))
+        if not _room(view,name):
+            raise Fault("Make room in your inventory for another log.")
         _break(session,bridge,hit,f"Collecting log {index} of {total}",tool)
 
     bridge.rotate(near["yaw"], 15.)

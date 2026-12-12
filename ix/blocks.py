@@ -19,6 +19,89 @@ def _label(name):
     return name.replace("_", " ")
 
 
+_BLOCK_MESSAGES = {
+    "no_target": "Aim directly at a nearby block",
+    "inside": "Your view starts inside a block. Step clear and aim again",
+    "border": "Choose a block inside the world border",
+    "permission": "Minecraft won't let you build here. Check your game mode",
+    "airborne": "Land on solid ground first",
+    "flying": "Stop flying and stand on solid ground",
+    "busy": "Finish using the item in your hand first",
+    "passenger": "Dismount first",
+    "unloaded": "Wait for the nearby terrain to load",
+    "protected": "This block or a neighbor is protected. Choose another block",
+    "fluid": "There's water or lava in the way. Choose a dry block",
+    "falling": "Sand or gravel could fall. Choose a stable block",
+    "occluded": "The block is obscured. Aim at a clear face",
+    "entity": "A creature or object is in the way. Wait for it to move",
+    "footprint": "That block supports your feet. Step onto another block first",
+    "unbreakable": "Minecraft won't let you break this block. Choose another",
+    "attachment": "A nearby plant or attachment could break. Choose another block",
+    "unsupported": "There's a gap below that block. Choose solid ground",
+    "hazard": "There's a hazard beside the block. Choose another spot",
+    "no_block": "Hold a building block in your main hand",
+    "wrong_face": "Point at the top of a block",
+    "occupied": "The space above that block is occupied. Choose an empty spot",
+    "offhand": "Empty your other hand first",
+    "collision": "Something overlaps that space. Choose a clear spot",
+}
+
+
+def block_refusal(view, placing=False) -> str:
+    """Explain a failed Fabric block check, including older clients without reasons."""
+    hit = view.get("hit") or {}
+    reason = view.get("placeReason" if placing else "breakReason")
+    if reason == "out_of_reach":
+        distance = view.get("targetDistance")
+        if placing:
+            distance = view.get("placeDistance", distance)
+        limit = view.get("reachLimit", view.get("reach"))
+        details = []
+        for value, label in ((distance, "blocks away"), (limit, "blocks of reach")):
+            if type(value) in (float, int) and 0 <= value < math.inf:
+                details.append(f"{value:.2f} {label}")
+        material = _label(hit.get("id", "block"))
+        measure = f" ({', '.join(details)})" if details else ""
+        return f"The {material} is out of reach{measure}. Move closer"
+    if placing and reason == "footprint":
+        return "You're standing in that space. Step aside first"
+    if placing and reason == "unsupported":
+        return "That block needs support. Choose a solid top face"
+    if isinstance(reason, str) and reason in _BLOCK_MESSAGES:
+        return _BLOCK_MESSAGES[reason]
+    if not hit:
+        return _BLOCK_MESSAGES["no_target"]
+    if not placing and reason is None and hit.get("id") == "crafting_table":
+        return "Restart Minecraft with the InputX 1.8.1 mod to break crafting tables"
+    if placing:
+        return "I couldn't verify this placement. Choose another spot"
+    return "I couldn't verify this block. Choose another block"
+
+
+def _underfoot(view, target):
+    # Legacy clients lack a footprint reason. Check just the cell directly
+    # supporting the player here. Fabric checks the full collision shape.
+    x, y, z = target
+    return (abs(view["y"] - (y+1)) <= 1e-5
+            and math.floor(view["x"]) == x and math.floor(view["z"]) == z)
+
+
+def _check_block(view, placing):
+    flag, reason = ("safePlace", "placeReason") if placing else ("safeBreak", "breakReason")
+    if not view["hit"] or view.get(flag) is not True or view.get(reason, "ok") != "ok":
+        raise Fault(block_refusal(view, placing))
+    if not view["grounded"] or view["flying"]:
+        raise Fault("Stand on solid ground and hold still")
+    if placing:
+        if view["hit"]["face"] != "up":
+            raise Fault(_BLOCK_MESSAGES["wrong_face"])
+        held = view["items"][view["selected"]]
+        if view["offhand"] != "air" or held == "air" or view["heldBlock"] != held:
+            raise Fault("Hold a building block and leave your other hand empty")
+    elif _underfoot(view, _point(view["hit"])):
+        raise Fault(_BLOCK_MESSAGES["footprint"])
+
+
 def block_pin(view):
     """Keep the original block private while its picture card is on screen."""
     hit = view["hit"]
@@ -29,40 +112,24 @@ def _block(session, bridge, placing, *, before=None, report=True):
     if before is None:
         session.progress("Checking the block under your crosshair", "Planning")
         before = bridge.read("block")
+    _check_block(before, placing)
     hit = before["hit"]
-    if not hit:
-        raise Fault("Aim directly at a nearby block")
     x,y,z = _point(hit)
     slot = before["selected"]
     held = before["items"][slot]
-    if not before["grounded"] or before["flying"]:
-        raise Fault("Stand on solid ground and hold still")
-
-    # BlockView computes the allowlist and local collision, fluid, entity
-    # and support checks for this exact hit, including placement above it.
-    flag = "safePlace" if placing else "safeBreak"
     if placing:
-        if hit["face"] != "up":
-            raise Fault("Point at the top of a block")
-        if before["offhand"] != "air" or held == "air" or before["heldBlock"] != held:
-            raise Fault("Hold a building block and leave your other hand empty")
-        if before.get(flag) is not True:
-            raise Fault("Choose an empty spot on top of a solid block")
         expected, original, destination = held, "air", (x, y+1, z)
     else:
-        if (before.get(flag) is not True or
-                abs(before["x"] - x - .5) < .8 and abs(before["z"] - z - .5) < .8):
-            raise Fault("Choose a safe block away from your feet")
         expected, original, destination = "air", hit["id"], (x, y, z)
 
     session.progress(("Placing " if placing else "Breaking ") + _label(held if placing else hit["id"]),
                      "Building" if placing else "Breaking")
     current = bridge.read("block")
-    if (current["hit"] != hit or current.get(flag) is not True or current["world"] != before["world"]
-            or current["tick"] <= before["tick"] or not current["grounded"] or current["flying"]
+    _check_block(current, placing)
+    if (current["hit"] != hit or current["world"] != before["world"]
+            or current["tick"] <= before["tick"]
             or math.dist(_point(current), _point(before)) > .06 or current["selected"] != slot
-            or current["items"][slot] != held or current["offhand"] != before["offhand"]
-            or placing and current["heldBlock"] != held):
+            or current["items"][slot] != held or current["offhand"] != before["offhand"]):
         raise Fault("Your aim or the block changed. Try again")
     session.check()
     if placing:
@@ -112,7 +179,7 @@ def _soil(session, bridge, multiple, start):
         session.check()
         target = x+side*dx, y, z+side*dz
         tx, _, tz = target
-        if abs(start["x"]-tx-.5) < .8 and abs(start["z"]-tz-.5) < .8:
+        if _underfoot(start, target):
             continue
         session.waypoint(tx+.5, height, tz+.5)
         session.progress(f"Mined {count}   ·   Checking adjacent dirt", "Mining")
@@ -298,14 +365,17 @@ def _craft(session, bridge, target):
 def perform(session, bridge, cmd):
     if cmd != Command(cmd.action, target=cmd.target):
         raise Fault("One interaction at a time")
-    if cmd.action == "break" and cmd.target in {"block", "dirt", "dirt_blocks"}:
+    if cmd.action == "break" and cmd.target in {"block", "crafting_table", "dirt", "dirt_blocks"}:
         session.progress("Checking the block under your crosshair", "Planning")
         before = bridge.read("block")
         pin = getattr(session, "plan_target", None)
         if isinstance(pin, tuple) and pin[:1] == ("mining",) and (
                 not before["hit"] or block_pin(before) != pin):
             raise Fault("Your crosshair moved. Choose the block again")
-        if cmd.target == "block":
+        if cmd.target == "crafting_table" and (before["hit"] or {}).get("id") != cmd.target:
+            at = _label(before["hit"]["id"]) if before["hit"] else "no block"
+            raise Fault(f"You're pointing at {at}. Aim directly at the crafting table.")
+        if cmd.target in {"block", "crafting_table"}:
             _block(session, bridge, False, before=before)
         else:
             _soil(session, bridge, cmd.target == "dirt_blocks", before)

@@ -3,7 +3,7 @@ import math
 import time
 
 from . import mining
-from .blocks import _craft, _inventory, _point
+from .blocks import _craft, _inventory, _point, block_refusal
 from .desktop import Fault
 from .mining_tools import craft_pick
 from .travel import _aim
@@ -32,8 +32,7 @@ def _exposed(search, view):
             search.route.rotate(yaw+rotation, 7)
             view = search.read("ores")
         targets = [o for o in view["ores"] if o["id"] in _IRON
-                   and _point(o) not in search.protected and o["y"] >= view["y"]
-                   and math.hypot(o["x"]+.5-view["x"],o["z"]+.5-view["z"]) > .8]
+                   and _point(o) not in search.protected and o["y"] >= view["y"]]
         if targets:
             return min(targets, key=lambda o: math.dist(_aim(o), _point(view)))
     search.route.rotate(yaw, pitch)
@@ -57,10 +56,12 @@ def _extract(search, target):
         hit = now.get("hit")
         selected = now["selected"]
         if (not hit or hit["id"] != target["id"] or _point(hit) != _point(target)
-                or previous is not None and hit != previous or not now["safeBreak"]
+                or previous is not None and hit != previous
                 or not now["canHarvest"] or now["items"][selected] != item
                 or selected != _slot(now) or math.dist(_point(view), _point(now)) > .08):
             raise Fault("The iron, footing or pickaxe changed. I stopped before breaking it")
+        if now["safeBreak"] is not True:
+            raise Fault(block_refusal(now))
         previous = hit
     before = _inventory(now)["raw_iron"]
     search.session.check()
