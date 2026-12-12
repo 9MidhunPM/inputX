@@ -28,7 +28,8 @@ public partial class App : Application
         }
         var shell = new Shell(localOnly, new RecordingSink(), clock, targets, new WindowFrames(targets,clock), planner);
         MainWindow = shell;
-        shell.Show();
+        if (localOnly || e.Args.Contains("--access")) shell.Show();
+        else shell.OpenCommands();
     }
 
     protected override void OnExit(ExitEventArgs e)

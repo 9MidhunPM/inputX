@@ -42,6 +42,7 @@ internal sealed partial class Shell : Window
         MinHeight = Math.Min(510, Height);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         pages.Add(("Practice", "hand", Practice));
+        if (!practiceOnly) pages.Add(("Play", "go", OpenCommands));
         if (!practiceOnly) pages.Add((WindowsTitle,"window",ChooseWindow));
         pages.Add((ControlsTitle, "controls", ControlsPage));
         pages.Add((GoalTitle,"flag",Goals));
@@ -62,6 +63,26 @@ internal sealed partial class Shell : Window
                 if (!e.IsRepeat) GoBack();
             }
         };
+    }
+
+    internal void OpenCommands()
+    {
+        if (practiceOnly || rail!=null || faulted) return;
+        CancelMedia();
+        bool returning=false;
+        var commands=new CommandBar(clock,targets,frames,planner,store,prefs,(window,controls)=>
+        {
+            returning=true;
+            selected=window;
+            if (controls!=null) teaching=new(controls);
+            worked.Clear();
+            ShowPage(ControlsTitle);
+            Show();
+            Activate();
+        },selected,Map.Actions.IsEmpty ? null : Map);
+        commands.Closed+=(_,_)=> { if (!returning) Close(); };
+        Hide();
+        commands.Show();
     }
 
     private void BuildLayout()
