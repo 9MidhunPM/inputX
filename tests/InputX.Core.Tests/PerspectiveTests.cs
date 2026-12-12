@@ -11,6 +11,7 @@ public sealed class PerspectiveTests : IFrameSource
     private readonly TargetLease window=new(Guid.NewGuid(),1,2,3,new(0,0,W,H),96,1);
     private readonly ManualClock clock=new();
     private double bearing,range=7.7,sensitivity;
+    private bool layered;
     private int sequence,moves,turns,checks;
     private readonly List<string> history=[];
 
@@ -20,8 +21,9 @@ public sealed class PerspectiveTests : IFrameSource
         get
         {
             double f=Lens/(range*Math.Cos(bearing));
+            double span=layered?1.42:1;
             return new("approach","patterned panel","one visible surface",.97,
-                new(Center-f/W,.5-1.4*f/H,Center+f/W,.5+1.4*f/H),new(Center,.5),"","none");
+                new(Center-span*f/W,.5-(layered?2.15:1.4)*f/H,Center+span*f/W,.5+1.4*f/H),new(Center,.5),"","none");
         }
     }
 
@@ -38,13 +40,25 @@ public sealed class PerspectiveTests : IFrameSource
         for(int y=0;y<H;y++)
         for(int x=0;x<W;x++)
         {
-            double u=(x-W*.5)/Lens,v=(y-H*.5)/Lens;
+            double u=(x-W*.5)/Lens,v=(y-H*.5+(layered?Math.Sin(moves*2.3)*6:0))/Lens;
             double depth=range/(cos+u*sin);
             double a=(u*cos-sin)*depth,b=v*depth;
             int luma=211;
             if (v>0) luma=46+Texture((int)Math.Floor(u*10/v),(int)Math.Floor(10/v))/3;
-            if (Math.Abs(a)<1 && Math.Abs(b)<1.4)
+            if (!layered && Math.Abs(a)<1 && Math.Abs(b)<1.4)
                 luma=32+Texture((int)Math.Floor(a*15),(int)Math.Floor(b*15));
+            if (layered)
+            {
+                // A narrow support under a wider overhang at a different depth.
+                // The box includes sky, foreground floor and a body with two distinct scales.
+                if (Math.Abs(a)<.39 && Math.Abs(b)<1.4)
+                    luma=39+Texture((int)Math.Floor(a*17),(int)Math.Floor(b*9))/2;
+                double near=1-.55/range;
+                double x2=a*near,y2=b*near;
+                if (Math.Abs(x2)<1.31 && y2 is >-2.0 and <-.42)
+                    luma=21+Texture((int)Math.Floor(x2*13),(int)Math.Floor(y2*13));
+                luma+=moves%3*3;
+            }
             if (x==W/2 && Math.Abs(y-H/2)<9 || y==H/2 && Math.Abs(x-W/2)<9) luma=255;
             int i=4*(y*W+x);
             pixels[i]=pixels[i+1]=pixels[i+2]=(byte)luma;
@@ -85,13 +99,25 @@ public sealed class PerspectiveTests : IFrameSource
     }
 
     [Theory]
+    [InlineData(0,.0022)]
+    [InlineData(-.42,.00195)]
+    [InlineData(.44,.0028)]
+    public Task ASubjectWithMultipleDepthsAndHeadMotionStaysInView(double start,double gain)
+    {
+        layered=true;
+        return Run(start,gain);
+    }
+
+    [Theory]
     [InlineData(0,.002)]
     [InlineData(-.34,.0016)]
     [InlineData(.45,.0032)]
     [InlineData(.058,.002)]
     [InlineData(-.66,.0024)]
     [InlineData(.62,.0011)]
-    public async Task ReacquiresAProjectedSubjectAcrossParallaxAndPerspective(double start,double gain)
+    public Task ReacquiresAProjectedSubjectAcrossParallaxAndPerspective(double start,double gain)=>Run(start,gain);
+
+    private async Task Run(double start,double gain)
     {
         bearing=start;
         sensitivity=gain;
