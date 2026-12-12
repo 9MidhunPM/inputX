@@ -6,11 +6,13 @@ import sys
 import time
 
 from .commands import parse
+from .plans import split_plan
 from .desktop import Guard, Session, Fault, Cancelled, notify, command_bar
 from .profile import Profile, ROOT
 from .screen import world, resume, capture
 from .companion import Bridge, location
 from .routes import Memory
+from .signals import Feed
 
 
 def execute(session, cmd, image, args):
@@ -31,6 +33,12 @@ def execute(session, cmd, image, args):
         session.report("Inventory closed")
     elif cmd.action == "close":
         raise ValueError("Open the inventory with InputX first")
+    elif cmd.action == "status":
+        from .readout import describe
+        sample = session.bridge.read().get("signals") if session.bridge else None
+        if sample is None:
+            raise Fault("Install the updated InputX mod in MultiMC for live status")
+        session.report(describe(sample, cmd.target))
     elif cmd.action in {"strafe_left", "strafe_right"}:
         session.press(p.strafe[int(cmd.action == "strafe_right")], cmd.seconds, travel=True)
     elif cmd.action in p.keys:
@@ -42,6 +50,10 @@ def execute(session, cmd, image, args):
             session.wait(.16)
             session.bridge.connection.request("inventory")
             session.inventory_open = True
+            if session.bridge.feed:
+                session.bridge.feed.remove()
+            if session.overlay:
+                session.overlay.signals(None)
             session.report("Inventory open   ·   Say close inventory")
     elif session.bridge and cmd.action in {"left", "right", "up", "down"}:
         v = session.bridge.read()
@@ -65,6 +77,16 @@ def execute(session, cmd, image, args):
         else:
             from .routes import traverse
             traverse(session, session.bridge, cmd.action == "enter")
+    elif cmd.target == "ground":
+        if not session.bridge or not session.bridge.supports_routes:
+            raise Fault("Walking to a spot needs the InputX 1.3 mod")
+        from .travel import walk_there
+        walk_there(session, session.bridge)
+    elif (session.bridge and session.bridge.supports_routes is True
+          and cmd.target in {"door", "chest"} and cmd.action in {"face", "approach"}):
+        from .travel import landmark
+        if not landmark(session, cmd, image):
+            raise Fault(f"Aim closer to one visible {cmd.target}")
     elif session.bridge and cmd.target == "tree":
         from .tree_goal import perform
         perform(session, session.bridge, cmd, image, args.debug)
@@ -115,9 +137,37 @@ def interpret(session, text, image, vision):
     return confirmed
 
 
+def _settle(bridge):
+    """Observe a landing and the end of horizontal motion before the next step."""
+    last = bridge.read()
+    for _ in range(30):
+        view = bridge.read()
+        if view["flying"]:
+            raise Fault("Stop flying before continuing")
+        if (view["grounded"] and last["grounded"]
+                and all(abs(view[k]-last[k]) < .02 for k in ("x","y","z"))):
+            return
+        last = view
+    raise Fault("I couldn't confirm a safe landing")
+
+
 def act(session, text, image, args):
     try:
-        cmd = interpret(session, text, image, args.vision)
+        parts = split_plan(text)
+        if len(parts) > 1:
+            if session.natural_request or session.verify_destination:
+                raise ValueError("Repeat the steps as separate commands")
+            if not session.bridge or not session.bridge.supports_routes:
+                raise ValueError("Sequences need the InputX 1.3 mod")
+            commands = [parse(part) for part in parts]
+            if session.inventory_open != (commands[0].action == "close"):
+                raise ValueError("Check whether the inventory is open")
+            if not args.vision and any(c.action == "follow" or
+                    (c.target in {"house", "water"} and c.action in {"face","find","approach"}) or
+                    (c.action == "find" and c.target != "tree") for c in commands):
+                raise ValueError("This sequence needs Luna vision")
+        else:
+            commands = [interpret(session, text, image, args.vision)]
     except ValueError as error:
         if session.overlay:
             session.overlay.show("error", str(error), "Ready for another command")
@@ -125,22 +175,48 @@ def act(session, text, image, args):
             notify(str(error))
         print("Unsupported command. No input sent.", flush=True)
         return
-    if cmd.action == "stop":
+    if commands[0].action == "stop":
         session.guard.rpc(session.state.epoch, "stop")
         raise Cancelled("Stopped")
-    if session.profile != Profile.read():
-        raise Fault("Controls changed. Arm again.")
-    if session.bridge and not session.inventory_open:
-        session.bridge.read()
-    session.progress(text.capitalize(), "Executing")
-    print("Command", cmd.action, flush=True)
-    execute(session, cmd, image, args)
-    session.check()
+    count = len(parts)
+    try:
+        for i, (part, cmd) in enumerate(zip(parts, commands)):
+            if i:
+                previous = commands[i-1]
+                if previous.action in {"jump","forward","back","strafe_left","strafe_right"}:
+                    _settle(session.bridge)
+                session.state = session.check("next")
+                image = (capture if session.inventory_open else world)(session)
+                if not (cmd.target == previous.target or {cmd.target, previous.target} == {"house","door"}):
+                    session.plan_target = None
+            session.step_label = f"{i+1}/{count} " if count > 1 else ""
+            session.result = ""
+            if session.profile != Profile.read():
+                raise Fault("Controls changed. Arm again.")
+            if session.bridge and not session.inventory_open and cmd.action != "status":
+                state = session.bridge.read()
+                if cmd.action == "craft" and (not i or commands[i-1].action != "craft"):
+                    from .blocks import craft_plan
+                    requests = []
+                    for recipe in commands[i:]:
+                        if recipe.action != "craft":
+                            break
+                        requests.append(recipe.target)
+                    if len(requests) > 1:
+                        craft_plan(state, requests)
+            session.progress(part.capitalize(), "Executing")
+            print("Command", cmd.action, flush=True)
+            execute(session, cmd, image, args)
+            session.check()
+            print("Input completed", cmd.action, flush=True)
+    finally:
+        session.step_label = ""
+        session.plan_target = None
     if session.overlay:
         detail = ("Listening   ·   Super + Shift + ] to mute" if session.overlay.mic
                   else "Super + Shift + ] for voice   ·   Super + F9 to type")
-        session.overlay.show("done", session.result or text.capitalize(), detail)
-    print("Input completed", cmd.action, flush=True)
+        prefix = f"{count} steps complete   ·   " if count > 1 else ""
+        session.overlay.show("done", prefix + (session.result or parts[-1].capitalize()), detail)
 
 
 def hands_free(session, decoder, args):
@@ -174,7 +250,7 @@ def hands_free(session, decoder, args):
                         session.bridge.connection.request("inventory" if session.inventory_open else "state")
                         session.overlay.show("error", str(exc), "Still listening   ·   Try another command")
                         print("Command stopped", str(exc), flush=True)
-                if not session.bridge and not session.natural_request and parse(text).action == "inventory":
+                if not session.bridge and text in {"open inventory", "open the inventory", "open my inventory"}:
                     session.check("finish", phase="armed")
                     session.overlay.mic = False
                     session.overlay.show("ready", "Inventory opened", "Close inventory, then press Super + Shift + ]")
@@ -199,6 +275,8 @@ def run(args):
             overlay = stack.enter_context(Overlay())
         continuous = bool(overlay) and not args.single
         guard = stack.enter_context(Guard(voice=bool(overlay), hands_free=continuous))
+        feed = Feed(overlay)
+        stack.callback(feed.remove)
         if args.arm:
             guard.select(args.arm)
         else:
@@ -209,6 +287,7 @@ def run(args):
             if st.phase in {"idle","arming"}:
                 if bridge:
                     bridge.connection.close()
+                    feed.remove()
                 bridge = memory = None
                 inventory_open = False
             elif st.phase == "armed" and bridge:
@@ -263,15 +342,24 @@ def run(args):
                         bridge = session.bridge = Bridge(session)
                         bridge.observe()
                         print("InputX companion connected to private world", flush=True)
+                        if not bridge.has_signals:
+                            print("Update the InputX mod in MultiMC for live signals", flush=True)
                     session.check("arm", phase="armed")
+                    # A cancelled capability probe must not publish a snapshot.
+                    if bridge:
+                        bridge.feed = feed
                     if args.arm:
                         guard.rpc(st.epoch, "open")
                         continue
                     if overlay:
                         overlay.place(st)
                         overlay.armed = True
+                        detail = "Local speech ready"
+                        if bridge:
+                            detail = ("Minecraft signals connected" if bridge.has_signals
+                                      else "Update the InputX mod for live signals")
                         overlay.show("ready", "Super + Shift + ] for voice   ·   Super + F9 to type",
-                                     "Companion connected" if bridge else "Local speech ready")
+                                     detail)
                     else:
                         notify("Armed • Super+F9 for commands • Ctrl+Shift+F10 to stop")
                     continue
@@ -333,7 +421,7 @@ def main():
     voice.add_argument("--voice", action="store_true", help="Super+Shift+] toggles hands-free speech with a Wayland overlay")
     parser.add_argument("--single", action="store_true", help="Limit voice to one utterance per shortcut")
     parser.add_argument("--setup-voice", action="store_true", help="download and verify the local English speech engine and model")
-    parser.add_argument("--vision", action="store_true", help="allow sending selected Minecraft images to OpenAI for visual commands")
+    parser.add_argument("--vision", action="store_true", help="allow sending selected game images, scene signals and navigation requests to OpenAI")
     parser.add_argument("--debug", action="store_true", help="save the latest target preview locally")
     parser.add_argument("--arm", metavar="ID", help="explicitly arm the focused Minecraft window for one rofi command and exit")
     parser.add_argument("--evidence", action="store_true", help="save local before/after game frames in .local/evidence")
