@@ -8,6 +8,7 @@ import termios
 import time
 
 from . import voice
+from .commands import parse
 from .desktop import Cancelled, Fault
 from .screen import capture, world
 from .speech import RATE
@@ -83,32 +84,145 @@ def _prepare(pcm, guard, audio):
         audio.extend(pcm)
     if len(audio) < _LIMIT:
         audio.extend(bytes(min(15*_FRAME, _LIMIT - len(audio))))
+    return noisy
+
+
+def _foreground(pcm, *, short=False):
+    """Find the span of nearby speech amid sustained room sound.
+
+    Keep all pauses between strong speech frames. Short holds already supply
+    useful boundaries, including the beginning of softer words.
+    """
+    if len(pcm) <= 2 * RATE * (1.25 if short else 2.25):
+        return pcm
+    try:
+        import numpy as np
+    except ImportError:
+        return pcm
+    x = np.frombuffer(pcm, dtype="<i2").astype(float)
+    width = _FRAME // 2
+    frames = np.pad(x, (0, -len(x) % width)).reshape(-1, width)
+    # Compare each 50 Hz band with its own background. This prevents a
+    # strong fan tone from determining the bounds of a short command.
+    mag = np.abs(np.fft.rfft(frames * np.hanning(width)))[:, 5:100]
+    floor = np.maximum(np.percentile(mag, 30, axis=0), 50.)
+    power = np.sqrt(np.mean(np.minimum(mag / floor, 25.)**2, axis=1))
+    active = np.flatnonzero(power > max(2.6*np.median(power), .46*power.max()))
+    if len(active) < 2:
+        return pcm
+    start = max(0, int(active[0]) - 12) * _FRAME
+    end = (int(active[-1]) + 16) * _FRAME
+    return pcm[start:end] if min(end, len(pcm)) - start >= RATE else pcm
+
+
+def _grammar(decoder, audio, guard):
+    decoder.start()
+    try:
+        for at in range(0, len(audio), _FRAME):
+            if at % (_FRAME * 20) == 0:
+                guard()
+            decoder.feed(bytes(audio[at:at+_FRAME]))
+        return decoder.finish()
+    finally:
+        decoder.reset()
+
+
+def _feedback(decoder, reason):
+    heard = getattr(decoder, "heard", "")
+    if isinstance(heard, str) and heard and reason in ("", "I heard two different commands"):
+        return f'Heard “{heard[:70]}” but could not confirm it'
+    return reason or "No clear words. Speak closer to the mic"
+
+
+def _simple(text):
+    """Only a single complete, non-destructive action is eligible for a shorter pass."""
+    try:
+        command = parse(text)
+    except ValueError:
+        return None
+    if not command.after and command.action in {
+        "jump", "left", "right", "up", "down", "approach", "find", "face", "inventory", "status"
+    }:
+        return command
+    return None
+
+
+def _compatible(first, raw):
+    if first == raw:
+        return True
+    # A generic block reading may hide a specific noun. Require an
+    # independent full-length reading before trying the foreground.
+    return (first.action in {"approach", "find", "face"} and first.target == "pointed"
+            and raw is not None and raw.action == first.action and raw.target != "pointed"
+            and not first.species and not first.selector)
+
+
+def _weak_target(decoder):
+    if decoder.weakest >= .65 or decoder.compound:
+        return ""
+    words = decoder.heard.split()
+    if not 3 <= len(words) <= 4:
+        return ""
+    for prefix, action in (("walk to ", "approach"), ("go to ", "approach"),
+                           ("look at ", "face"), ("face ", "face"), ("find ", "find")):
+        if decoder.heard.startswith(prefix):
+            return action
+    return ""
 
 
 def _decode(decoder, pcm, guard, overlay, menu):
     """A speech endpoint inside a held clip is never a submission."""
     audio = bytearray()
     try:
-        _prepare(pcm, guard, audio)
+        noisy = _prepare(pcm, guard, audio)
         if voice._level(audio) < .002:
             return "", False, False, "I couldn't hear speech"
-        decoder.start()
-        try:
-            for at in range(0, len(audio), _FRAME):
-                if at % (_FRAME * 20) == 0:
-                    guard()
-                decoder.feed(bytes(audio[at:at+_FRAME]))
-            local = decoder.finish()
-        finally:
-            decoder.reset()
+        local = _grammar(decoder, audio, guard)
         guard()
         if local == "stop":
             return "stop", False, False, ""
         # Only hands-free mode requires speaker matching. Both modes still
         # check the complete transcript for negation and conflicting words.
         if hasattr(voice, "resolve_turn"):
-            result = voice.resolve_turn(decoder, audio, local, guard, overlay, direct=True, menu=menu)
-            return result.text, result.natural, result.verify, result.reason
+            utterance = audio
+            original = retry = None
+            if noisy and decoder.enhanced is True:
+                from .speech import _veto
+                if _veto(decoder.heard):
+                    return "", False, False, "I heard a cancellation"
+                # Feed unfiltered speech to the independent dictation model.
+                # Speex and extra edge padding can introduce spurious words.
+                utterance = pcm if len(pcm) >= RATE else audio
+                candidate = _simple(decoder.heard)
+                if candidate and not decoder.veto and not menu:
+                    short = candidate.action in {"jump", "left", "right", "up", "down"}
+                    foreground = _foreground(pcm, short=short)
+                    if len(foreground) < len(pcm):
+                        local = _grammar(decoder, pcm, guard)
+                        guard()
+                        if local == "stop":
+                            return "stop", False, False, ""
+                        if _veto(decoder.heard):
+                            return "", False, False, "I heard a cancellation"
+                        raw = _simple(decoder.heard)
+                        if raw and not _compatible(candidate, raw):
+                            return "", False, False, _feedback(decoder, "I heard two different commands")
+                        if not decoder.veto and _compatible(candidate, raw):
+                            original = raw
+                            utterance = foreground
+                            local = _grammar(decoder, utterance, guard)
+                            guard()
+                elif not local and not menu and (retry := _weak_target(decoder)):
+                    # Retry the entire signal. The action must stay the same.
+                    local = _grammar(decoder, pcm, guard)
+                    guard()
+            result = voice.resolve_turn(decoder, utterance, local, guard, overlay, direct=True, menu=menu)
+            if result.text and result.text != "stop" and (original or retry):
+                confirmed = _simple(result.text)
+                if not confirmed or (original and confirmed != original) or (retry and confirmed.action != retry):
+                    return "", False, False, _feedback(decoder, "I heard two different commands")
+            reason = result.reason if result.text else _feedback(decoder, result.reason)
+            return result.text, result.natural, result.verify, reason
         # Vosk-only installations use the existing offline second pass.
         text = local
         if not text and not menu:
