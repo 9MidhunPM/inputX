@@ -69,6 +69,13 @@ class TreeGoal(unittest.TestCase):
         scene.view["hit"] = dict(x=1, y=1, z=3)
         self.assertEqual(_select(scene.view)["x"], 1)
 
+    def test_aim_at_far_trunk_base_overrides_tied_sample_heights(self):
+        scene = Scene(trunk(0,3,69.5))
+        scene.view.update(x=-5.5, z=-1.347, eye=69.62, yaw=310.27, pitch=10.52)
+        scene.view["trees"] = [dict(scene.view["trees"][0],y=68),
+                               dict(trunk(11,15,68.9),y=67)]
+        self.assertEqual(_select(scene.view)["x"],0)
+
     def test_projected_pixels_follow_pitch_and_yaw(self):
         t = trunk(-3, 8)
         scene = Scene(t)

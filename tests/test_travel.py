@@ -285,6 +285,17 @@ class Jump(unittest.TestCase):
         self.assertEqual([op for op,_ in self.m.events], ["hold","leap","renew","up"])
         self.assertFalse(self.m.held)
 
+    def test_drop_waits_out_late_grounded_tick_on_lip(self):
+        self.start = dict(corridor(64,63,63), pitch=0., yaw=-90.)
+        self.seg = Segment(1.5, .5, 63., "drop")
+        frames = [(.5,64.,True),(.6,64.,True),(.8,64.,True),(.99,64.,True),
+                  (1.18,64.,True),(1.28,64.,True),(1.297,64.,True),
+                  (1.302,64.,True),(1.31,63.92,False),(1.32,63.59,False),
+                  (1.33,63.1,False),(1.34,63.,True),(1.35,63.,True)]
+        final = self.move(frames)
+        self.assertEqual(final["y"],63.)
+        self.assertFalse(self.m.held)
+
     def test_refused_jump_also_releases_forward(self):
         def refused(op, *args):
             if op == "leap":

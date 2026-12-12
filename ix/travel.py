@@ -96,7 +96,9 @@ def _move(session, bridge, sample, start, seg, onward=None):
             if jump and not view["grounded"]:
                 coast = min(.50, max(.30, speed * 3.0))
             elif seg.kind == "drop":
-                coast = .43
+                # Clear the entire .30-block footprint before coasting to a
+                # stop. A short first tick can otherwise leave a toe on top.
+                coast = .34
             if remaining <= coast:
                 break
             previous = remaining
@@ -114,6 +116,10 @@ def _move(session, bridge, sample, start, seg, onward=None):
         if view["y"] < min(start["y"],seg.y)-.2:
             raise Fault("Lost footing")
         if view["grounded"] and math.dist(_at(last),_at(view)) < .025:
+            # Minecraft can still report grounded on the lip for a tick
+            # even with the player's center over the lower block.
+            if seg.kind == "drop" and abs(view["y"]-seg.y) > .14:
+                continue
             if jump and abs(view["y"]-seg.y) > .14:
                 raise Fault("Couldn't confirm landing on the next block")
             return view

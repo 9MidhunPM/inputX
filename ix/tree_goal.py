@@ -40,6 +40,22 @@ def _select(view):
             if (hit["x"] == t["x"] and hit["z"] == t["z"]
                     and t["y"] <= hit["y"] < t["y"] + t["height"]):
                 return t
+    elif len(candidates) > 1 and abs(view["pitch"]) < 89:
+        # Beyond interaction reach Minecraft returns no hit. A player can
+        # point directly at the base of a visible tree even when its sampled
+        # bark point is higher than another tree's. Check the trunk itself.
+        yaw = math.radians(view["yaw"])
+        slope = math.tan(math.radians(view["pitch"]))
+        pointed = []
+        for tree in candidates:
+            x, z = tree["x"]+.5-view["x"], tree["z"]+.5-view["z"]
+            across = x*math.cos(yaw) + z*math.sin(yaw)
+            ahead = z*math.cos(yaw) - x*math.sin(yaw)
+            height = view["eye"] - ahead*slope - tree["y"]
+            if ahead > 0 and abs(across) <= .45 and 0 <= height < tree["height"]:
+                pointed.append(tree)
+        if len(pointed) == 1:
+            return pointed[0]
     ranked = sorted(candidates, key=lambda t: _angle(view, t))
     first = _angle(view, ranked[0])
     if len(ranked) > 1 and _angle(view, ranked[1]) - first < max(2, .2*first):
