@@ -236,15 +236,21 @@ class Listener:
             return False
         if kind == "end":
             self.stop_only = False
-            return self.decoder.finish() == "stop"
+            stopped = self.decoder.finish() == "stop"
+            if stopped and not self.player:
+                voice.report_heard(self.overlay, self.decoder.heard)
+            return stopped
         # A partial may interrupt movement, never start it.
         phrase = self.decoder.partial()
         if not phrase:
             return False
         try:
-            return parse(phrase).action == "stop"
+            stopped = parse(phrase).action == "stop"
         except ValueError:
             return False
+        if stopped and not self.player:
+            voice.report_heard(self.overlay, phrase)
+        return stopped
 
     def poll_stop(self):
         """Nonblocking callback for Session.check. No cloud calls or action queue."""
@@ -297,6 +303,7 @@ class Listener:
             return "stop", None
         image = None
         pcm = bytearray()
+        partial = ""
         last_update = 0.
         label = "On device"
         detail = "Super + Shift + ] to mute"
@@ -325,6 +332,8 @@ class Listener:
                         continue
                     if kind == "long":
                         self.decoder.reset()
+                        if not self.player:
+                            voice.report_heard(self.overlay, partial, unattended=True)
                         self.overlay.show("error", "That request was too long",
                                           "Pause, then try one command under seven seconds", stage=label)
                         return "", None
@@ -349,6 +358,8 @@ class Listener:
                         self._check()
                         text = self.decoder.finish()
                         if text == "stop":
+                            if not self.player:
+                                voice.report_heard(self.overlay, self.decoder.heard)
                             return "stop", None
                         if self.player and not voice.matches_player(self.player, pcm, self._check):
                             reason = {"quiet": "Your mic signal was too quiet",
@@ -360,7 +371,8 @@ class Listener:
                         self.session.poll_stop = self.poll_stop
                         try:
                             result = voice.resolve_turn(self.decoder, pcm, text, self._check, self.overlay,
-                                                        direct=self.player is not None, menu=inventory or table)
+                                                        direct=self.player is not None, menu=inventory or table,
+                                                        partial=partial)
                             text = result.text
                             self.session.natural_request = result.natural
                             self.session.verify_destination = result.verify
@@ -377,10 +389,11 @@ class Listener:
                         self.session.deadline = time.monotonic() + 90
                         return text, image
                     if time.monotonic() - last_update > .07:
-                        partial = self.decoder.partial()
-                        # Don't show other people's speech before matching the speaker.
-                        title = partial if not self.player and "[unk]" not in partial else ""
-                        self.overlay.show("listen", title or "Listening…", detail, voice._level(audio), stage=label)
+                        # Wait for the complete turn and speaker check before displaying words.
+                        current = self.decoder.partial()
+                        if current and current.replace("[unk]", "").strip():
+                            partial = current
+                        self.overlay.show("listen", "Listening…", detail, voice._level(audio), stage=label)
                         last_update = time.monotonic()
         finally:
             pcm.clear()

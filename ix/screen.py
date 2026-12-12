@@ -89,12 +89,12 @@ def screen_kind(frame):
 def world(session, phase="running"):
     image = capture(session, phase)
     if screen_kind(image) != "world":
-        raise Fault("Return to first-person gameplay with the HUD visible, then arm again")
+        raise Fault("Return to first-person gameplay with the HUD visible, then try again")
     return image
 
 
 def resume(session, phase="running"):
-    # An explicit arm can resume a paused game. On command submission, only
+    # The first explicit command can resume a paused game. On submission, only
     # undo a focus-loss pause following our own verified rofi session.
     for _ in range(5):
         image = capture(session, phase)
@@ -116,4 +116,4 @@ def resume(session, phase="running"):
     if session.evidence:
         image.save(session.evidence / f"resume-{phase}-failed.png", compress_level=1)
         print("Last menu classification", screen_kind(image), flush=True)
-    raise Fault("Could not verify gameplay. Return to the world with the HUD visible and re-arm.")
+    raise Fault("Could not verify gameplay. Return to the world with the HUD visible and try again.")

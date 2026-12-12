@@ -122,7 +122,10 @@ def _grammar(decoder, audio, guard):
             if at % (_FRAME * 20) == 0:
                 guard()
             decoder.feed(bytes(audio[at:at+_FRAME]))
-        return decoder.finish()
+        # finish() discards the streaming state. A partial is useful for
+        # display if both final recognizers return no words, never for input.
+        partial = decoder.partial()
+        return decoder.finish(), partial
     finally:
         decoder.reset()
 
@@ -176,10 +179,12 @@ def _decode(decoder, pcm, guard, overlay, menu):
     try:
         noisy = _prepare(pcm, guard, audio)
         if voice._level(audio) < .002:
+            voice.report_heard(overlay)
             return "", False, False, "I couldn't hear speech"
-        local = _grammar(decoder, audio, guard)
+        local, partial = _grammar(decoder, audio, guard)
         guard()
         if local == "stop":
+            voice.report_heard(overlay, decoder.heard)
             return "stop", False, False, ""
         # Only hands-free mode requires speaker matching. Both modes still
         # check the complete transcript for negation and conflicting words.
@@ -189,6 +194,7 @@ def _decode(decoder, pcm, guard, overlay, menu):
             if noisy and decoder.enhanced is True:
                 from .speech import _veto
                 if _veto(decoder.heard):
+                    voice.report_heard(overlay, decoder.heard)
                     return "", False, False, "I heard a cancellation"
                 # Feed unfiltered speech to the independent dictation model.
                 # Speex and extra edge padding can introduce spurious words.
@@ -198,25 +204,30 @@ def _decode(decoder, pcm, guard, overlay, menu):
                     short = candidate.action in {"jump", "left", "right", "up", "down"}
                     foreground = _foreground(pcm, short=short)
                     if len(foreground) < len(pcm):
-                        local = _grammar(decoder, pcm, guard)
+                        local, partial = _grammar(decoder, pcm, guard)
                         guard()
                         if local == "stop":
+                            voice.report_heard(overlay, decoder.heard)
                             return "stop", False, False, ""
                         if _veto(decoder.heard):
+                            voice.report_heard(overlay, decoder.heard)
                             return "", False, False, "I heard a cancellation"
                         raw = _simple(decoder.heard)
                         if raw and not _compatible(candidate, raw):
+                            voice.report_heard(overlay, decoder.heard)
                             return "", False, False, _feedback(decoder, "I heard two different commands")
                         if not decoder.veto and _compatible(candidate, raw):
                             original = raw
                             utterance = foreground
-                            local = _grammar(decoder, utterance, guard)
+                            local, partial = _grammar(decoder, utterance, guard)
                             guard()
                 elif not local and not menu and (retry := _weak_target(decoder)):
                     # Retry the entire signal. The action must stay the same.
-                    local = _grammar(decoder, pcm, guard)
+                    local, partial = _grammar(decoder, pcm, guard)
                     guard()
-            result = voice.resolve_turn(decoder, utterance, local, guard, overlay, direct=True, menu=menu)
+            display = {"partial": partial} if isinstance(partial, str) and partial else {}
+            result = voice.resolve_turn(decoder, utterance, local, guard, overlay,
+                                        direct=True, menu=menu, **display)
             if result.text and result.text != "stop" and (original or retry):
                 confirmed = _simple(result.text)
                 if not confirmed or (original and confirmed != original) or (retry and confirmed.action != retry):
@@ -227,6 +238,7 @@ def _decode(decoder, pcm, guard, overlay, menu):
         text = local
         if not text and not menu:
             text = voice.navigation_request(decoder, audio, guard, overlay)
+        voice.report_heard(overlay, text if not local else "", decoder.heard, partial)
         return text, bool(text and not local), False, ""
     finally:
         audio.clear()
@@ -248,6 +260,7 @@ def listen(session, decoder, overlay):
         return current
 
     if state.reason != HELD or guard().reason != HELD:
+        voice.report_heard(overlay)
         return "", None, _SHORT
     pcm = bytearray()
     try:
@@ -259,6 +272,7 @@ def listen(session, decoder, overlay):
         finally:
             overlay.mic = False
         if error:
+            voice.report_heard(overlay)
             overlay.show("error", error, "Release both keys, then try again")
             # A held or broken device must not submit a truncated prefix.
             end = time.monotonic() + 8

@@ -1,4 +1,4 @@
-"""Local Fabric observations pinned to the armed Minecraft process and world."""
+"""Local Fabric observations pinned to the selected Minecraft process and world."""
 import json
 import math
 import os
@@ -94,7 +94,7 @@ class Connection:
         s.connect(str(location(self.pid)))
         pid, uid, _ = struct.unpack("3i", s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
         if pid != self.pid or uid != os.getuid():
-            raise Fault("The companion is not the armed Minecraft process")
+            raise Fault("The companion is not the selected Minecraft process")
 
     def request(self, query):
         try:
@@ -158,7 +158,7 @@ class Bridge:
             if self.feed:
                 self.feed.publish(view["signals"], view["tick"])
         elif self.has_signals:
-            raise Fault("Lost Minecraft signals. Arm again")
+            raise Fault("Lost Minecraft signals. Return to the game and try again")
         return view
 
     def observe(self):

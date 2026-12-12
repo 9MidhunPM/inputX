@@ -61,25 +61,24 @@ ShellRoot {
             id: buttons
             spacing: root.smallDock ? 5 : 9
             PictureButton {
-                enabled: panel.notice.mode !== "busy"
+                enabled: panel.available && !panel.working
                 opacity: enabled ? 1 : .45
-                text: panel.armed ? "Actions" : "Arm InputX"
+                text: "Actions"
                 width: root.smallDock ? 96 : 164; height: 66
                 iconId: root.smallDock ? "" : "grid"; iconSize: 38
                 fill: "#122839"
-                onClicked: root.send(panel.armed ? "open" : "arm")
+                onClicked: root.send("open")
             }
             VoiceButton {
                 visible: root.dock.voice === true
                 narrow: (root.dock.width ?? 900) < 360
                 mic: panel.mic
-                enabled: panel.armed && !panel.working &&
-                         (mic ? root.dock.phase === "voice" : root.dock.phase === "armed")
+                enabled: panel.available && !panel.working &&
+                         (mic ? root.dock.phase === "voice" : ["idle", "armed"].includes(root.dock.phase))
                 opacity: enabled ? 1 : .65
                 onClicked: root.send(mic ? "voice-off" : "voice-on")
             }
             PictureButton {
-                visible: panel.armed
                 text: root.smallDock ? "Stop" : "■ Stop"; height: 66; width: root.smallDock ? 70 : 99
                 fill: "#ff918c"; ink: "#361822"
                 onClicked: root.send("stop")
@@ -119,7 +118,8 @@ ShellRoot {
         anchors { top: true; left: true }
         margins {
             top: panel.notice.top ?? 0
-            left: (panel.notice.left ?? 0) + Math.round(((panel.notice.width ?? 456) - overlay.implicitWidth) / 2)
+            left: panel.aside ? Math.max(0, root.dock.left + root.dock.width - overlay.implicitWidth - 16)
+                : (panel.notice.left ?? 0) + Math.round(((panel.notice.width ?? 456) - overlay.implicitWidth) / 2)
         }
         implicitWidth: panel.implicitWidth
         implicitHeight: panel.implicitHeight
@@ -128,11 +128,19 @@ ShellRoot {
         WlrLayershell.namespace: "inputx-voice"
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-        mask: Region { width: 0; height: 0 }
+        // The HUD stays click-through except for overflow that can be
+        // scrolled in place. Scrolling never sends a game command.
+        mask: Region {
+            x: panel.replyArea.x; y: panel.replyArea.y
+            width: panel.replyArea.scrollable ? panel.replyArea.width : 0
+            height: panel.replyArea.scrollable ? panel.replyArea.height : 0
+        }
 
         VoicePanel {
             id: panel
             anchors.fill: parent
+            gameWidth: root.dock.width ?? 0
+            gameHeight: root.dock.height ?? 0
         }
     }
 }

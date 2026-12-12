@@ -253,7 +253,7 @@ def _goal(session, request, image, args):
     def run_step(text):
         command = parse(text)
         if session.profile != Profile.read():
-            raise Fault("Controls changed. Arm again.")
+            raise Fault("Controls changed. Try again.")
         session.check()
         session.progress(text.capitalize(), "Goal")
         execute(session, command, image, args)
@@ -368,7 +368,7 @@ def act(session, text, image, args, *, goal=None):
             session.marker = None
             session.result = ""
             if session.profile != Profile.read():
-                raise Fault("Controls changed. Arm again.")
+                raise Fault("Controls changed. Try again.")
             session.progress(part.capitalize(), "Luna" if translated else "Executing")
             if session.bridge and not session.inventory_open and not session.table_open and cmd.action not in {"status","display"}:
                 state = session.bridge.read()
@@ -456,7 +456,7 @@ def run(args):
             from .speech import Decoder
             decoder = stack.enter_context(closing(Decoder()))
             # Optional local models can take longer to load than the guard's
-            # heartbeat allows. Finish loading before accepting arm or mic taps.
+            # heartbeat allows. Finish loading before accepting commands.
             if hasattr(decoder, "prepare"):
                 print("Loading local speech models…", flush=True)
                 decoder.prepare()
@@ -478,7 +478,7 @@ def run(args):
         else:
             voice_hint = ("Super+F8 for pictures • " if overlay else "") + (
                 "Hold [ and ] to talk • Super+Shift+] for hands-free • " if args.voice else "")
-            notify("Ready • Super+Shift+[ to arm Minecraft • " + voice_hint + "Super+F9 to type • Ctrl+Shift+F10 to stop")
+            notify("Ready in single-player Minecraft • " + voice_hint + "Super+F9 to type • Ctrl+Shift+F10 to stop")
         while True:
             st = guard.rpc()
             if st.phase in {"idle","arming"}:
@@ -514,12 +514,11 @@ def run(args):
             if last != st.epoch:
                 print(f"Session {st.epoch} {st.phase} {st.reason}", flush=True)
                 if st.phase == "idle" and st.reason not in {"ready", "cancelled", "live-on", "live-off"} and (
-                        not overlay or st.foreground == "-" or st.reason not in {"stopped","disarmed","manual-input"}):
-                    notify({"arm-first": "Focus Minecraft and press Super+Shift+[ to arm",
-                            "not-singleplayer": "Focus a Minecraft Java single-player world first",
-                            "focus-lost": "Disarmed • Minecraft lost focus",
+                        not overlay or st.foreground == "-"):
+                    notify({"not-singleplayer": "Focus a Minecraft Java single-player world first",
+                            "focus-lost": "Stopped • Minecraft lost focus",
                             "release-failed": "Key release failed • check controls and restart InputX"}.get(
-                                st.reason, "Disarmed • " + st.reason))
+                                st.reason, "Stopped • " + st.reason))
                 last = st.epoch
             if st.phase not in {"arming", "requested", "voice"}:
                 time.sleep(.10 if st.phase == "idle" else .065)
@@ -535,7 +534,11 @@ def run(args):
                 session.evidence.mkdir(parents=True, exist_ok=True, mode=0o700)
             try:
                 if st.phase == "arming":
-                    session.progress("Checking Minecraft", "Arming")
+                    if st.reason == "ptt-released":
+                        if overlay:
+                            overlay.heard("")
+                        raise Fault("Hold both brackets until Push to talk appears, then speak.")
+                    session.progress("Checking Minecraft", "Connecting")
                     profile = session.profile = Profile.read()
                     resume(session, "arming")
                     memory = session.memory = Memory()
@@ -545,7 +548,12 @@ def run(args):
                         print("InputX companion connected to private world", flush=True)
                         if not bridge.has_signals:
                             print("Update the InputX mod in MultiMC for live signals", flush=True)
-                    session.check("arm", phase="armed")
+                    # Verify the first request and service it in the same epoch.
+                    # The guard retains a release that happens during startup.
+                    phase = {"typed": "requested", "pictures": "requested",
+                             "voice-start": "voice", "ptt-held": "voice",
+                             "selected": "armed"}[st.reason]
+                    st = session.state = session.check("arm", phase=phase)
                     # A cancelled capability probe must not publish a snapshot.
                     if bridge:
                         bridge.feed = feed
@@ -555,20 +563,11 @@ def run(args):
                     if overlay:
                         overlay.place(st)
                         overlay.armed = True
-                        detail = "Tap Actions to choose a picture"
-                        if bridge:
-                            detail = ("Minecraft signals connected" if bridge.has_signals
-                                      else "Update the InputX mod for live signals")
-                        if args.voice:
-                            overlay.show("ready", "Hold [ and ] together to talk",
-                                         "Release to send   ·   Super + Shift + ] for hands-free")
-                        else:
-                            overlay.show("ready", "Tap Actions or press Super + F8", detail)
-                    else:
-                        notify("Armed • Super+F9 for commands • Ctrl+Shift+F10 to stop")
-                    continue
+                        pictures.sync(st)
+                    if st.phase == "armed":
+                        continue
                 if profile is None or profile != Profile.read():
-                    raise Fault("Controls changed. Check bindings and arm again.")
+                    raise Fault("Controls changed. Check bindings and try again.")
                 session.profile = profile
                 choice = None
                 if st.phase == "voice":
@@ -609,6 +608,8 @@ def run(args):
                     else:
                         session.progress("Waiting for your command", "Typing")
                         text = command_bar(session)
+                    if overlay and (text or choice) and not (choice and choice.voice):
+                        overlay.submitted(text, picture=choice is not None)
                     image = capture(session) if inventory_open or table_open else resume(session)
                     if overlay:
                         overlay.place(st)
@@ -625,17 +626,19 @@ def run(args):
                 session.check("finish", phase="armed")
                 if args.arm:
                     return
-            except Cancelled:
-                guard.rpc(session.state.epoch, "cancel")
+            except Cancelled as e:
+                cancelled = guard.rpc(session.state.epoch, "cancel")
+                if overlay and cancelled.reason == "cancelled":
+                    overlay.error = str(e) or "Command cancelled"
                 if args.arm:
                     raise
             except (OSError, ValueError, KeyError, Fault, ImportError) as e:
                 guard.rpc(session.state.epoch, "cancel")
                 if overlay:
                     overlay.error = str(e)
-                    print(f"Disarmed • {e}", flush=True)
+                    print(f"Stopped • {e}", flush=True)
                 else:
-                    notify(f"Disarmed • {e}")
+                    notify(f"Stopped • {e}")
                 if args.arm:
                     return 1
             finally:
@@ -656,9 +659,9 @@ def main():
     voice.add_argument("--setup-voice", action="store_true", help="download and verify local speech and speaker models")
     parser.add_argument("--vision", action="store_true", help="allow sending selected game images, scene signals and unfamiliar command text to OpenAI")
     parser.add_argument("--debug", action="store_true", help="save the latest target preview locally")
-    parser.add_argument("--arm", metavar="ID", help="explicitly arm the focused Minecraft window for one rofi command and exit")
+    parser.add_argument("--arm", metavar="ID", help="run one rofi command on the specified focused Minecraft window and exit")
     parser.add_argument("--evidence", action="store_true", help="save local before/after game frames in .local/evidence")
-    parser.add_argument("--check", action="store_true", help="check this desktop without arming or sending input")
+    parser.add_argument("--check", action="store_true", help="check this desktop without sending input")
     parser.add_argument("--probe", action="store_true", help="test local single-player window capture and pointer setup without moving")
     parser.epilog = "First run ./inputx --setup-voice for local speech."
     args = parser.parse_args()

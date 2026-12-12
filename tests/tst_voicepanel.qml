@@ -25,6 +25,112 @@ Item {
 
         function init() {
             panel.receive({mode: "off"})
+            panel.gameWidth = 0
+            panel.gameHeight = 0
+        }
+        function test_result_persists_until_next_command() {
+            const phrase = "look at a sheep"
+            const failure = "I can't see a sheep in the loaded view."
+            const result = {mode: "error", armed: false, available: true, transcript: phrase,
+                title: failure, outcome: failure, verdict: "error", detail: "Try another command"}
+            panel.receive(result)
+            const heard = findChild(panel, "heardText")
+            const reason = findChild(panel, "outcomeText")
+            compare(findChild(panel, "stateText").text, "Ready")
+            compare(findChild(panel, "heardCaption").text, "Heard")
+            compare(findChild(panel, "outcomeCaption").text, "Error")
+            verify(!findChild(panel, "feedback").visible)
+            tryCompare(panel, "compact", true, 5000)
+            for (const mode of ["idle", "ready", "listen"]) {
+                panel.receive(Object.assign({}, result, {mode: mode, title: "Listening", mic: true}))
+                panel.receive(update)
+                verify(heard.visible && reason.visible)
+                compare(heard.text, phrase)
+                compare(reason.text, failure)
+            }
+            panel.receive({mode: "done", transcriptLabel: "Typed", transcript: "jump",
+                           outcome: "Jump", verdict: "done", title: "Jump"})
+            compare(findChild(panel, "heardCaption").text, "Typed")
+            compare(heard.text, "jump")
+            compare(reason.text, "Done")
+            verify(!findChild(panel, "feedback").visible)
+            panel.receive({mode: "stopped", available: false, verdict: "stopped",
+                title: "Controls released", outcome: "Controls released", transcript: ""})
+            verify(!heard.visible && reason.visible)
+            compare(findChild(panel, "stateText").text, "Paused")
+            compare(reason.text, "Controls released")
+            verify(!findChild(panel, "feedback").visible)
+            panel.receive({mode: "error", transcript: "No words recognized", verdict: "error",
+                outcome: "Please speak a little closer to the microphone."})
+            compare(heard.text, "No words recognized")
+            panel.receive(Object.assign({}, result, {mode: "off"}))
+            verify(!heard.visible && !reason.visible)
+            compare(heard.text, "")
+            compare(reason.text, "")
+            panel.receive({mode: "ready", title: "Ready"})
+            verify(!panel.hasResult && findChild(panel, "feedback").visible)
+        }
+        function test_long_result_data() { return test_stop_only_data() }
+        function test_finger_scroll() {
+            panel.gameWidth = 350
+            panel.gameHeight = 610
+            panel.receive({mode: "idle", width: 322,
+                           transcript: "show me how to find a nearby tree ".repeat(9),
+                           outcome: "Look for the nearest visible tree, then turn towards it. ".repeat(4),
+                           verdict: "done"})
+            waitForRendering(panel)
+            const scroll = findChild(panel, "heardScroll")
+            verify(panel.replyArea.scrollable && scroll.interactive)
+            const touch = touchEvent(scroll)
+            touch.press(0, scroll, 40, scroll.height - 4).commit()
+            for (let y = scroll.height - 10; y > 4; y -= 8) {
+                touch.move(0, scroll, 40, y).commit()
+                wait(15)
+            }
+            touch.release(0, scroll, 40, 4).commit()
+            tryVerify(() => scroll.contentY > 0)
+            compare(findChild(panel, "outcomeScroll").contentY, 0)
+            panel.receive({mode: "off"})
+            compare(scroll.contentY, 0)
+            verify(!panel.replyArea.scrollable)
+        }
+        function test_long_result(data) {
+            panel.gameWidth = data.width === 456 ? 1125 : data.width + 28
+            panel.gameHeight = 674
+            const phrase = "Could you help me make a pickaxe and gather wood from that tree? ".repeat(2)
+            const message = "Find an oak tree, then move closer to it. Make sure the trunk is visible and there is a clear path to it. ".repeat(2)
+            const result = {mode: "error", width: data.width, armed: true, mic: true, transcript: phrase,
+                expanded: true, voiceFocus: true, filtering: true, focusPaused: true,
+                verdict: "error", title: message, outcome: message, detail: "Listening   ·   Tap Mute to stop"}
+            panel.receive(result)
+            panel.receive(update)
+            waitForRendering(panel)
+            verify(!findChild(panel, "filterStatus").truncated)
+            verify(findChild(panel, "filterStatus").text.includes("Voice focus paused"))
+            verify(panel.aside || panel.height <= panel.centreLimit)
+            verify(panel.height <= panel.heightLimit)
+            for (const id of ["heard", "outcome"]) {
+                const content = findChild(panel, id + "Text")
+                const scroll = findChild(panel, id + "Scroll")
+                verify(content.visible && !content.truncated)
+                compare(content.text, id === "heard" ? phrase : message)
+                verify(scroll.height >= 36)
+                if (scroll.interactive) {
+                    scroll.contentY = scroll.contentHeight - scroll.height
+                    verify(scroll.atYEnd)
+                }
+            }
+            panel.receive({mode: "busy", width: data.width, available: true, mic: true, armed: true,
+                transcript: "walk to a tree", stage: "Walking", title: "Going to the tree",
+                outcome: "Going to the tree", verdict: "working", detail: "Say stop or press Ctrl + Shift + F10"})
+            waitForRendering(panel)
+            compare(findChild(panel, "heardScroll").contentY, 0)
+            compare(findChild(panel, "outcomeScroll").contentY, 0)
+            verify(!panel.replyArea.scrollable && !panel.aside)
+            verify(findChild(panel, "stopHint").visible)
+            verify(!findChild(panel, "stopShortcut").truncated)
+            compare(findChild(panel, "stateText").text, "Busy")
+            verify(findChild(panel, "stopShortcut").mapToItem(panel, 0, 0).y > panel.replyArea.y + panel.replyArea.height)
         }
         function test_disarm() {
             panel.receive({mode: "idle", armed: true})
@@ -91,7 +197,7 @@ Item {
             const trace = findChild(panel, "equalizer")
             const mic = findChild(panel, "micState")
             const hint = findChild(panel, "stopHint")
-            const state = findChild(panel, "armedState")
+            const state = findChild(panel, "readiness")
             const privacy = findChild(panel, "privacy")
             const shortcut = findChild(panel, "stopShortcut")
             const command = {mode: "busy", armed: true, width: data.width, mic: true, level: .9,

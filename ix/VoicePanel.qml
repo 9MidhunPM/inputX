@@ -7,6 +7,8 @@ Rectangle {
     property var sample: null
     property var levels: Array(17).fill(0)
     property int waitSeconds: 0
+    property int gameWidth: 0
+    property int gameHeight: 0
 
     readonly property bool listening: notice.mode === "listen"
     readonly property bool mic: notice.mic === true
@@ -14,9 +16,32 @@ Rectangle {
     readonly property bool stopOnly: mic && working
     readonly property bool compact: notice.mode === "idle"
     readonly property bool armed: notice.armed === true
+    readonly property bool available: notice.mode !== "off" && notice.available !== false
+    readonly property string transcript: notice.transcript || ""
+    readonly property string outcome: goal && notice.outcome === notice.title ? title : notice.outcome || ""
+    readonly property bool hasResult: !!transcript || !!outcome
+    readonly property string verdict: notice.verdict || ""
+    readonly property string verdictText: ({error: "Error", done: "Done", working: "Working",
+                                           stopped: "Stopped"})[verdict] || "Result"
+    readonly property bool echoed: !!outcome && outcome.trim().toLowerCase() === transcript.trim().toLowerCase()
+    readonly property color resultColor: verdict === "error" ? "#ffab9d" : verdict === "stopped"
+        ? honey : verdict === "working" ? "#93d4ff" : mint
+    readonly property bool duplicate: hasResult && !listening &&
+        [outcome, transcript].some(t => !!t && t.trim().toLowerCase() === title.trim().toLowerCase())
+
+    // A long reply can sit beside the crosshair on a wide monitor. In a
+    // smaller tile each line scrolls separately so neither field disappears.
+    readonly property bool sideSpace: gameWidth >= implicitWidth * 2 + 96
+    readonly property int centreLimit: Math.floor(gameHeight / 2) - 40
+    readonly property int heightLimit: !gameHeight ? 4096 : sideSpace ? gameHeight - 120 : centreLimit
+    readonly property bool aside: hasResult && gameHeight > 0 && sideSpace && implicitHeight > centreLimit
+    readonly property int controlsHeight: header.height + filters.height + (sample ? strip.height : 0)
+        + (body.visible ? Math.ceil(body.implicitHeight) + 20 : hasResult ? 20 : 0)
+    readonly property alias replyArea: replies
     // Keep the crosshair clear during actions. A new sample must never
     // re-expand the panel before the current command has finished.
     readonly property bool expanded: notice.expanded === true && armed && !!sample && !working
+        && (!hasResult || heightLimit - controlsHeight >= 260)
     readonly property bool luna: notice.source === "Luna"
     readonly property string sourceLabel: !luna ? "Local" : waitSeconds < 2 ? "Luna" : "Luna · " + waitSeconds + " s"
     readonly property bool warning: notice.mode === "error" || notice.mode === "stopped"
@@ -24,8 +49,9 @@ Rectangle {
     readonly property color honey: "#ffcf73"
     readonly property color muted: "#b4c2d5"
     readonly property color accent: warning ? "#ffc094" : working ? "#93d4ff" : mint
-    readonly property string tag: warning ? (armed ? "Notice" : "Stopped")
-        : listening ? "Listening" : notice.stage || (notice.mode === "done" ? "Done" : armed ? "Ready" : "Standby")
+    readonly property string tag: warning ? (notice.mode === "stopped" ? "Stopped" : "Notice")
+        : listening ? "Listening" : notice.stage || (working ? "Working" :
+            notice.mode === "done" ? "Done" : available ? "Ready" : "Paused")
     readonly property var goal: armed && working && travelStep(tag) !== null
         ? sample?.goal ?? null : null
     readonly property string title: goal
@@ -56,7 +82,8 @@ Rectangle {
         // Never retain the old goal across commands or step counters.
         if (sample?.goal && (n.mode !== "busy" || (goal && travelStep(n.stage) !== travelStep(tag))))
             sample = Object.assign({}, sample, {goal: null})
-        notice = n
+        // Never retain a transcript across a change of foreground window.
+        notice = n.mode === "off" ? {mode: "off"} : n
         if (!armed || n.mode === "off") sample = null
         elapsed.stop()
         waitSeconds = 0
@@ -92,6 +119,63 @@ Rectangle {
         elide: Text.ElideRight
     }
 
+    component Reply: Item {
+        id: line
+        required property string caption
+        required property string message
+        required property color accent
+        required property int budget
+        readonly property real lineHeight: content.implicitHeight / Math.max(1, content.lineCount)
+        readonly property bool overflow: visible && content.height > height
+        visible: !!message
+        width: parent.width
+        implicitHeight: Math.ceil(content.implicitHeight)
+        height: !visible ? 0 : implicitHeight <= budget ? implicitHeight
+            : Math.floor(budget / lineHeight) * lineHeight
+        Label {
+            anchors.top: parent.top
+            anchors.topMargin: 2
+            objectName: line.objectName + "Caption"
+            text: line.caption
+            color: line.accent
+            font { pixelSize: 12; weight: Font.Bold }
+        }
+        Label {
+            anchors { top: parent.top; topMargin: 19 }
+            visible: line.overflow
+            text: "Scroll"
+            color: root.muted; font.pixelSize: 11
+        }
+        Flickable {
+            id: scroll
+            objectName: line.objectName + "Scroll"
+            anchors { left: parent.left; leftMargin: 62; right: parent.right; top: parent.top; bottom: parent.bottom }
+            contentHeight: content.height
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: line.overflow
+            clip: true
+            Label {
+                id: content
+                objectName: line.objectName + "Text"
+                width: scroll.width - 7
+                text: line.message
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
+                font.pixelSize: 15
+                font.weight: Font.DemiBold
+                onTextChanged: scroll.contentY = 0
+            }
+        }
+        Rectangle {
+            visible: line.overflow
+            anchors.right: parent.right
+            y: scroll.visibleArea.yPosition * parent.height
+            width: 3; radius: 1.5
+            height: scroll.visibleArea.heightRatio * parent.height
+            color: line.accent
+        }
+    }
+
     component Gauge: Column {
         id: gauge
         required property string caption
@@ -119,9 +203,8 @@ Rectangle {
         }
     }
 
-    implicitWidth: Math.min(compact && !sample ? 340 : 456, notice.width ?? 456)
-    implicitHeight: header.height + filters.height + (compact ? 0 : Math.ceil(body.implicitHeight) + 20)
-                    + (sample ? strip.height : 0) + details.height
+    implicitWidth: Math.min(compact && !sample && !hasResult ? 340 : 456, notice.width ?? 456)
+    implicitHeight: controlsHeight + replies.height + (hasResult && body.visible ? 8 : 0) + details.height
     radius: compact && !sample ? 21 : 16
     border.color: warning ? "#aa785c" : mic ? "#76dcb9" : "#556477"
     gradient: Gradient {
@@ -164,17 +247,18 @@ Rectangle {
             }
         }
         Row {
-            objectName: "armedState"
+            objectName: "readiness"
             anchors { left: brand.right; leftMargin: root.width < 320 ? 7 : 13; verticalCenter: parent.verticalCenter }
             spacing: 6
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 7; height: 7; radius: 4
-                color: root.armed ? root.mint : "#9caabd"
+                color: root.available ? root.mint : "#9caabd"
             }
             Label {
-                text: root.armed ? "Armed" : "Disarmed"
-                color: root.armed ? root.mint : root.muted
+                objectName: "stateText"
+                text: !root.available ? "Paused" : root.working ? "Busy" : "Ready"
+                color: root.available ? root.mint : root.muted
                 font.weight: Font.DemiBold
             }
         }
@@ -263,7 +347,7 @@ Rectangle {
     Item {
         id: filters
         objectName: "voiceFilters"
-        readonly property bool focused: root.mic && root.notice.voiceFocus === true
+        readonly property bool focused: root.mic && (root.notice.voiceFocus === true || root.notice.focusPaused === true)
         readonly property bool filtering: root.mic && root.notice.filtering === true
         anchors { top: header.bottom; left: header.left; right: header.right }
         visible: focused || filtering
@@ -271,7 +355,8 @@ Rectangle {
         Label {
             width: parent.width
             objectName: "filterStatus"
-            text: [filters.focused ? "Voice focus" : "", filters.filtering ? "Noise filter" : ""]
+            text: [filters.focused ? (root.notice.focusPaused ? "Voice focus paused" : "Voice focus") : "",
+                   filters.filtering ? "Noise filter" : ""]
                 .filter(Boolean).join("   ·   ")
             color: root.mint
             horizontalAlignment: Text.AlignRight
@@ -280,7 +365,7 @@ Rectangle {
     }
     Rectangle {
         id: rail
-        visible: !root.compact
+        visible: !root.compact || root.hasResult
         anchors { top: filters.bottom; left: header.left; right: header.right }
         height: 1
         color: "#364352"
@@ -302,12 +387,40 @@ Rectangle {
         }
     }
     Column {
+        id: replies
+        objectName: "replies"
+        readonly property int room: root.heightLimit - root.controlsHeight - details.height
+            - (body.visible ? 8 : 0) - (root.transcript && root.outcome ? spacing : 0)
+        readonly property bool scrollable: heardRow.overflow || resultRow.overflow
+        visible: root.hasResult
+        anchors { top: rail.bottom; topMargin: 8; left: rail.left; right: rail.right }
+        height: visible ? implicitHeight : 0
+        spacing: 5
+        Reply {
+            id: heardRow
+            objectName: "heard"
+            caption: root.notice.transcriptLabel || "Heard"
+            message: root.transcript
+            accent: "#a5d4ff"
+            budget: Math.max(38, replies.room - (root.outcome ? Math.min(resultRow.implicitHeight, Math.ceil(replies.room/2)) : 0))
+        }
+        Reply {
+            id: resultRow
+            objectName: "outcome"
+            caption: root.echoed ? "Result" : root.verdictText
+            message: root.echoed ? root.verdictText : root.outcome
+            accent: root.resultColor
+            budget: Math.max(38, replies.room - heardRow.height)
+        }
+    }
+    Column {
         id: body
         visible: !root.compact
-        anchors { top: rail.bottom; topMargin: 8; left: rail.left; right: rail.right }
+        anchors { top: replies.bottom; topMargin: root.hasResult ? 8 : 0; left: rail.left; right: rail.right }
         spacing: 6
         Label {
             objectName: "feedback"
+            visible: !root.duplicate && !!root.title
             width: parent.width - (root.listening ? 85 : 0)
             text: root.title
             font.pixelSize: text.length > 38 ? 16 : 18
@@ -355,7 +468,7 @@ Rectangle {
             width: parent.width; spacing: 10
             Label {
                 id: stageLabel
-                text: root.tag.toUpperCase()
+                text: (root.outcome && root.tag === root.verdictText ? "Next" : root.tag).toUpperCase()
                 width: Math.min(implicitWidth, parent.width - 116)
                 wrapMode: Text.Wrap
                 color: root.accent

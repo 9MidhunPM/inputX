@@ -18,7 +18,7 @@ def verify():
         assert window["title"] == "InputX release check"
         stable = window["stableId"]
         lua = GUARD.read_text().replace("INPUTX_SESSION_TOKEN", guard.owner)
-        start, end = lua.index("local function match(w)"), lua.index("local function same(w)")
+        start, end = lua.index("local function match(w)"), lua.index("local function same(")
         lua = lua[:start] + f'''local function match(w)
             return w and w.pid == {receiver.pid} and w.title == "InputX release check"
                     and w.stable_id == "{stable}"

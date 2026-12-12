@@ -14,8 +14,9 @@ local function match(w)
         and w.visible and w.title:match("^Minecraft%*? [^\n]+ %- Singleplayer$")
 end
 
-local function same(w)
-    return w and w.stable_id == s.id and w.pid == s.pid and w.address == s.address
+local function same(w, target)
+    target = target or s
+    return w and w.stable_id == target.id and w.pid == target.pid and w.address == target.address
 end
 
 local function valid()
@@ -90,11 +91,11 @@ local function stop(reason)
     -- An Escape press with the current timestamp replaces SDL's repeating key.
     -- Limit this to a held key in the same focused game. Jump can repeat too.
     local pause = s.key and s.phase == "running" and valid()
-        and (reason == "stopped" or reason == "disarmed" or reason == "heartbeat-lost"
+        and (reason == "stopped" or reason == "heartbeat-lost"
              or reason == "key-timeout" or reason == "exit")
     s.epoch = s.epoch + 1
     s.phase = "idle"
-    s.first_bracket, s.ptt, s.listen_epoch = nil, nil, nil
+    s.first_bracket, s.ptt, s.ptt_empty, s.listen_epoch = nil, nil, nil, nil
     if pause and valid() and not hl.is_key_down("Escape") then
         -- Use explicit states inside a bind. send_shortcut can inherit the
         -- triggering chord's down/up state instead of sending both halves.
@@ -116,20 +117,33 @@ function s.remove()
     return "removed"
 end
 
-local function arm()
-    if s.phase ~= "idle" then stop("disarmed") return end
+-- An idle guard has no selected window. A deliberate request can select
+-- only the focused single-player game, never a background or covered one.
+local function idle_window()
     local w = hl.get_active_window()
-    if s.fault or not match(w) then stop("not-singleplayer") return end
+    if s.fault or not match(w) or not s.emergency:is_enabled() then return nil end
+    for _,l in ipairs(hl.get_layers()) do
+        if l.mapped and l.keyboard_interactivity == 1 then return nil end
+    end
+    return w
+end
+
+local function arm(reason, id)
+    if s.phase ~= "idle" then return end
+    local w = idle_window()
+    if not w or (id and w.stable_id ~= id) then return end
+    s.first_bracket = nil
     s.id, s.pid, s.address = w.stable_id, w.pid, w.address
-    s.epoch, s.phase, s.reason = s.epoch + 1, "arming", "selected"
+    s.epoch, s.phase, s.reason = s.epoch + 1, "arming", reason
+    s.ptt = reason == "ptt-held"
 end
 
 local function open(pictures)
     if (s.phase == "armed" or (hands_free and s.phase == "voice")) and valid() then
-        s.overlay, s.ptt = nil, nil
+        s.overlay, s.ptt, s.ptt_empty = nil, nil, nil
         s.epoch, s.phase, s.reason = s.epoch + 1, "requested", pictures == true and "pictures" or "selected"
     elseif s.phase == "idle" then
-        stop("arm-first")
+        arm(pictures == true and "pictures" or "typed")
     end
 end
 
@@ -138,9 +152,9 @@ local function voice()
         s.epoch, s.phase, s.reason = s.epoch + 1, "voice", "selected"
     elseif (hands_free or s.ptt) and s.phase == "voice" and valid() then
         s.epoch, s.phase, s.reason = s.epoch + 1, "armed", "mic-off"
-        s.overlay, s.ptt = nil, nil
+        s.overlay, s.ptt, s.ptt_empty = nil, nil, nil
     elseif s.phase == "idle" then
-        stop("arm-first")
+        arm("voice-start")
     else
         stop("stopped")
     end
@@ -148,10 +162,9 @@ end
 
 -- Explicit one-command session for a user-selected, already focused stable ID.
 function s.select(id)
-    local w = hl.get_active_window()
-    if s.phase ~= "idle" or not match(w) or w.stable_id ~= id then return "wrong-window" end
-    arm()
-    return s.phase
+    if s.phase ~= "idle" or not id then return "wrong-window" end
+    arm("selected", id)
+    return s.phase == "arming" and s.phase or "wrong-window"
 end
 
 local function check()
@@ -181,31 +194,42 @@ end
 
 -- Passive observation keeps the individual bracket keys available for typing.
 -- Hyprland reports XKB codes and is_key_down reflects the state *before*
--- this event. Only a fresh first press in the same armed epoch can pair.
+-- this event. Only a fresh first press in the same window and epoch can pair.
 local left, right = 34, 35
 local modifiers = {37, 105, 50, 62, 64, 108, 133, 134} -- Ctrl, Shift, Alt, Super
 local function bracket(code, state)
     if state == 0 then
         s.first_bracket = nil
-        if s.ptt and s.phase == "voice" and s.reason == "ptt-held" then
+        if s.ptt and s.reason == "ptt-held" then
             check()
-            if s.ptt then s.reason = "ptt-released" end
+            if s.ptt then
+                s.ptt_empty = s.phase == "arming"
+                s.reason = "ptt-released"
+            end
         end
         return
     end
     if state ~= 1 or hl.is_key_down(code) then return end
     local first = s.first_bracket
     s.first_bracket = nil
-    if s.phase ~= "armed" and not (hands_free and s.phase == "voice" and not s.ptt) then return end
+    if s.phase ~= "idle" and s.phase ~= "armed"
+        and not (hands_free and s.phase == "voice" and not s.ptt) then return end
     for _,mod in ipairs(modifiers) do
         if hl.is_key_down(mod) then return end
     end
-    check()
-    if s.phase == "idle" or not valid() then return end
+    local w
+    if s.phase == "idle" then
+        w = idle_window()
+    else
+        check()
+        if s.phase ~= "idle" then w = hl.get_active_window() end
+    end
+    if not w then return end
     local other = code == left and right or left
     if not hl.is_key_down(other) then
-        s.first_bracket = {code=code, epoch=s.epoch}
-    elseif first and first.code == other and first.epoch == s.epoch then
+        s.first_bracket = {code=code, epoch=s.epoch, id=w.stable_id, pid=w.pid, address=w.address}
+    elseif first and first.code == other and first.epoch == s.epoch and same(w, first) then
+        if s.phase == "idle" then arm("ptt-held", first.id) return end
         -- The previous listener must lose its authority immediately, but
         -- keep watching its overlay until the new listener registers.
         s.epoch, s.phase, s.reason = s.epoch + 1, "voice", "ptt-held"
@@ -227,6 +251,9 @@ local function tick()
     s.life = s.life + 1
     if s.life > 200 then s.remove() return end
     if s.life > 60 and s.phase ~= "idle" then stop("heartbeat-lost") end
+    if s.phase == "idle" and s.first_bracket and not same(idle_window(), s.first_bracket) then
+        s.first_bracket = nil
+    end
     if s.ptt and s.reason == "ptt-held" and
         (not hl.is_key_down(left) or not hl.is_key_down(right)) then
         -- A disappearing keyboard is not permission to submit a clip.
@@ -249,7 +276,17 @@ function s.rpc(epoch, op, arg, ms)
     if op == "shutdown" then return s.remove() end
     if op == "stop" and (epoch == -1 or epoch == s.epoch) then stop("stopped") end
     if op == "local" and epoch == s.epoch then s.live = false end
-    if epoch == s.epoch and s.phase ~= "idle" then
+    -- A dock event names the window its button was drawn over. A stale tap
+    -- cannot start a request in a different game or after an emergency stop.
+    if epoch == s.epoch and s.phase == "idle" and type(arg) == "string" and arg ~= "" then
+        if op == "pictures" and pictures_enabled then arm("pictures", arg)
+        elseif op == "voice-on" and voice_enabled then arm("voice-start", arg) end
+    end
+    -- A tap released during verification has no audio. The listener can
+    -- acknowledge the empty result and finish, but cannot send input.
+    local empty_input = s.ptt_empty and (op == "resume" or
+        (s.phase == "running" and op ~= "finish" and op ~= "cancel"))
+    if epoch == s.epoch and s.phase ~= "idle" and not empty_input then
         if op == "cancel" then stop("cancelled")
         elseif op == "resume" and (s.phase == "arming" or s.phase == "running") and valid() then
             if s.resumed == s.epoch or s.key or hl.is_key_down("Escape") then
@@ -259,7 +296,12 @@ function s.rpc(epoch, op, arg, ms)
                 escape(hl.get_active_window())
                 if s.fault then stop("resume-failed") end
             end
-        elseif op == "arm" and s.phase == "arming" then s.phase = "armed"
+        elseif op == "arm" and s.phase == "arming" then
+            if s.reason == "typed" then s.phase, s.reason = "requested", "selected"
+            elseif s.reason == "pictures" then s.phase = "requested"
+            elseif s.reason == "voice-start" then s.phase, s.reason = "voice", "selected"
+            elseif s.ptt then s.phase = "voice"
+            else s.phase = "armed" end
         elseif op == "open" and s.phase == "armed" then open()
         elseif op == "pictures" and pictures_enabled then open(true)
         -- Explicit directions keep a delayed Mute tap from starting a new mic session.
@@ -270,6 +312,9 @@ function s.rpc(epoch, op, arg, ms)
         elseif op == "bar" and s.phase == "requested" and s.reason ~= "pictures" then s.phase = "bar"
         elseif op == "owner" and s.phase == "bar" then s.bar = ms
         elseif op == "submit" and s.phase == "bar" and valid() and not s.picture_shown then
+            -- A verified bar can cause a new focus-loss pause even when we
+            -- already dismissed the initial pause in this same request.
+            if s.bar then s.resumed = nil end
             s.phase, s.bar = "running", nil
         elseif op == "listen" and s.phase == "voice" and valid() and ms > 0 then
             s.overlay, s.listen_epoch = ms, s.epoch
@@ -286,7 +331,7 @@ function s.rpc(epoch, op, arg, ms)
         elseif (op == "finish" or (s.ptt and op == "again")) and s.phase == "running" then
             release()
             s.overlay = nil
-            if s.ptt then s.ptt, s.reason = nil, "mic-off" end
+            if s.ptt then s.ptt, s.ptt_empty, s.reason = nil, nil, "mic-off" end
             if s.fault then stop("release-failed") else s.phase = "armed" end
         elseif (op == "down" or op == "hold") and s.phase == "running" and valid() then
             if s.key or ms < 20 or ms > 700 or hl.is_key_down(arg) then
@@ -332,7 +377,6 @@ end
 
 local ok, err = pcall(function()
     s.emergency = bind("CTRL + SHIFT + F10", "stop", function() stop("stopped") end)
-    bind("SUPER + SHIFT + bracketleft", "arm", arm)
     bind("SUPER + F9", "bar", open)
     if voice_enabled then
         bind("SUPER + SHIFT + bracketright", "voice", voice)
@@ -340,10 +384,14 @@ local ok, err = pcall(function()
     if pictures_enabled then
         bind("SUPER + F8", "pictures", function() open(true) end)
     end
-    watch("window.active", check)
+    watch("window.active", function()
+        s.first_bracket = nil
+        check()
+    end)
     -- Hand control back on a manual keystroke (including Escape, chat or
     -- inventory). Leave the modifiers, F10 and bracket keys to their binds.
     watch("input.keyboard.key", function(code, _, state)
+        if s.phase == "arming" and code == 9 and state == 1 then stop("manual-input") return end
         if voice_enabled and (code == left or code == right) then
             bracket(code, state)
             return

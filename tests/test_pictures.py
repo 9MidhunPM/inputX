@@ -166,28 +166,84 @@ class PictureEvents(unittest.TestCase):
             event = dict(event="open", token=dock["token"])
             self.menu._receive(dict(event, token="old"))
             self.guard.rpc.assert_not_called()
-            self.state.foreground = "a3"
-            self.menu._receive(event)
-            self.state.foreground, self.state.epoch = "a2", 4
-            self.menu._receive(event)
-            self.state.epoch, self.state.phase = 3, "running"
-            self.menu._receive(event)
-            self.assertNotIn(call(3, "pictures"), self.guard.rpc.call_args_list)
-            self.state.phase = "armed"
+            for foreground, epoch, phase, focused in (
+                    ("a3", 3, "armed", True), ("a2", 4, "armed", True),
+                    ("a2", 3, "running", True), ("a2", 3, "voice", True),
+                    ("a2", 3, "idle", False), ("a2", 3, "armed", False)):
+                self.state.foreground, self.state.epoch = foreground, epoch
+                self.state.phase, self.state.focused = phase, focused
+                self.guard.rpc.reset_mock()
+                self.menu._receive(event)
+                self.guard.rpc.assert_called_once_with()
+            self.state.focused = True
             self.menu._receive(event)
             self.guard.rpc.assert_called_with(3, "pictures")
-            self.state.phase = "idle"
-            self.menu.sync(self.state)
-            self.menu._receive(dict(event, event="arm"))
-            self.guard.select.assert_not_called()
-            self.menu._receive(dict(event="arm", token=self.overlay._send.call_args.args[0]["token"]))
-            self.guard.select.assert_called_once_with("a2")
             self.state.foreground = "-"
             self.menu.sync(self.state)
             self.assertIsNone(self.menu.dock)
+            self.guard.rpc.reset_mock()
+            self.menu._receive(event)
+            self.guard.rpc.assert_not_called()
 
     @patch("ix.pictures.game_geometry", return_value=("eDP-1", 0, 0, 1125, 674))
-    def test_voice_requires_explicit_armed_focused_and_current_tap(self, _):
+    def test_idle_dock_requests_verification_of_displayed_game_only(self, _):
+        # Idle has a foreground game but no selected window yet. The guard
+        # verifies the stable ID and epoch before accepting either button.
+        self.state.phase, self.state.focused = "idle", False
+        self.guard.voice = True
+        self.menu.sync(self.state)
+        dock = self.overlay._send.call_args.args[0]
+        self.assertEqual(dock["phase"], "idle")
+        self.menu._receive(dict(event="arm", token=dock["token"]))
+        self.guard.select.assert_not_called()
+        self.guard.rpc.assert_not_called()
+        for event, op in (("open", "pictures"), ("voice-on", "voice-on")):
+            self.guard.rpc.reset_mock()
+            self.menu._receive(dict(event=event, token=dock["token"], window="other"))
+            self.assertEqual(self.guard.rpc.call_args_list, [call(), call(3, op, "a2")])
+        self.guard.rpc.reset_mock()
+        self.menu._receive(dict(event="voice-off", token=dock["token"]))
+        self.guard.voice = False
+        self.menu._receive(dict(event="voice-on", token=dock["token"]))
+        self.assertEqual(self.guard.rpc.call_args_list, [call(), call()])
+
+    @patch("ix.pictures.game_geometry", return_value=("eDP-1", 0, 0, 1125, 674))
+    def test_idle_token_expires_on_focus_epoch_or_phase_change(self, _):
+        self.state.phase, self.state.focused = "idle", False
+        self.guard.voice = True
+        self.menu.sync(self.state)
+        token = self.overlay._send.call_args.args[0]["token"]
+        for window, epoch, phase in (("a3", 3, "idle"), ("-", 3, "idle"),
+                                     ("a2", 4, "idle"), ("a2", 3, "armed")):
+            self.state.foreground, self.state.epoch = window, epoch
+            self.state.phase, self.state.focused = phase, phase == "armed"
+            for action in ("open", "voice-on"):
+                self.guard.rpc.reset_mock()
+                self.menu._receive(dict(event=action, token=token))
+                self.guard.rpc.assert_called_once_with()
+        self.menu.sync(self.state)
+        self.guard.rpc.reset_mock()
+        self.menu._receive(dict(event="open", token=token))
+        self.guard.rpc.assert_not_called()
+
+    @patch("ix.pictures.game_geometry", return_value=("eDP-1", 0, 0, 1125, 674))
+    def test_dock_replaced_while_waiting_for_guard(self, _):
+        self.state.phase, self.state.focused = "idle", False
+        self.menu.sync(self.state)
+        token = self.overlay._send.call_args.args[0]["token"]
+        def recheck():
+            # The main loop hides and redraws the same game while the
+            # touch reader is waiting for the guard's reply.
+            self.menu.sync(SimpleNamespace(foreground="-"))
+            self.menu.sync(self.state)
+            return self.state
+        self.guard.rpc.side_effect = recheck
+        self.menu._receive(dict(event="open", token=token))
+        self.guard.rpc.assert_called_once_with()
+        self.assertNotEqual(self.overlay._send.call_args.args[0]["token"], token)
+
+    @patch("ix.pictures.game_geometry", return_value=("eDP-1", 0, 0, 1125, 674))
+    def test_selected_game_voice_requires_focused_and_current_tap(self, _):
         self.guard.voice = True
         self.menu.sync(self.state)
         dock = self.overlay._send.call_args.args[0]

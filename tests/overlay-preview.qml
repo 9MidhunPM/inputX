@@ -10,7 +10,7 @@ Window {
     width: 840
     height: states.y + states.height + 32
     readonly property var examples: [
-        {mode: "idle", armed: true},
+        {mode: "idle"},
         {mode: "listen", armed: true, mic: true, voiceFocus: true, filtering: true, expanded: true,
          title: "Listening…", detail: "Super + Shift + ] to mute"},
         {mode: "busy", armed: true, mic: true, title: "Checking the crosshair on the tree",
@@ -19,7 +19,7 @@ Window {
          stage: "2/3 · Jumping up", detail: "Say stop or press Ctrl + Shift + F10"},
         {mode: "error", armed: true, mic: true, title: "The ground ahead is uncertain",
          detail: "Still listening   ·   Try another command"},
-        {mode: "stopped", title: "Controls released", detail: "Super + Shift + [ to arm again"}
+        {mode: "stopped", title: "Controls released", detail: "Ready for a new command   ·   Mic off"}
     ]
     Rectangle {
         id: page

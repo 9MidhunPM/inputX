@@ -14,7 +14,7 @@ import time
 from .profile import ROOT, KEY
 
 GUARD = ROOT / "ix" / "guard.lua"
-BINDINGS = {(65, "BRACKETLEFT"): "InputX arm", (64, "F9"): "InputX bar", (5, "F10"): "InputX stop"}
+BINDINGS = {(64, "F9"): "InputX bar", (5, "F10"): "InputX stop"}
 PICTURE_BIND = {(64, "F8"): "InputX pictures"}
 VOICE_BIND = PICTURE_BIND | {(65, "BRACKETRIGHT"): "InputX voice"}
 
@@ -133,7 +133,7 @@ class Guard:
             raise Fault("Launch ./inputx in your Hyprland session (Wayland and Hyprland IPC required)")
         run(["luac", "-p", str(GUARD)])
         if binding_map(self.voice, self.pictures):
-            raise Fault("InputX already running or conflicting shortcut (Super+Shift+[, Super+Shift+], Super+F8, Super+F9, Ctrl+Shift+F10)")
+            raise Fault("InputX already running or conflicting shortcut (Super+Shift+], Super+F8, Super+F9, Ctrl+Shift+F10)")
         self.installed = True
         try:
             source = GUARD.read_text().replace("INPUTX_SESSION_TOKEN", self.owner)
@@ -149,7 +149,7 @@ class Guard:
             actual = binding_map(self.voice, self.pictures)
             expected = BINDINGS | (VOICE_BIND if self.voice else PICTURE_BIND if self.pictures else {})
             if any(actual.get(combo) != [label] for combo, label in expected.items()):
-                raise Fault(f"Stop/arm shortcut registration failed. Seen {actual}")
+                raise Fault(f"InputX shortcut registration failed. Seen {actual}")
             self.rpc()
             return self
         except BaseException:
@@ -178,7 +178,10 @@ class Guard:
                       "voice-on", "voice-off",
                       "resume", "down", "hold", "renew", "up", "use", "listen", "heard", "local", "again", "leap", "next"}:
             raise ValueError("Invalid guard operation")
-        if key and key != "Escape" and not KEY.fullmatch(key):
+        if op in {"pictures", "voice-on"} and key:
+            if not re.fullmatch("[0-9a-f]+", key):
+                raise ValueError("Invalid window ID")
+        elif key and key != "Escape" and not KEY.fullmatch(key):
             raise ValueError("Invalid key")
         code = (f'if __inputx and __inputx.owner == "{self.owner}" then '
                 f'return __inputx.rpc({int(epoch)}, "{op}", "{key}", {int(ms)}) end')

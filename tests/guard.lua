@@ -20,6 +20,12 @@ hl = {
 }
 assert(dofile("ix/guard.lua")=="installed")
 local s=__inputx
+assert(not binds["SUPER + SHIFT + bracketleft"])
+assert(s.select("another-window")=="wrong-window")
+s.rpc(s.epoch,"voice-on",game.stable_id)
+s.rpc(s.epoch,"pictures",game.stable_id)
+s.rpc(s.epoch,"arm")
+assert(s.phase=="idle" and not s.id)
 local function key(code, state)
     -- Hyprland sends XKB code, time in ms, then state. The physical key
     -- state changes after the callback. Listeners must not consume input.
@@ -37,7 +43,7 @@ local function expect(...)
 end
 local function start()
     w=game
-    binds["SUPER + SHIFT + bracketleft"]()
+    assert(s.select(game.stable_id)=="arming")
     assert(s.phase=="arming")
     s.rpc(s.epoch,"arm")
     binds["SUPER + F9"]()
@@ -50,7 +56,7 @@ local function start()
     assert(s.phase=="running")
 end
 game.title="Minecraft 26.4 - Multiplayer"
-binds["SUPER + SHIFT + bracketleft"]()
+assert(s.select(game.stable_id)=="wrong-window")
 assert(s.phase=="idle")
 game.title="Minecraft 26.4 - Singleplayer"
 start()
@@ -144,7 +150,7 @@ game.title="Minecraft 26.4 - Singleplayer"
 local function voice()
     w=game
     exclusive=nil
-    binds["SUPER + SHIFT + bracketleft"]()
+    assert(s.select(game.stable_id)=="arming")
     s.rpc(s.epoch,"arm")
     binds["SUPER + SHIFT + bracketright"]()
     assert(s.phase=="voice")
@@ -204,7 +210,7 @@ assert(s.phase=="idle" and s.reason=="overlay-lost" and not s.key and calls[#cal
 -- Push-to-talk also works in single-command mode. An empty clip can
 -- finish without game input, or a held clip can be cancelled directly.
 w,exclusive=game,nil
-binds["SUPER + SHIFT + bracketleft"]()
+assert(s.select(game.stable_id)=="arming")
 s.rpc(s.epoch,"arm")
 key(34,1)
 key(35,1)
@@ -229,7 +235,7 @@ assert(assert(load(picture_source))()=="installed")
 s=__inputx
 -- Picture-only launches cannot open a microphone.
 w,exclusive=game,nil
-binds["SUPER + SHIFT + bracketleft"]()
+assert(s.select(game.stable_id)=="arming")
 s.rpc(s.epoch,"arm")
 s.rpc(s.epoch,"voice-on")
 assert(s.phase=="armed")
@@ -240,7 +246,7 @@ assert(s.phase=="armed")
 s.rpc(s.epoch,"stop")
 local function pictures()
     w,exclusive=game,nil
-    binds["SUPER + SHIFT + bracketleft"]()
+    assert(s.select(game.stable_id)=="arming")
     s.rpc(s.epoch,"arm")
     binds["SUPER + F8"]()
     assert(s.phase=="requested" and s.reason=="pictures")
@@ -269,10 +275,11 @@ s.rpc(abandoned,"submit")
 assert(s.phase=="idle" and not s.key)
 s.remove()
 local hands = enabled:gsub("false %-%- INPUTX_HANDS_FREE", "true -- INPUTX_HANDS_FREE")
+hands = hands:gsub("false %-%- INPUTX_PICTURES", "true -- INPUTX_PICTURES")
 assert(assert(load(hands))()=="installed")
 s=__inputx
 w,exclusive=game,nil
-binds["SUPER + SHIFT + bracketleft"]()
+assert(s.select(game.stable_id)=="arming")
 s.rpc(s.epoch,"arm")
 local armed = s.epoch
 s.rpc(armed,"voice-on")
@@ -295,7 +302,7 @@ assert(not binds["bracketleft"] and not binds["bracketright"])
 local before_calls = #calls
 local function arm_game()
     w,exclusive=game,nil
-    binds["SUPER + SHIFT + bracketleft"]()
+    assert(s.select(game.stable_id)=="arming")
     s.rpc(s.epoch,"arm")
     assert(s.phase=="armed")
 end
@@ -434,5 +441,226 @@ brackets_up()
 assert(s.phase=="idle" and s.reason=="focus-lost")
 game.title="Minecraft 26.4 - Singleplayer"
 assert(#calls==before_calls)
+
+-- Idle focus is passive. Only an explicit request can start verification.
+assert(not binds["SUPER + SHIFT + bracketleft"])
+w,exclusive=game,nil
+local function idle()
+    assert(s.phase=="idle" and not s.id and not s.overlay and not s.key)
+end
+local function reset()
+    binds["CTRL + SHIFT + F10"]()
+    w,exclusive=game,nil
+    brackets_up()
+    idle()
+end
+local function pending(reason)
+    assert(s.phase=="arming" and s.reason==reason and s.id==game.stable_id)
+    local epoch=s.epoch
+    for _,op in ipairs({"listen","heard","submit","bar","down","hold","use","picturebar","next"}) do
+        s.rpc(epoch,op,"space",77)
+    end
+    assert(s.phase=="arming" and s.reason==reason and s.epoch==epoch)
+    assert(not s.overlay and not s.bar and not s.key and #calls==before_calls)
+    return epoch
+end
+local function verified(epoch,phase,reason)
+    s.rpc(epoch,"arm")
+    assert(s.phase==phase and s.reason==reason and s.epoch==epoch)
+    assert(not s.key and not s.overlay and #calls==before_calls)
+end
+local standby=s.epoch
+events["window.active"]()
+tick()
+s.rpc(s.epoch,"poll")
+key(34,1)
+key(34,0)
+key(35,1)
+key(35,0)
+idle()
+assert(s.epoch==standby)
+
+-- Dock actions require the window ID seen when the button was drawn.
+for _,op in ipairs({"pictures","voice-on"}) do
+    for _,id in ipairs({"","other",1234,game.stable_id.." "}) do
+        s.rpc(s.epoch,op,id)
+        idle()
+    end
+    s.rpc(s.epoch,op)
+    s.rpc(s.epoch-1,op,game.stable_id)
+    idle()
+end
+s.rpc(s.epoch,"open",game.stable_id)
+s.rpc(s.epoch,"voice-off",game.stable_id)
+idle()
+assert(s.epoch==standby)
+local function request_while_blocked()
+    for _,shortcut in ipairs({"SUPER + F9","SUPER + F8","SUPER + SHIFT + bracketright"}) do
+        binds[shortcut]()
+        idle()
+    end
+    s.rpc(s.epoch,"voice-on",game.stable_id)
+    s.rpc(s.epoch,"pictures",game.stable_id)
+    key(35,1)
+    key(34,1)
+    brackets_up()
+    idle()
+end
+w=nil
+request_while_blocked()
+w=game
+game.title="Minecraft 26.4 - Multiplayer"
+request_while_blocked()
+game.title="Minecraft 26.4 - Singleplayer"
+exclusive={mapped=true,keyboard_interactivity=1,namespace="other-app"}
+request_while_blocked()
+exclusive=nil
+local enabled_stop=s.emergency.is_enabled
+s.emergency.is_enabled=function() return false end
+request_while_blocked()
+s.emergency.is_enabled=enabled_stop
+assert(s.epoch==standby)
+
+binds["SUPER + F9"]()
+local typed=pending("typed")
+verified(typed,"requested","selected")
+s.rpc(typed,"bar")
+assert(s.phase=="bar")
+s.rpc(typed,"submit")
+assert(s.phase=="running")
+s.rpc(typed,"finish")
+assert(s.phase=="armed")
+reset()
+for _,dock in ipairs({false,true}) do
+    if dock then s.rpc(s.epoch,"pictures",game.stable_id)
+    else binds["SUPER + F8"]() end
+    local picture=pending("pictures")
+    verified(picture,"requested","pictures")
+    s.rpc(picture,"picturebar","",82)
+    assert(s.phase=="bar" and s.bar==82)
+    reset()
+    if dock then s.rpc(s.epoch,"voice-on",game.stable_id)
+    else binds["SUPER + SHIFT + bracketright"]() end
+    local listen=pending("voice-start")
+    verified(listen,"voice","selected")
+    show_mic()
+    s.rpc(listen,"voice-off")
+    assert(s.phase=="armed" and not s.overlay)
+    reset()
+end
+
+-- A press before a focus change is never half of a later chord, even
+-- when the original game regains focus before the second bracket.
+key(34,1)
+w=nil
+events["window.active"]()
+w=game
+events["window.active"]()
+key(35,1)
+idle()
+brackets_up()
+key(35,1)
+exclusive={mapped=true,keyboard_interactivity=1,namespace="other-app"}
+tick()
+exclusive=nil
+key(34,1)
+idle()
+brackets_up()
+key(34,1)
+w={pid=43,stable_id="other",address="0xbeef",title=game.title,class=game.class,mapped=true,visible=true}
+key(35,1)
+s.rpc(s.epoch,"voice-on",game.stable_id)
+s.rpc(s.epoch,"pictures",game.stable_id)
+idle()
+brackets_up()
+w=game
+key(34,1)
+binds["CTRL + SHIFT + F10"]()
+key(35,1)
+idle()
+brackets_up()
+key(50,1)
+key(35,1)
+key(34,1)
+key(50,0)
+brackets_up()
+idle()
+
+-- A held chord gets one voice epoch only after Python verifies the game.
+key(34,1)
+key(35,1)
+clip=pending("ptt-held")
+tick()
+verified(clip,"voice","ptt-held")
+show_mic()
+s.rpc(clip,"heard")
+assert(s.phase=="voice")
+key(35,0)
+assert(s.reason=="ptt-released" and s.epoch==clip)
+s.rpc(clip,"heard")
+assert(s.phase=="running")
+s.rpc(clip,"finish")
+assert(s.phase=="armed")
+reset()
+
+-- A quick tap during verification cannot turn into hands-free listening
+-- or authorize input even if a delayed acknowledgement arrives.
+key(35,1)
+key(34,1)
+clip=pending("ptt-held")
+key(35,0)
+key(35,1)
+brackets_up()
+assert(pending("ptt-released")==clip)
+s.rpc(clip,"resume")
+verified(clip,"voice","ptt-released")
+show_mic()
+s.rpc(clip,"heard")
+for _,op in ipairs({"hold","down","use","leap","next","resume"}) do
+    s.rpc(clip,op,"space",100)
+end
+assert(not s.key and s.epoch==clip and #calls==before_calls)
+s.rpc(clip,"finish")
+assert(s.phase=="armed" and not s.overlay)
+reset()
+
+-- Emergency stop, Escape, and focus loss all revoke pending requests.
+key(34,1)
+key(35,1)
+clip=pending("ptt-held")
+reset()
+s.rpc(clip,"arm")
+s.rpc(clip,"listen","",77)
+s.rpc(clip,"heard")
+s.rpc(clip,"voice-on",game.stable_id)
+idle()
+binds["SUPER + SHIFT + bracketright"]()
+clip=pending("voice-start")
+key(9,1)
+key(9,0)
+s.rpc(clip,"arm")
+idle()
+binds["SUPER + F9"]()
+clip=pending("typed")
+w=nil
+events["window.active"]()
+w=game
+s.rpc(clip,"arm")
+idle()
+assert(#calls==before_calls)
+-- First request from a pause, then another pause caused by our own bar.
+-- Each verified menu may issue Escape once, never twice.
+binds["SUPER + F9"]()
+typed=pending("typed")
+s.rpc(typed,"resume")
+assert(s.phase=="arming" and calls[#calls]=="Escape:tap")
+s.rpc(typed,"arm")
+s.rpc(typed,"bar")
+s.rpc(typed,"owner","",77)
+s.rpc(typed,"submit")
+s.rpc(typed,"resume")
+assert(s.phase=="running" and #calls==before_calls+2 and calls[#calls]=="Escape:tap")
+s.rpc(typed,"resume")
+assert(s.phase=="idle" and s.reason=="resume-blocked" and #calls==before_calls+2)
 s.remove()
 print("Guard simulation passed")

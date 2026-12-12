@@ -75,7 +75,7 @@ class ShortcutKeyboard:
         self._until(7)
 
     def chord(self, name):
-        mods, key = {"voice": (65,27), "arm": (65,26), "bar": (64,67), "stop": (5,68),
+        mods, key = {"voice": (65,27), "bar": (64,67), "stop": (5,68),
                      "live": (65,25)}[name]
         self.tap(key, mods)
 
@@ -166,10 +166,8 @@ def main():
             recording = Recording(target, focused, args.case, overlay=True)
             recording.thread.start()
             time.sleep(.65)
-        shortcut("arm")
-        wait_for(lambda: status().startswith("armed/"), "Super+Shift+[")
         shortcut("bar")
-        wait_for(ours, "Super+F9 and InputX rofi")
+        wait_for(ours, "Super+F9 to open InputX rofi from idle", 7)
         if args.record and not recording:
             recording = Recording(target, focused, args.case)
             recording.thread.start()
@@ -199,8 +197,8 @@ def main():
         started = time.monotonic()
         if args.case != "stop-typed":
             shortcut("stop")
-        wait_for(lambda: status() == "idle/stopped/-", "disarm and release")
-        print(f"Verified {args.case} • disarmed with empty ledger after {(time.monotonic()-started)*1000:.0f} ms", flush=True)
+        wait_for(lambda: status() == "idle/stopped/-", "stop and release")
+        print(f"Verified {args.case} • all controls released after {(time.monotonic()-started)*1000:.0f} ms", flush=True)
         if args.case == "stop-walk":
             from ix.screen import read_window, screen_kind
             from ix.luna import unchanged

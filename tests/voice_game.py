@@ -125,6 +125,8 @@ def check_pipewire():
 def child(args):
     import ix.__main__
     import ix.voice
+    if not args.arm or not re.fullmatch("[0-9a-f]+", args.arm):
+        raise Fault("An exact single-player window ID is required for voice QA")
     if args.hands_free:
         return hands_free_child(args)
     audio = bytes(2 * RATE) + speech(PHRASES[args.case])
@@ -135,8 +137,10 @@ def child(args):
             if args.case == "cancel":
                 os.write(args.report, b"on")
             yield fd
-    def checked(*params, **kwargs):
-        text = listen(*params, **kwargs)
+    def checked(session, *params, **kwargs):
+        if session.state.window != args.arm:
+            raise Fault("Voice test selected another window")
+        text = listen(session, *params, **kwargs)
         if args.case == "cancel" or (args.case == "negative" and text):
             raise Fault("Unexpected command from negative or cancelled utterance")
         if args.case != "negative" and (not text or actions(text) != actions(PHRASES[args.case])):
@@ -203,6 +207,8 @@ def hands_free_child(args):
 
     def checked(listener):
         nonlocal index, completed
+        if listener.session.state.window != args.arm:
+            raise Fault("Voice test selected another window")
         if index:
             if completed != len(plans[index-1]):
                 raise Fault("Command skipped before returning to listening")
@@ -260,7 +266,7 @@ def hands_free_test(args, reader, status, shown, focused, press):
             def held():
                 state = status()
                 if state.startswith("idle/") or state == "absent":
-                    raise Fault("Disarmed before " + task)
+                    raise Fault("Stopped before " + task)
                 return state.startswith("running/") and not state.endswith("/-")
             if task in {"jump", "enter", "exit"} or args.case in {"timed","busy-stop"}:
                 wait_for(held, f"{task} key down", 6)
@@ -274,7 +280,7 @@ def hands_free_test(args, reader, status, shown, focused, press):
                         raise Fault("Stop did not interrupt the timed action")
                     expect(b"X")
                     wait_for(lambda: status()=="idle/stopped/-" and shown() and focused(), "spoken stop")
-                    print("Busy stop interrupted forward, disarmed and released controls", flush=True)
+                    print("Busy stop interrupted forward and released controls", flush=True)
                     return
                 if not 2.8 < duration < 3.2:
                     raise Fault("Timed action did not last three seconds")
@@ -287,11 +293,11 @@ def hands_free_test(args, reader, status, shown, focused, press):
                     raise Fault("Speech from the busy period was replayed")
                 print("Ignored jump during movement, no action queued", flush=True)
         press("voice")
-        wait_for(lambda: status()=="armed/mic-off/-" and shown(), "mic off, still armed")
+        wait_for(lambda: status()=="armed/mic-off/-" and shown(), "mic off, ready for commands")
         expect(b"X")
-        print("Super+Shift+] closed the microphone without disarming", flush=True)
+        print("Super+Shift+] closed the microphone and kept the session ready", flush=True)
         press("stop")
-    wait_for(lambda: status()=="idle/stopped/-" and shown() and focused(), "disarmed with all keys released")
+    wait_for(lambda: status()=="idle/stopped/-" and shown() and focused(), "stopped with all keys released")
     print("Hands-free check passed, no inputs held, microphone closed and Minecraft focused", flush=True)
     time.sleep(.75)
 
@@ -318,21 +324,19 @@ def test(args):
         kb.chord(chord)
     recording = None
     reader, writer = os.pipe()
-    app = subprocess.Popen([sys.executable,"-m","tests.voice_game","--child",args.case,
+    app = subprocess.Popen([sys.executable,"-m","tests.voice_game","--child",args.case,"--arm",args.arm,
                             "--report",str(writer)] + (["--hands-free"] if args.hands_free else []),
                            pass_fds=(writer,))
     os.close(writer)
     try:
         bindings = {k:[v] for k,v in (BINDINGS | VOICE_BIND).items()}
         wait_for(lambda: status()=="idle/ready/-" and binding_map(True)==bindings and shown(), "voice startup", 6)
-        press("arm")
-        wait_for(lambda: status().startswith("armed/") and shown(), "armed overlay")
-        time.sleep(.45)
         if args.record:
             recording = Recording(args.arm, focused, "voice-"+args.case, overlay=True)
             recording.thread.start()
         press("voice")
-        wait_for(lambda: status().startswith("voice/") and shown(), "voice overlay")
+        wait_for(lambda: status().startswith("voice/") and shown() and focused(),
+                 "Super+Shift+] to open voice from idle in the selected game", 7)
         print("Voice layer is noninteractive and game focused", focused(), flush=True)
         if args.hands_free:
             return hands_free_test(args, reader, status, shown, focused, press)
@@ -359,11 +363,11 @@ def test(args):
                 raise Fault("Unexpected control during negative test")
             time.sleep(.85)
             press("stop")
-        wait_for(lambda: status()=="idle/stopped/-" and shown(), "disarmed with status visible",
+        wait_for(lambda: status()=="idle/stopped/-" and shown(), "stopped with status visible",
                  20 if args.case == "spoken-stop" else 3)
         if args.case != "cancel" and (not select.select([reader],[],[],.2)[0] or os.read(reader, 2) != b"ok"):
             raise Fault("No verified speech result")
-        print("No inputs held, disarmed indicator visible, Minecraft focused", focused(), flush=True)
+        print("No inputs held, stop indicator visible, Minecraft focused", focused(), flush=True)
         time.sleep(.9)
     finally:
         time.sleep(.18)  # allow child to report the stop reason
@@ -378,7 +382,7 @@ def test(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("case", choices=tuple(PHRASES) + tuple(SEQUENCES), nargs="?", default="jump")
-    parser.add_argument("--arm")
+    parser.add_argument("--arm", help="Exact foreground single-player stable ID for live tests")
     parser.add_argument("--pipewire", action="store_true")
     parser.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--report", type=int, help=argparse.SUPPRESS)

@@ -119,7 +119,34 @@ def matches_player(profile, pcm, guard):
     return _infer(profile.matches, pcm, guard, timeout=2) is True
 
 
-def navigation_request(decoder, pcm, guard, overlay):
+def _command_speech(text):
+    """Display filter for unattended listening only. Never authorizes a command."""
+    from .commands import parse, request_text
+    from .language import eligible
+    phrase = request_text(text.replace("[unk]", "").strip())
+    for denial in ("do not ", "don't ", "never ", "no ", "not "):
+        phrase = phrase.removeprefix(denial)
+    if eligible(phrase, speech=True):
+        return True
+    try:
+        parse(phrase)
+    except ValueError:
+        return False
+    return True
+
+
+def report_heard(overlay, *readings, unattended=False):
+    """Show recognizer words, never a parser correction, inferred target or action."""
+    if overlay is None:
+        return
+    text = next((s.strip() for s in readings
+                 if isinstance(s, str) and s.replace("[unk]", "").strip()), "")
+    if unattended and (not text or not _command_speech(text)):
+        return
+    overlay.heard(text)
+
+
+def navigation_request(decoder, pcm, guard, overlay, *, diagnostic=None):
     """Compatibility fallback for existing Vosk/Whisper installations."""
     if getattr(decoder, "veto", False) is True or not RATE * 2 <= len(pcm) <= RATE * 2 * MAX_SECONDS:
         return ""
@@ -129,6 +156,8 @@ def navigation_request(decoder, pcm, guard, overlay):
     if overlay:
         overlay.show("busy", "Checking your request", "Recognizing speech on this device", stage="Voice")
     text = _infer(decoder.transcribe, pcm, guard)
+    if diagnostic:
+        diagnostic(text)
     if not text or len(text.split()) < 3:
         return ""
     if compound and not {"and", "then"}.intersection(text.split()):
@@ -136,29 +165,36 @@ def navigation_request(decoder, pcm, guard, overlay):
     return text if candidate(text) or eligible(text, speech=True) else ""
 
 
-def resolve_turn(decoder, pcm, local, guard, overlay, *, direct=False, menu=False, diagnostic=None):
+def resolve_turn(decoder, pcm, local, guard, overlay, *, direct=False, menu=False, diagnostic=None,
+                 partial=""):
     """Use the same whole-turn checks in hands-free and one-shot mode."""
     from .hearing import Heard, choose
     from .speech import _veto
-    if local == "stop":
-        return Heard(local)
     # Stop-only polling may reuse the streaming decoder during inference.
     # Snapshot all of the original final result before yielding to the guard.
     heard = getattr(decoder, "heard", "")
     confidence = getattr(decoder, "weakest", 0.)
     mining_match = getattr(decoder, "mining_match", False) is True
     hint = getattr(decoder, "hint", "")
+
+    def finish(result, spoken=""):
+        report_heard(overlay, spoken, heard, partial, unattended=not direct and not result.text)
+        return result
+
+    if local == "stop":
+        return finish(Heard(local))
     if decoder.enhanced is not True:
         if local or menu:
-            return Heard(local)
+            return finish(Heard(local))
         if isinstance(hint, str) and hint:
-            return Heard(hint, natural=True, verify=True)
-        text = navigation_request(decoder, pcm, guard, overlay)
-        return Heard(text, natural=bool(text))
+            return finish(Heard(hint, natural=True, verify=True))
+        readings = []
+        text = navigation_request(decoder, pcm, guard, overlay, diagnostic=readings.append)
+        return finish(Heard(text, natural=bool(text)), readings[0] if readings else "")
     if _veto(heard) and not local:
-        return Heard(reason="I heard a cancellation")
+        return finish(Heard(reason="I heard a cancellation"))
     if not RATE <= len(pcm) <= RATE * 2 * (MAX_SECONDS + 1):
-        return Heard()
+        return finish(Heard())
     from .parakeet import recognize
     if overlay:
         overlay.show("busy", "Checking command", "Recognizing speech on this device", stage="Voice")
@@ -167,10 +203,10 @@ def resolve_turn(decoder, pcm, local, guard, overlay, *, direct=False, menu=Fals
         diagnostic(spoken)
     result = choose(heard, local, spoken, direct=direct, confidence=confidence, mining_match=mining_match)
     if menu and result.natural:
-        return Heard()
+        return finish(Heard(), spoken)
     if hint and result.text == hint:
-        return Heard(hint, natural=True, verify=True)
-    return result
+        return finish(Heard(hint, natural=True, verify=True), spoken)
+    return finish(result, spoken)
 
 
 def listen(session, decoder, overlay, live=False):
@@ -201,6 +237,7 @@ def listen(session, decoder, overlay, live=False):
         overlay.show("listen", "Listening…", detail, stage=label)
         guard()
         endpoint = False
+        partial = ""
         started = last_update = time.monotonic()
         with microphone() as fd:
             pending = b""
@@ -236,13 +273,17 @@ def listen(session, decoder, overlay, live=False):
         overlay.show("busy", "Checking command", "Super + Shift + ] to cancel", stage=label)
         local = decoder.finish()
         if local == "stop":
+            if not player:
+                report_heard(overlay, decoder.heard)
             return "stop"
         if not endpoint:
+            if not player:
+                report_heard(overlay, decoder.heard, partial)
             return ""
         if player and not matches_player(player, pcm, guard):
             return ""
         menu = getattr(session, "inventory_open", False) is True or getattr(session, "table_open", False) is True
-        result = resolve_turn(decoder, pcm, local, guard, overlay, direct=True, menu=menu)
+        result = resolve_turn(decoder, pcm, local, guard, overlay, direct=True, menu=menu, partial=partial)
         guard()
         session.natural_request = result.natural
         session.verify_destination = result.verify

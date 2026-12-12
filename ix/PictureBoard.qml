@@ -110,7 +110,7 @@ Rectangle {
         PictureButton {
             height: header.height; width: board.narrow ? 65 : 104
             fill: "#ff918c"; ink: "#361822"; text: board.narrow ? "Stop" : "■  Stop"
-            Accessible.name: "Stop and disarm"
+            Accessible.name: "Stop"
             onClicked: board.stopped()
         }
         PictureButton {

@@ -11,6 +11,25 @@ from .desktop import Fault, game_geometry
 from .profile import ROOT
 
 
+_INTERRUPTIONS = {
+    "resume-blocked": "Couldn't resume Minecraft. Close the pause menu and try again.",
+    "resume-failed": "Minecraft didn't accept Escape. Return to the world and restart InputX.",
+    "overlay-lost": "The microphone indicator disappeared. Try push to talk again.",
+    "ptt-lost": "Lost the bracket keys. Release both keys and try again.",
+    "focus-lost": "Another window or menu took focus. Return to Minecraft and try again.",
+    "stop-disabled": "The stop shortcut is unavailable. Restart InputX.",
+    "heartbeat-lost": "InputX stopped responding. The command was cancelled.",
+    "key-timeout": "The movement update timed out. Controls released.",
+    "key-busy": "A control was already held. Release the keys and try again.",
+    "jump-blocked": "Couldn't start the jump. Release the movement keys and try again.",
+    "release-failed": "Couldn't release a key. Check your controls and restart InputX.",
+    "send-failed": "Minecraft didn't receive the key. Check the control bindings.",
+    "duplicate-use": "Stopped a repeated interaction. Check the block before trying again.",
+    "use-failed": "Minecraft didn't receive the click. Check the Use control.",
+    "guard-error": "The desktop controls failed. Restart InputX.",
+}
+
+
 class Overlay:
     def __init__(self):
         self.proc = self.conn = None
@@ -25,6 +44,24 @@ class Overlay:
         self.voice_enabled = True
         self.next_layout = 0.
         self.error = ""
+        self._clear_feedback()
+
+    def _clear_feedback(self):
+        self.transcript = self.outcome = self.verdict = ""
+        self.transcript_label = "Heard"
+
+    def heard(self, words):
+        """Display only. Never feed the recognition result back to the parser."""
+        self._clear_feedback()
+        self.transcript = " ".join(words.split())[:360] or "No words recognized"
+        self.verdict = "working"
+
+    def submitted(self, text, *, picture=False):
+        self._clear_feedback()
+        if not picture:
+            self.transcript_label = "Typed"
+            self.transcript = " ".join(text.split())[:180]
+        self.verdict = "working"
 
     def __enter__(self):
         env = os.environ.copy()
@@ -71,6 +108,8 @@ class Overlay:
             self.pictures.sync(state)
         present = state.foreground != "-"
         arrived = self.foreground != state.foreground
+        if arrived:
+            self._clear_feedback()
         self.live = state.live
         self.armed = state.phase not in {"idle", "arming"}
         if state.phase not in {"voice", "running"}:
@@ -96,10 +135,10 @@ class Overlay:
             moved = old != self.placement
         self.foreground = state.foreground
         if changed and self.error:
-            self.show("error", self.error, "Super + Shift + [ to arm again" if not self.armed else "Using local speech")
+            self.show("error", self.error, "Ready for a new command   ·   Mic off")
             self.error = ""
         elif changed and state.reason in {"live-on", "live-off"}:
-            detail = "Super + Shift + [ to arm   ·   Mic off"
+            detail = "Ready for a new command   ·   Mic off"
             if state.phase == "voice":
                 detail = "Switching hands-free voice"
             elif self.armed:
@@ -107,20 +146,32 @@ class Overlay:
             self.show("ready", "GPT-Live enabled" if self.live else "Local speech enabled", detail)
         elif changed and state.reason == "mic-off":
             self.show("ready", "Microphone off", "Super + Shift + ] to listen   ·   Super + F9 to type")
-        elif changed and state.phase == "idle" and state.reason in {"stopped", "disarmed", "manual-input"}:
-            self.show("stopped", "Controls released", "Super + Shift + [ to arm again")
+        elif changed and state.phase == "idle" and state.reason in _INTERRUPTIONS:
+            self.show("error", _INTERRUPTIONS[state.reason], "Controls stopped   ·   Mic off")
+        elif changed and state.phase == "idle" and state.reason in {"stopped", "manual-input"}:
+            title = "Stopped for manual input" if state.reason == "manual-input" else "Controls released"
+            self.show("stopped", title, "Ready for a new command   ·   Mic off")
         elif state.phase == "idle" and (changed or arrived):
-            self.show("ready", "Tap Arm InputX or press Super + Shift + [",
+            self.show("ready", "Hold [ and ] to talk" if self.voice_enabled else "Tap Actions or press Super + F8",
                       "Local speech   ·   Mic off" if self.voice_enabled else "Picture controls   ·   Offline")
         elif moved or arrived:
             self.show("idle")
 
     def show(self, mode, title="", detail="", level=0, *, stage=""):
+        if mode in ("off", "exit"):
+            self._clear_feedback()
+        elif mode in ("done", "error", "stopped"):
+            self.outcome, self.verdict = title[:260], mode
+        elif mode == "busy" and self.verdict == "working":
+            self.outcome = title[:260]
         if self.mic and mode == "busy" and detail == "Ctrl + Shift + F10 to stop":
             detail = "Say stop or press Ctrl + Shift + F10"
         # Session.progress can prepend a step counter to the stage.
         cloud = stage == "Luna" or mode == "busy" and stage.endswith(("Luna", "Vision", "Verifying"))
         event = dict(self.placement, mode=mode, title=title[:260], detail=detail[:120], level=level,
+                     transcript=self.transcript, transcriptLabel=self.transcript_label,
+                     outcome=self.outcome, verdict=self.verdict, available=self.foreground != "-",
+                     focusPaused=self.focus_paused,
                      voiceFocus=self.focus_voice, filtering=self.filtering, expanded=self.expanded,
                      source="Luna" if cloud else "Local",
                      armed=self.armed, live=self.live, mic=self.mic or mode == "listen", stage=stage[:18])

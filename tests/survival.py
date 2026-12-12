@@ -215,8 +215,8 @@ def test(target, steps, record):
                 session.state = guard.rpc(session.state.epoch, "again")
         result = guard.rpc(session.state.epoch, "stop")
         if result.phase != "idle" or result.reason != "stopped" or result.key != "-":
-            raise Fault("Unable to verify the final disarm")
-        print("Survival checks passed, controls released and disarmed", flush=True)
+            raise Fault("Unable to verify the final stop")
+        print("Survival checks passed, all controls released", flush=True)
 
 
 def main():

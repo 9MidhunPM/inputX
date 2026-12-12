@@ -219,21 +219,28 @@ class Pictures:
         elif event == "pick" and self.token and packet.get("token") == self.token:
             if type(packet.get("index")) is int:
                 self.responses.put_nowait(packet["index"])
-        elif event in ("arm", "open", "voice-on", "voice-off"):
+        elif event in ("open", "voice-on", "voice-off"):
             dock = self.dock
             if not dock or packet.get("token") != dock[0]:
                 return
-            _, epoch, window = dock
             state = self.guard.rpc()
-            if self.dock != dock or state.foreground != window or state.epoch != epoch:
+            # Verification can change phases without changing the epoch.
+            # Never reinterpret an earlier button as a fresh idle request.
+            if self.dock != dock or (state.epoch, state.foreground, state.phase) != dock[1:]:
                 return
-            if state.phase == "idle" and event == "arm":
-                self.guard.select(window)
-            elif state.phase in ("armed", "voice") and event == "open":
+            _, epoch, window, phase = dock
+            if phase == "idle":
+                if event == "open":
+                    self.guard.rpc(epoch, "pictures", window)
+                elif event == "voice-on" and self.guard.voice is True:
+                    self.guard.rpc(epoch, event, window)
+            elif not state.focused:
+                return
+            elif phase in ("armed", "voice") and event == "open":
                 self.guard.rpc(epoch, "pictures")
-            elif self.guard.voice is True and state.focused and (
-                    (event == "voice-on" and state.phase == "armed")
-                    or (event == "voice-off" and state.phase == "voice")):
+            elif self.guard.voice is True and (
+                    (event == "voice-on" and phase == "armed")
+                    or (event == "voice-off" and phase == "voice")):
                 self.guard.rpc(epoch, event)
 
     def sync(self, state):
@@ -250,7 +257,7 @@ class Pictures:
         if self.layout == (*refresh, geometry):
             return
         self.layout = (*refresh, geometry)
-        self.dock = (secrets.token_hex(8), state.epoch, state.foreground)
+        self.dock = (secrets.token_hex(8), *refresh)
         monitor, x, y, w, h = geometry
         self.overlay._send(dict(mode="dock", token=self.dock[0], monitor=monitor, left=x, top=y,
                                 width=w, height=h, phase=state.phase, voice=self.guard.voice is True))
