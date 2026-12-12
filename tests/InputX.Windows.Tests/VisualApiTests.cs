@@ -50,6 +50,21 @@ public sealed class VisualApiTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void DetailedGameViewsFitTheSameBoundedPayloadWithoutCropping()
+    {
+        const int width=1280,height=900;
+        byte[] bytes=new byte[width*height*4];
+        new Random(93).NextBytes(bytes);
+        var image=BitmapSource.Create(width,height,96,96,PixelFormats.Bgr32,null,bytes,4*width);
+        byte[] encoded=InputX.App.Still.Png(image);
+        var request=new Payload(Analysis.Navigate,[],"look at the pattern","",[..encoded]);
+        using var stream=new MemoryStream(request.Png.ToArray());
+        var frame=BitmapFrame.Create(stream,BitmapCreateOptions.None,BitmapCacheOption.OnLoad);
+        Assert.InRange(frame.PixelWidth,720,width);
+        Assert.InRange(Math.Abs((double)width/height-(double)frame.PixelWidth/frame.PixelHeight),0,.004);
+    }
+
+    [Fact]
     public void GeneratedSceneIsSuitableForBothRequests()
     {
         var scene=Landscape();

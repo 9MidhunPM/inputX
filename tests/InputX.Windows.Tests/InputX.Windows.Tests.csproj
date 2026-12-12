@@ -5,6 +5,7 @@
     <UseWPF>true</UseWPF>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/InputX.App/InputX.App.csproj" />
     <ProjectReference Include="../../src/InputX.Windows/InputX.Windows.csproj" />
     <ProjectReference Include="../../src/InputX.AI/InputX.AI.csproj" />
   </ItemGroup>

@@ -104,6 +104,14 @@
           "InputX.Core": "[0.1.0, )"
         }
       },
+      "inputx.app": {
+        "type": "Project",
+        "dependencies": {
+          "InputX.AI": "[0.1.0, )",
+          "InputX.Core": "[0.1.0, )",
+          "InputX.Windows": "[0.1.0, )"
+        }
+      },
       "inputx.core": {
         "type": "Project"
       },

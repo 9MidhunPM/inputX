@@ -8,6 +8,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="InputX.Windows.Tests" />
     <ProjectReference Include="../InputX.Core/InputX.Core.csproj" />
     <ProjectReference Include="../InputX.Windows/InputX.Windows.csproj" />
     <ProjectReference Include="../InputX.AI/InputX.AI.csproj" />

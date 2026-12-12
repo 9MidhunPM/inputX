@@ -28,6 +28,7 @@ public sealed record VisualDecision(double Visible,string Side,double SideConfid
 /// Only these exact fields can be reviewed for a single request. The local catalogue is projected, never serialized.
 public sealed class Payload
 {
+    public const int MaxPngBytes=2*1024*1024;
     private int consent;
     public Analysis Task { get; }
     public ImmutableArray<string> Ids { get; }
@@ -49,7 +50,7 @@ public sealed class Payload
         Ids=[..actions.Select(a=>a.id)];
         SafeJson.Require(Ids.Length<=64 && Ids.Distinct().Count()==Ids.Length &&
             actions.All(a=>Profiles.ValidId(a.id,'a') && SafeJson.Text(a.label,36)), "Review your controls.");
-        SafeJson.Require(!png.IsDefault && png.Length<=2*1024*1024 && (png.IsEmpty ||
+        SafeJson.Require(!png.IsDefault && png.Length<=MaxPngBytes && (png.IsEmpty ||
             png.AsSpan().StartsWith(new byte[]{137,80,78,71,13,10,26,10})), "Choose a smaller PNG crop.");
         SafeJson.Require(point == null || !png.IsEmpty && point.U is >= 0 and < 1 && point.V is >= 0 and < 1,"Point outside the crop.");
         Png=png;

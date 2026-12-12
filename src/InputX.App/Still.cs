@@ -26,12 +26,21 @@ internal static class Still
     public static byte[] Png(BitmapSource bitmap)
     {
         double scale=Math.Min(1d,1280d/Math.Max(bitmap.PixelWidth,bitmap.PixelHeight));
-        BitmapSource small=scale==1 ? bitmap : new TransformedBitmap(bitmap,new ScaleTransform(scale,scale));
-        using var buffer=new MemoryStream();
-        var encoder=new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(small));
-        encoder.Save(buffer);
-        return buffer.ToArray();
+        for(int pass=0;pass<2;pass++)
+        {
+            BitmapSource small=scale==1 ? bitmap : new TransformedBitmap(bitmap,new ScaleTransform(scale,scale));
+            using var buffer=new MemoryStream();
+            var encoder=new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(small));
+            encoder.Save(buffer);
+            if (buffer.Length<=Payload.MaxPngBytes) return buffer.ToArray();
+
+            // A busy view can exceed the cap even when its longest edge fits.
+            // Preserve the complete field of view and budget for four bytes per pixel plus overhead.
+            Array.Clear(buffer.GetBuffer());
+            scale=Math.Min(scale*.9,Math.Sqrt(Payload.MaxPngBytes*.95/(4d*bitmap.PixelWidth*bitmap.PixelHeight)));
+        }
+        throw new InvalidDataException("The picture is too large for analysis.");
     }
 
     public static Image Preview(Payload payload,double height)
