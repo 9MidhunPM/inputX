@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Opt-in local microphone check. No game controls, networking or audio files."""
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import select
+python = Path(__file__).resolve().parents[1] / ".venv/bin/python"
+if python.exists() and sys.prefix != str(python.parent.parent):
+    os.execv(str(python), [str(python), __file__])
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ix.speech import Decoder, accepted
+from ix.voice import microphone, _level
+from ix.handsfree import FRAME
+from ix.endpoint import detector
+
+
+def tell(text):
+    subprocess.run(["notify-send", "-a", "InputX", "-u","critical","-t","4300","InputX • Local mic check",text], check=True)
+
+
+with closing(Decoder()) as decoder, closing(detector()) as gate:
+    print("Local speech detector", type(gate).__name__, flush=True)
+    tell("Get ready. Speak after each prompt. No game input.")
+    time.sleep(2.5)
+    turns = []
+    with microphone(continuous=True) as fd:
+        data = bytearray()
+        levels = []
+        raw = bytearray()
+        starts = []
+        second = False
+        start = time.monotonic()
+        tell("Mic on • Say “jump” now")
+        while time.monotonic() - start < 14:
+            if not second and time.monotonic() - start > 5.5:
+                second = True
+                tell("Mic on • Say “walk until you reach that house”")
+            if not select.select([fd], [], [], .2)[0]:
+                continue
+            packet = os.read(fd, FRAME * 10)
+            if not packet:
+                break
+            data.extend(packet)
+            while len(data) >= FRAME:
+                frame = bytes(data[:FRAME])
+                del data[:FRAME]
+                raw.extend(frame)
+                levels.append(_level(frame))
+                event = gate.feed(frame)
+                if not event:
+                    continue
+                name, audio = event
+                if name == "start":
+                    starts.append(len(raw)-len(audio))
+                    decoder.start()
+                if name == "long":
+                    turns.append(("overlong", ""))
+                    decoder.reset()
+                    continue
+                decoder.feed(audio)
+                if name == "end":
+                    result = json.loads(decoder.lib.vosk_recognizer_final_result(decoder.rec))
+                    decoder.reset()
+                    starts[-1] = (starts[-1],len(raw))
+                    turns.append((result.get("text","") + " " + str([round(w["conf"],2) for w in result.get("result",[])]), accepted(result)))
+    for start_end in starts:
+        if isinstance(start_end,tuple):
+            start,end = start_end
+            decoder.start()
+            decoder.feed(bytes(raw[start:end]))
+            print("Direct check",round(start/32000,2),round(end/32000,2),decoder.finish() or "rejected")
+    raw.clear()
+    print("Frames",len(levels),"level quantiles", [round(sorted(levels)[int((len(levels)-1)*q)],4) for q in (.1,.5,.9,.99,1)] if levels else [])
+    for i,(heard,command) in enumerate(turns):
+        print("Local grammar",i+1,heard[:90],"→",command or "rejected")
+    tell("Mic off • " + (", ".join(t for _,t in turns if t) or "No clear command"))

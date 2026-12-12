@@ -1,0 +1,6 @@
+#!/bin/sh
+# Inspect the active PipeWire source without opening it.
+set -eu
+wpctl get-volume @DEFAULT_AUDIO_SOURCE@
+wpctl inspect @DEFAULT_AUDIO_SOURCE@ | grep -E 'node.name|media.class|node.description|audio.channels'
+wpctl status --name | sed -n '/Sources:/,/Filters:/p' | head -14
