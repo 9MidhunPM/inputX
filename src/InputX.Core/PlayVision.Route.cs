@@ -39,7 +39,7 @@ public sealed partial class PlayVision
         {
             Require(++checkpoints<=4,"Visual check limit reached. Stopped.");
             await owner.Show("Checking the target…",view,plan,token);
-            var result=await owner.Ask(view,plan.Target,plan.Anchor,token).ConfigureAwait(false);
+            var result=await owner.Ask(view,plan.Target,plan.Anchor,token,plan.After).ConfigureAwait(false);
             if (result.Decision is not { } d || result.Problem!=Problem.None) throw new Interrupted(Failure(result.Problem));
             await Recheck().ConfigureAwait(false);
             Require(d.Visible>=.8 && d.SideConfidence>=.56 && d.Side!="unclear","I lost sight of the target.");
@@ -122,6 +122,8 @@ public sealed partial class PlayVision
     }
 
     private long Now=>clock.Milliseconds;
+    private Tile? Interaction=>profile.Actions.SingleOrDefault(t=>t.Slot=="interact" && t.Verified &&
+        t.Binding is {Valid:true,DurationMs:<=200});
     private Tile? Forward=>profile.Actions.SingleOrDefault(t=>t.Slot=="forward" && t.Verified &&
         t.Binding is {Mouse:false,Mode:"hold",DurationMs:>=100});
     private Task<bool> Send(GameStep step,long stamp,CancellationToken token)=>send(step,stamp,token);

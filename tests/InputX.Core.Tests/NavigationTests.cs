@@ -5,7 +5,7 @@ namespace InputX.Core.Tests;
 public sealed class NavigationTests : IFrameSource
 {
     private readonly ManualClock time=new();
-    private readonly Profile map=new(1,"p_board","Pad",2,[new("a_first","forward","Advance","forward",[],new("H","hold",240),"manual",true)]);
+    private Profile map=new(1,"p_board","Pad",2,[new("a_first","forward","Advance","forward",[],new("H","hold",240),"manual",true)]);
     private int frames,decisions;
     private bool live=true;
     private double shift,scale=1;
@@ -16,12 +16,17 @@ public sealed class NavigationTests : IFrameSource
     private bool drift;
     private bool blocked;
     private string kind="face";
+    private string after="none";
+    private double ready=.98,vertical;
+    private bool blockedAtEnd;
+    private int finishes;
+    private int lastFinishFrame;
     private bool cutOnMove;
     private readonly List<GameStep> sent=[];
     private Func<VisualDecision>? response;
     private VisualPlan Current => MotionTests.Subject with
     {
-        Kind=kind,Anchor=new(.68+shift/520,.49),
+        Kind=kind,After=after,Anchor=new(.68+shift/520,.49),
         Box=new(.54+shift/520,.22,.82+shift/520,.76)
     };
     public Task<Frame> CaptureAsync(TargetLease target,CancellationToken token)
@@ -29,7 +34,7 @@ public sealed class NavigationTests : IFrameSource
         Assert.Equal(MotionTests.Window,target);
         Assert.True(live);
         time.Milliseconds+=50;
-        return Task.FromResult(MotionTests.Image(++frames,shift,0,scale,seed,time:time.Milliseconds));
+        return Task.FromResult(MotionTests.Image(++frames,shift,vertical,scale,seed,time:time.Milliseconds));
     }
 
     private Answer Plan(Payload p)
@@ -37,11 +42,13 @@ public sealed class NavigationTests : IFrameSource
         time.Milliseconds+=750;
         if (p.Task==Analysis.Navigate) return new(Plan:Current);
         Assert.Equal(Analysis.Decide,p.Task);
+        Assert.Equal(after,p.After);
         decisions++;
         var x=Current.Anchor.U;
         bool close=scale>=1.43;
-        return new(Decision:response?.Invoke() ?? new(.99,x>.55?"right":x<.45?"left":"center",.96,close?.94:.05,blocked?.96:.03,
-            close || blocked?"stop":x>.55?"turn_right":x<.45?"turn_left":"advance",.98));
+        return new(Decision:response?.Invoke() ?? new(.99,x>.55?"right":x<.45?"left":"center",.96,close?.94:.05,
+            blocked || close && blockedAtEnd?.96:.03,
+            close || blocked?"stop":x>.55?"turn_right":x<.45?"turn_left":"advance",.98,close ? ready : 0));
     }
 
     private Task<bool> Move(GameStep step,long observed,CancellationToken token)
@@ -49,6 +56,17 @@ public sealed class NavigationTests : IFrameSource
         Assert.True(live);
         Assert.InRange(time.Milliseconds-observed,0,250);
         sent.Add(step);
+        if (step.ActionId=="a_action" || step.Motion?.Y<0 || step.ActionId=="a_first" && scale>=1.43)
+        {
+            Assert.True(walked>=4);
+            Assert.True(ready>=.9);
+            finishes++;
+            lastFinishFrame=frames;
+            if (step.Motion?.Y<0) vertical=7;
+            if (step.ActionId=="a_action") seed++;
+            if (step.ActionId=="a_first") scale*=1.06;
+            return Task.FromResult(true);
+        }
         if (step.Motion is { } motion) shift-=motion.X*gain;
         if (step.ActionId is not null)
         {
@@ -155,6 +173,38 @@ public sealed class NavigationTests : IFrameSource
         var result=await Run("Go towards the sign");
         Assert.Contains("lost",result);
         Assert.Single(sent);
+    }
+
+    [Fact]
+    public async Task MissingInteractionControlDoesNotStartAnApproach()
+    {
+        kind="approach";
+        after="interact";
+        string result=await Run("Walk to the sign and open it");
+        Assert.Empty(sent);
+        Assert.Contains("control",result);
+    }
+
+    [Theory]
+    [InlineData("Walk to the sign and look up","look_up",.98,false,1)]
+    [InlineData("Go inside the gateway","enter",.98,false,1)]
+    [InlineData("Go inside the gateway","enter",.98,true,0)]
+    [InlineData("Approach the box and interact with it","interact",.98,true,1)]
+    [InlineData("Walk to the door and open it","interact",.56,false,0)]
+    public async Task OnlyOneRequestedFollowUpAfterVisibleProgress(string request,string finish,double certainty,bool obstacle,int expected)
+    {
+        shift=-93;
+        map=map with {Actions=[..map.Actions,new("a_action","interact","Use","hand",[],new("MouseRight","tap",0),"manual",true)]};
+        kind="approach";
+        after=finish;
+        ready=certainty;
+        blockedAtEnd=obstacle;
+        var outcome=await Run(request);
+        Assert.Equal(expected,finishes);
+        Assert.True(walked>=4);
+        Assert.True(decisions<=4);
+        if (expected==1) Assert.True(frames>lastFinishFrame);
+        else Assert.Contains("Stopped",outcome);
     }
 
     [Fact]

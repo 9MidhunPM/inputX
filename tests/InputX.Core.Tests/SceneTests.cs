@@ -71,4 +71,17 @@ public sealed class SceneTests
         Assert.False(Scene.Permits("walk to the sign",Plan with {Kind="approach",After="interact"}));
         Assert.False(Scene.Permits("look at the sign",Plan with {Confidence=.5}));
     }
+
+    [Theory]
+    [InlineData("Walk to the arch and open it","interact",true)]
+    [InlineData("Approach that crate and interact with it","interact",true)]
+    [InlineData("Walk to the arch and open the menu","interact",false)]
+    [InlineData("Walk to the arch and open it and look up","look_up",false)]
+    [InlineData("Walk to the arch and look up","look_up",true)]
+    [InlineData("Walk to the arch and stop before entering","enter",false)]
+    [InlineData("Go inside the building","enter",true)]
+    [InlineData("Go inside the building and take the item","enter",false)]
+    [InlineData("Walk to the arch and do not open it","interact",false)]
+    public void SecondActionStaysWithinTheTypedRequest(string text,string after,bool allowed) =>
+        Assert.Equal(allowed,Scene.Permits(text,Plan with {Kind="approach",After=after}));
 }

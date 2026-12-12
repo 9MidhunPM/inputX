@@ -16,8 +16,10 @@ public sealed partial class PlayVision
                 if (decision.Near>=.73)
                 {
                     await owner.Show("Stopped. Check the distance.",view,plan,token);
-                    return walked>0 && growth>=1.045 && Aligned ?
-                        $"Stopped near {plan.Target}. Check the view." : "It already looks close. Stopped.";
+                    if (walked==0 || growth<1.045 || !Aligned)
+                        return "It looks close. Stopped without confirming the distance.";
+                    if (plan.After!="none") return await Finish(decision,forward);
+                    return $"Stopped near {plan.Target}. Check the view.";
                 }
                 Require(decision.Blocked<.32 && decision.Next!="stop" && decision.NextConfidence>=.56,
                     "The way ahead looks blocked or unclear. Stopped.");
@@ -55,6 +57,38 @@ public sealed partial class PlayVision
                 stepsSinceCheck=0;
                 growthSinceCheck=1;
             }
+        }
+
+        // Only one final action. The last checkpoint has independently checked the
+        // requested follow-up, and Recheck has compared it with a fresh local view.
+        private async Task<string> Finish(VisualDecision decision,Tile forward)
+        {
+            const string uncertain="Stopped. I couldn’t verify the final action.";
+            Require(decision.Ready>=.9 && decision.Side=="center" && decision.SideConfidence>=.8 &&
+                decision.Visible>=.9 && decision.Near>=.82 && decision.Next=="stop" &&
+                decision.NextConfidence>=.65,uncertain);
+            if (plan.After=="look_up")
+            {
+                await Step(new(null,new(0,-GameCommands.CameraUnit)),"Looking up…");
+                var movement=await Observe(false);
+                Require(movement.Y>.002 && Math.Abs(movement.X)<.02,uncertain);
+                await owner.Show("Checking the view…",view,plan,token);
+                return "Camera tilted up. Stopped.";
+            }
+            Require(plan.Box is {Left:<.5,Right:>.5,Top:<.5,Bottom:>.5},uncertain);
+            if (plan.After=="interact" && owner.Interaction is { } use)
+            {
+                await Step(new(use.Id),"Interacting…");
+                using var next=await owner.Capture(token);
+                return Scene.SameView(view,next,plan,owner.Now)
+                    ? "Sent one interaction. No clear visual change."
+                    : "Sent one interaction. The view changed. Check the result.";
+            }
+            Require(plan.After=="enter" && decision.Blocked<.18,uncertain);
+            await Step(new(forward.Id,null,Math.Min(200,forward.Binding.DurationMs)),"Stepping through the opening…");
+            using var post=await owner.Capture(token);
+            return Scene.SameView(view,post,plan,owner.Now) ? "No clear movement. Stopped." :
+                "One step through the opening requested. Check your position.";
         }
     }
 }

@@ -61,12 +61,14 @@ public static class Scene
         if (plan.Kind=="locate") return plan.After=="none";
         if (plan.After!="none")
         {
-            if (plan.Kind!="approach") return false;
+            if (plan.Kind!="approach" || text.Contains(" THEN ") || text.Contains(';')) return false;
+            var clauses=text.Split(" AND ",StringSplitOptions.None);
+            string? second=clauses.Length==2 ? clauses[1] : null;
             bool requested=plan.After switch
             {
-                "interact"=>text.Contains(" AND OPEN ") || text.Contains(" AND INTERACT") || text.Contains(" AND USE "),
-                "look_up"=>text.EndsWith(" AND LOOK UP",StringComparison.Ordinal),
-                "enter"=>text.StartsWith("GO INSIDE ",StringComparison.Ordinal) || verb=="ENTER",
+                "interact"=>second is "OPEN IT" or "INTERACT WITH IT" or "INTERACT" or "USE IT",
+                "look_up"=>second=="LOOK UP",
+                "enter"=>clauses.Length==1 && (text.StartsWith("GO INSIDE ",StringComparison.Ordinal) || verb=="ENTER"),
                 _=>false
             };
             if (!requested) return false;

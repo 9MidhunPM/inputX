@@ -23,7 +23,7 @@ public sealed partial class PlayVision(IClock clock, TargetLease lease, Profile 
         return Scene.Client(raw);
     }
 
-    private async Task<Answer> Ask(Frame picture, string request, Mark? mark,CancellationToken token)
+    private async Task<Answer> Ask(Frame picture, string request, Mark? mark,CancellationToken token,string after="none")
     {
         Check(token);
         byte[] png=await encode(picture,token).ConfigureAwait(false);
@@ -31,7 +31,7 @@ public sealed partial class PlayVision(IClock clock, TargetLease lease, Profile 
         {
             var payload=mark==null ?
                 new Payload(Analysis.Navigate,profile.Actions,request,"",[..png]) :
-                new Payload(Analysis.Decide,[],request,"",[..png],mark);
+                new Payload(Analysis.Decide,[],request,"",[..png],mark,after);
             Check(token);
             var answer=await planner.PlanAsync(payload.Approve(),token).ConfigureAwait(false);
             Check(token);
@@ -74,6 +74,7 @@ public sealed partial class PlayVision(IClock clock, TargetLease lease, Profile 
         await present($"Found {plan.Target}.",check,plan).ConfigureAwait(false);
         Check(token);
         if (plan.Kind=="locate") return $"Located {plan.Target}. No movement.";
+        if (plan.After=="interact" && Interaction==null) return "Choose a verified interaction control first.";
         using var route=new Route(this,check,plan,token);
         return await route.Execute().ConfigureAwait(false);
     }
