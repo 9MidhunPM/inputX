@@ -1,6 +1,16 @@
 # Implementation plan for Codex
 
-**Starting point.** This handoff contains Markdown, contracts, examples, one independent HTML input receiver and a contract checker. The solution and release scripts below are outputs for Codex to create. Read [AGENTS.md](../AGENTS.md) before editing.
+**Current build.** The existing Windows solution launches the command bar by default. See [AGENTS.md](../AGENTS.md) for current priorities and [Status](Status.md) for evidence. The roadmap below retains the original acceptance goals.
+
+Run the scripts from the repository root. `Verify.ps1` uses a locked restore, validates the project references and native output boundary, then builds and runs the offline tests including the examples. `Publish.ps1` repeats these checks, produces a fresh self-contained folder and ZIP under `artifacts`, and writes SHA-256 manifests. Use a unique package name. The optional interactive receiver script requires an operator and never arms automatically.
+
+```powershell
+.\scripts\Verify.ps1
+.\scripts\Publish.ps1 -Name local-preview
+.\scripts\DeviceChecks.ps1 -RecordResult
+```
+
+Where local scripts require a process policy, run the file with `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\Verify.ps1`. No persistent configuration change is needed.
 
 ## 1. Environment and technology
 
@@ -88,7 +98,7 @@ dotnet restore .\InputX.slnx
 dotnet build .\InputX.slnx -c Release --no-restore
 dotnet test .\InputX.slnx -c Release --no-build
 dotnet run --project .\src\InputX.App -- --practice
-dotnet publish .\src\InputX.App -c Release -r win-x64 --self-contained true -o .\artifacts\win-x64
+dotnet publish .\src\InputX.App -c Release -r win-x64 --self-contained true --no-restore -o .\artifacts\win-x64
 ```
 
 Require deterministic offline tests as the default. Gate physical input behind a separate command and explicit visible arming. The optional live Luna smoke test uses a fabricated control sheet with no personal data. Never let tests discover or drive a random active window. Once packages are locked, add a clean CI restore using `--locked-mode`. Keep CI display-free. Add a local test command with a targeted filter for each failed gate.
