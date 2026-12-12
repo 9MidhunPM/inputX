@@ -221,6 +221,11 @@ def plan(view, x, z, radius, *, target_y=None):
             return False
         if target_y is not None and abs(grid.floor[_cell(point)]-target_y) > .6:
             return False
+        if (focus.get("kind") == "pointed" and focus.get("visible") is True
+                and (focus["x"], focus["z"]) == destination):
+            # The chosen block can be part of a wall. Recheck the exact
+            # face on arrival. Only the route to our feet needs support.
+            return abs(grid.floor[_cell(point)]-focus["y"]) <= 3
         # A target block can itself be impassable, but don't stop on the
         # opposite side of a wall simply because it falls within the radius.
         return all(c in grid.floor or

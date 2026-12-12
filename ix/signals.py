@@ -133,6 +133,18 @@ def decode(view):
         )
         if "focus" in view:
             sample["goal"] = _goal(view)
+        # Only the dedicated local query can extend a missing block hit.
+        # A closer vanilla interaction (including an entity) wins.
+        point = view.get("pointed")
+        if sample["crosshair"] is None and point is not None:
+            if point["kind"] != "pointed" or any(type(point[k]) is not int for k in "xyz"):
+                raise ValueError
+            aim = point["aimX"], point["aim"], point["aimZ"]
+            if not all(point[k] <= n <= point[k]+1 for k,n in zip("xyz", aim)):
+                raise ValueError
+            distance = math.dist((view["x"],view["eye"],view["z"]), aim)
+            maximum = _integer(view["renderDistance"], 512, 1)
+            sample["crosshair"] = dict(kind="block", id=_id(point["id"]), distance=_number(distance, maximum))
         if "landmarks" in view:
             sample["landmarks"] = _landmarks(view)
         return sample

@@ -19,6 +19,38 @@ def recognition(text, confidence=1.):
 
 
 class LocalVoice(unittest.TestCase):
+    def test_pointed_block_requires_clear_verb_and_target(self):
+        for phrase in ("walk to that block", "go to that block", "approach that block",
+                       "face that block", "look at that block", "break that block"):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(accepted(recognition(phrase)), phrase)
+                self.assertFalse(accepted(recognition("do not " + phrase)))
+                for index in (0, -1):
+                    weak = recognition(phrase)
+                    weak["result"][index]["conf"] = .72
+                    self.assertFalse(accepted(weak))
+
+    @unittest.skipUnless(installed() and SYNTH.exists(), "Optional voice fixtures not installed")
+    def test_real_pointed_block_speech(self):
+        decoder = Decoder()
+        self.addCleanup(decoder.close)
+        examples = ("walk to that block", "go to that block", "approach that block", "look at that block",
+                    "face that block", "break that block", "walk there")
+        rejected = ("don't walk to that block", "do not go to that block", "don't look at that block",
+                    "don't approach that block", "don't face that block", "do not break that block")
+        for text in (*examples, *rejected):
+            with self.subTest(text=text):
+                audio = synthesize(text)
+                decoder.start()
+                for i in range(0, len(audio), 640):
+                    if decoder.feed(audio[i:i+640]):
+                        break
+                result = decoder.finish()
+                if text in examples:
+                    self.assertEqual(parse(result), parse(text))
+                else:
+                    self.assertFalse(result)
+
     def test_timed_movement_uses_the_typed_bounds(self):
         for direction in ("walk forward", "move forward", "move back", "walk backwards",
                           "go forward", "move left", "move right", "side step left", "strafe right"):

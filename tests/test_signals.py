@@ -48,6 +48,18 @@ def observation(tick=20, **changes):
 
 
 class Measurements(unittest.TestCase):
+    def test_distant_crosshair_is_exact_and_does_not_replace_a_close_hit(self):
+        point = dict(kind="pointed", id="stone", x=123456, y=66, z=131,
+                     aimX=123456.5, aim=66.35, aimZ=131.)
+        v = dict(with_landmarks(), pointed=point, renderDistance=160)
+        self.assertEqual(decode(v)["crosshair"]["id"], "oak_log")
+        v["signals"]["crosshair"] = None
+        self.assertEqual(decode(v)["crosshair"], dict(kind="block", id="stone", distance=100.))
+        for changed in (dict(renderDistance=32), dict(pointed=dict(point, aimX=20)),
+                        dict(pointed=dict(point, id="untrusted text"))):
+            with self.assertRaises(Fault):
+                decode(dict(v, **changed))
+
     def test_render_distance_applies_to_direction_marker_and_landmarks(self):
         view = with_landmarks(doorway(z=131, aimZ=131.9))
         view.update(renderDistance=160, focus=dict(doorway(z=131, aimZ=131.9), visible=True))

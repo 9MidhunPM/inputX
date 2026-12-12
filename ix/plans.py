@@ -25,7 +25,8 @@ def _resolve(phrase: str, previous: Command | None) -> str:
         return "pick up the wood"
     if (previous.action in {"find", "face", "approach"} and not previous.after
             and _REFERENCE.fullmatch(phrase)):
-        return phrase.removesuffix("it") + "that " + previous.target
+        noun = "block" if previous.target == "pointed" else previous.target
+        return phrase.removesuffix("it") + "that " + noun
     return phrase
 
 

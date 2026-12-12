@@ -15,6 +15,10 @@ class Command:
 _HOUSE = r"(?:the|that|this|a) house"
 LIVESTOCK = ("cow", "pig", "sheep", "chicken")
 ANIMAL_COMMANDS = ("kill that animal", "kill a animal", "kill an animal")
+POINTED_COMMANDS = {
+    "walk to that block": "approach", "go to that block": "approach", "approach that block": "approach",
+    "look at that block": "face", "face that block": "face",
+}
 _APPROACH = (r"(?:(?:walk|go|move) (?:(?:up |over |all the way )?to|towards?|"
              r"(?:forward )?(?:until|till) (?:you|u) (?:reach|get to))|take me to|approach)")
 _STOPS = {"stop", "stop now", "stop walking", "stop moving", "stop jumping", "emergency stop",
@@ -133,6 +137,8 @@ def parse(text: str) -> Command:
         return survival
     if text in {"walk there", "go there", "walk to that spot", "walk where i am looking"}:
         return Command("approach", target="ground")
+    if text in POINTED_COMMANDS:
+        return Command(POINTED_COMMANDS[text], target="pointed")
     if text == "turn around":
         return Command("right", degrees=180)
     if re.fullmatch(r"open (?:the |my )?inventory", text):

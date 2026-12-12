@@ -112,7 +112,7 @@ class Bridge:
             self.next_sample = time.monotonic() + .22
 
     def read(self, kind="state"):
-        if kind not in {"state", "near", "trees", "plot", "block", "landmarks", "terrain", "ground",
+        if kind not in {"state", "near", "trees", "plot", "block", "landmarks", "terrain", "ground", "pointed",
                         "tables", "drops", "quarry", "animal", "livestock", "table"}:
             raise Fault("Unknown observation")
         self.session.check()
@@ -127,7 +127,7 @@ class Bridge:
         if not all(type(n) is int and abs(n) <= 30_000_000 for n in coords):
             raise Fault("Invalid destination")
         self.session.check()
-        suffix = " ground" if target.get("kind") == "ground" else ""
+        suffix = {"ground":" ground", "pointed":" pointed"}.get(target.get("kind"), "")
         view = self.connection.request("terrain %d %d %d" % coords + suffix)
         self.session.check()
         return self._record(view)

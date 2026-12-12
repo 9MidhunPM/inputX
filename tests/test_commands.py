@@ -11,6 +11,19 @@ from ix.profile import Profile
 
 
 class Parsing(unittest.TestCase):
+    def test_pointed_block_is_separate_from_walking_on_ground_and_breaking(self):
+        for phrase in ("walk to that block", "go to that block", "approach that block"):
+            self.assertEqual(parse(phrase), Command("approach", target="pointed"))
+        for phrase in ("look at that block", "face that block"):
+            self.assertEqual(parse(phrase), Command("face", target="pointed"))
+        self.assertEqual(parse("walk there"), Command("approach", target="ground"))
+        self.assertEqual(parse("break that block"), Command("break", target="block"))
+        self.assertEqual(parse("what is that block"), Command("status", target="focus"))
+        for phrase in ("don't walk to that block", "do not face that block", "look at that block or break it",
+                       "walk to that block and break it", "go to that clock", "don't break that block"):
+            with self.subTest(phrase=phrase), self.assertRaises(ValueError):
+                parse(phrase)
+
     def test_movement_direction_is_distinct_from_turning(self):
         for phrase, expected in {
             "move forward for 3 seconds": Command("forward", 3),

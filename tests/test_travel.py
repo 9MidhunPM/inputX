@@ -66,6 +66,8 @@ class Motion:
                  pitch=self.pitch, eye=65.62, signals={}, hit=None)
         if query == "ground":
             v["ground"] = self.ground
+        if query == "pointed":
+            v["pointed"] = self.target
         if query in ("landmarks", "near"):
             d = self.target
             v["landmarks"] = [d.copy()]
@@ -90,6 +92,29 @@ class Motion:
 
 
 class Travel(unittest.TestCase):
+    def test_pointed_face_and_approach_keep_the_same_block(self):
+        from ix.plans import split_plan
+        m = Motion()
+        m.target = dict(kind="pointed", id="stone", x=0, y=65, z=38,
+                        aimX=.5, aim=65.5, aimZ=38.)
+        for text in split_plan("look at that block then walk to it"):
+            travel.pointed(m.session, m, parse(text))
+        self.assertGreater(m.z, 35)
+        self.assertLess(m.z, 38)
+        self.assertFalse(m.held)
+        m.target = dict(m.target, id="dirt")
+        with self.assertRaisesRegex(Fault, "changed"):
+            travel.pointed(m.session, m, parse("approach that block"))
+
+    def test_pointed_block_lost_during_travel_releases_forward(self):
+        m = Motion()
+        m.target = dict(kind="pointed", id="stone", x=0, y=65, z=8, aim=65.5)
+        m.disturb = lambda v: m.held and v["focus"].update(visible=False)
+        with self.assertRaisesRegex(Fault, "lost sight"):
+            travel.pointed(m.session, m, parse("walk to that block"))
+        self.assertFalse(m.held)
+        self.assertEqual([op for op,_ in m.events], ["hold", "up"])
+
     def test_distant_target_reobserved_before_renewing_each_hold(self):
         m = Motion()
         m.target = door(z=21)

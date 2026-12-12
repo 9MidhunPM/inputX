@@ -161,7 +161,7 @@ def approach(session, bridge, target, subject, radius):
     ground = subject == "ground"
     target_y = target["y"] + (1 if ground else 0)
     # Houses can have a raised doorstep. Stop outside, before the stairs.
-    if subject in {"door", "house"}:
+    if subject in {"door", "house", "block"}:
         target_y = None
     def sample():
         nonlocal last_tick, identity
@@ -219,6 +219,32 @@ def walk_there(session, bridge):
         raise Fault("Aim at the top of a clear solid block in render distance")
     approach(session, bridge, dict(ground, kind="ground"), "ground", .62)
     session.report("Reached the selected spot")
+
+
+def pointed(session, bridge, cmd):
+    """Pin a visible block face without requiring a known landmark type."""
+    view = bridge.read("pointed")
+    obj = view.get("pointed")
+    if not obj or obj.get("kind") != "pointed":
+        raise Fault("Point the crosshair at a visible solid block")
+    pin = ("pointed", _at(obj), obj["id"])
+    if session.plan_target and session.plan_target != pin:
+        raise Fault("The block changed between steps")
+    session.plan_target = pin
+    name = obj["id"].replace("_", " ")
+    if cmd.action == "face":
+        bridge.face(*_aim(obj))
+        current = bridge.read("pointed").get("pointed")
+        if not current or _at(current) != _at(obj) or current["id"] != obj["id"]:
+            raise Fault("I lost the selected block")
+        session.report(f"Facing {name}")
+    elif cmd.action == "approach":
+        final = approach(session, bridge, obj, "block", 2.65)
+        if abs(final["y"] - obj["y"]) > 3:
+            raise Fault(f"Stopped below or above the {name}. No safe approach in reach")
+        session.report(f"Stopped near {name}")
+    else:
+        raise Fault("Unsupported block command")
 
 
 def landmark(session, cmd, image, box=None):

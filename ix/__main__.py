@@ -83,7 +83,10 @@ def execute(session, cmd, image, args):
         _survival(session, cmd)
     elif cmd.action == "status":
         from .readout import describe
-        sample = session.bridge.read().get("signals") if session.bridge else None
+        if cmd.target == "focus" and session.bridge and session.bridge.supports_routes is True:
+            sample = session.bridge.read("pointed").get("signals")
+        else:
+            sample = session.bridge.read().get("signals") if session.bridge else None
         if sample is None:
             raise Fault("Install the updated InputX mod in MultiMC for live status")
         session.report(describe(sample, cmd.target))
@@ -125,6 +128,11 @@ def execute(session, cmd, image, args):
         else:
             from .routes import traverse
             traverse(session, session.bridge, cmd.action == "enter")
+    elif cmd.target == "pointed":
+        if not session.bridge or not session.bridge.supports_routes:
+            raise Fault("Aiming at a block needs the InputX 1.5 mod")
+        from .travel import pointed
+        pointed(session, session.bridge, cmd)
     elif cmd.target == "ground":
         if not session.bridge or not session.bridge.supports_routes:
             raise Fault("Walking to a spot needs the InputX 1.3 mod")

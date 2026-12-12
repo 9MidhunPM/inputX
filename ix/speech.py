@@ -12,7 +12,8 @@ import threading
 import urllib.request
 import zipfile
 
-from .commands import ANIMAL_COMMANDS, LIVESTOCK, NUMBERS, NUMBER_WORDS, STATUS_QUESTIONS, parse, request_text
+from .commands import (ANIMAL_COMMANDS, LIVESTOCK, NUMBERS, NUMBER_WORDS, POINTED_COMMANDS,
+                       STATUS_QUESTIONS, parse, request_text)
 from .desktop import Fault
 from .profile import ROOT
 
@@ -114,6 +115,7 @@ SURVIVAL_PHRASES = [
 ]
 PHRASES = [
     *STATUS_QUESTIONS,
+    *POINTED_COMMANDS,
     *SURVIVAL_PHRASES,
     "walk there", "go there", "walk to that spot", "walk where i am looking",
     "jump", "walk forward", "move forward", "move backwards", "move backward", "walk backwards",
@@ -167,6 +169,8 @@ REJECT = ["do not", "do not jump", "do not walk forward", "don't", "don't walk",
           "don't break that block", "do not place a block", "don't craft", "don't make",
           "don't walk to that tree", "do not walk to that tree",
           "don't walk there", "don't go there",
+          "don't walk to that block", "do not go to that block", "don't look at that block",
+          "don't approach that block", "don't face that block", "do not break that block",
           "don't open the door", "do not close inventory", "play a block", "break that clock", "break the glass",
           "select slot zero",
           "select slot ten", "break two blocks", "break all blocks", "drop", "remove",
@@ -329,7 +333,7 @@ def accepted(result):
     significant = [w["conf"] for w in words if w["word"] not in optional]
     # Changing a block needs a clear verb and object. Sound-alikes such as
     # "play" and "place" can score well on the rest of the phrase.
-    if (action in {"break", "place", "place_table", "mine", "quarry",
+    if (command.target == "pointed" or action in {"break", "place", "place_table", "mine", "quarry",
                                                   "harvest", "livestock"}) and min(significant) < .90:
         return ""
     if min(significant) < .60 or sum(significant)/len(significant) < .83:
