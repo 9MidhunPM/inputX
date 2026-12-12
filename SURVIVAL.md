@@ -1,12 +1,12 @@
 # Playing Survival with InputX
 
-Use the [InputX 1.8.0 setup](START.md#setup-on-another-arch-machine) in a private Survival world. Start in first person on dry ground with the HUD visible. Leave several inventory slots free and empty your offhand. These commands work offline with `./inputx --voice` or `./inputx --pictures`. For [more flexible phrasing through Luna](START.md#using-your-own-words), use `./play`.
+Use the [InputX 1.8.1 setup](START.md#setup-on-another-arch-machine) in a private Survival world. Start in first person on dry ground with the HUD visible. Leave several inventory slots free and empty your offhand. These commands work offline with `./inputx --voice` or `./inputx --pictures`. For [more flexible phrasing through Luna](START.md#using-your-own-words), use `./play`.
 
-Press **Super + Shift + [** to arm. Use **Super + F9** to type or **Super + Shift + ]** to listen in voice mode. Give one request at a time. **Ctrl + Shift + F10** releases controls and disarms. Completed changes stay in the world.
+Focus Minecraft and give a command. Use **Super + F9** to type or **Super + Shift + ]** to listen in voice mode. Give one request at a time. **Ctrl + Shift + F10** releases controls and turns the microphone off. Completed changes stay in the world.
 
 ## Saved goals
 
-Close your inventory and workbench. Tap **Arm InputX** in the dock, then **Actions** → **Goals**. If already armed, **Super + F8** opens the menu. Choose **First pickaxe**, **Collect wood**, **Return home** or **Survival kit**.
+Close your inventory and workbench. Tap **Actions** → **Goals** in the dock. **Super + F8** opens the same menu. Choose **First pickaxe**, **Collect wood**, **Return home** or **Survival kit**.
 
 | Choice | What happens |
 | --- | --- |
@@ -61,7 +61,7 @@ Pack spare digging picks and an **iron, diamond or netherite pickaxe** with at l
 
 If you lack a suitable pick, the search can use your materials to make one. Bring a wooden pickaxe or three cobblestone for a stone pick, spare wood for sticks and a crafting table, and a cold empty furnace or eight more cobblestone. InputX can mine exposed iron, smelt up to three raw iron with coal, charcoal or matching wooden planks, and clear a side alcove for workstations. If it reaches Y = 0 without enough iron in reach, bring three ingots or a suitable pick.
 
-Press **Ctrl + Shift + F10** to release controls and disarm independently of speech and network requests. Check the furnace or crafting grid after an interruption. Re-arm on the last landing and ask **what was I doing?** If it reports a diamond search, **continue my task** resumes that search. Repeating the same requested count also resumes an unfinished search. A different count starts a new target from your current inventory.
+Press **Ctrl + Shift + F10** to release controls and stop listening independently of speech and network requests. Check the furnace or crafting grid after an interruption. Stand on the last landing and ask **what was I doing?** If it reports a diamond search, **continue my task** resumes that search. Repeating the same requested count also resumes an unfinished search. A different count starts a new target from your current inventory.
 
 **Get back to the surface** retraces the saved route to its starting point. Rejoin a recorded step first. Damage, hazards or an altered route can interrupt mining. Dug blocks and placed workstations stay in the world.
 
@@ -84,6 +84,6 @@ InputX follows the same animal as it moves, rechecks the route and aims again be
 ## If a command stops
 
 - **Crafting**. Check your materials and clear the grid and cursor. Point at one table if several are nearby. Use **close the crafting table** if InputX left it open.
-- **Mining**. After an interruption, re-arm on the recorded steps and say **get back to the surface**. If the path changed, check the obstruction before continuing.
+- **Mining**. After an interruption, stand on the recorded steps and say **get back to the surface**. If the path changed, check the obstruction before continuing.
 
-Home coordinates and the staircase record stay on this computer in `.local/homes/` and `.local/mines/`, keyed by save and dimension. They survive disarming and restarts. A confirmed return to the surface clears the mine record. The recent walking trail lasts only while armed.
+Home coordinates and the staircase record stay on this computer in `.local/homes/` and `.local/mines/`, keyed by save and dimension. They survive stops and restarts. A confirmed return to the surface clears the mine record. The recent walking trail clears on stop or focus loss.

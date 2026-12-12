@@ -2,22 +2,21 @@
 
 ## Play
 
-Open the **InputX** instance in MultiMC, enter a private single-player world and use first person with the HUD visible. Run `./play` as your desktop user and focus Minecraft. The overlay starts disarmed with the mic off.
+Open the **InputX** instance in MultiMC, enter a private single-player world and use first person with the HUD visible. Run `./play` as your desktop user and focus Minecraft. InputX is ready with the mic off. Try **Super + F9**, type **jump** and press Enter. InputX can resume a recognized vanilla pause menu when you request a command.
 
 | Shortcut | Action |
 | --- | --- |
-| **Super + Shift + [** | Arm the selected game or disarm it. InputX can resume a recognized vanilla pause menu. |
 | **[** + **]** | Hold both brackets together in either order, with no modifiers. Speak while **Push to talk** is visible. Release either key to send one request, then lift both before the next one. |
 | **Super + Shift + ]** | Toggle hands-free listening. Wait for **Mic on**, say a request in under seven seconds, then pause. |
-| **Super + F8** | Open the picture menu while armed. This mutes hands-free listening. |
+| **Super + F8** | Open the picture menu. This mutes hands-free listening. |
 | **Super + F9** | Type a command into rofi. Press Enter to run it or Escape to dismiss it. This mutes the mic. |
-| **Ctrl + Shift + F10** | Emergency stop. Releases owned keys and disarms independently of speech and network requests. |
+| **Ctrl + Shift + F10** | Cancel the task, release InputX controls and stop listening independently of speech and network requests. |
 
-Push-to-talk works with `./play` and `./inputx --voice`. It uses the entire hold, including pauses, up to seven seconds. It skips speaker matching for this deliberate request, so another person speaking nearby could be heard. It closes the mic on release, processes speech locally and returns to armed mode with hands-free listening off. Use **Ctrl + Shift + F10** to cancel even after release. An overlong, interrupted or unclear recording sends no gameplay input.
+Push-to-talk works with `./play` and `./inputx --voice`. It uses the entire hold, including pauses, up to seven seconds. It skips speaker matching for this deliberate request, so another person speaking nearby could be heard. It closes the mic on release, processes speech locally and leaves hands-free listening off. Use **Ctrl + Shift + F10** to cancel even after release. An overlong, interrupted or unclear recording sends no gameplay input.
 
 In hands-free mode, the overlay shows **Stop only** while a task runs. The local mic stays open for **stop**. Other speech is discarded, including speech still in the buffer when the task ends. Wait for the task to finish before speaking again. If the detector hears sustained noise without recognizable words, it starts rejecting the noise after 2.5 seconds and waits for a pause.
 
-Say **stop** to interrupt while listening. Use the emergency shortcut for an immediate stop. Focus loss disarms InputX. To quit, press Ctrl+C in the launching terminal. Shortcuts exist only while InputX is running. The old GPT-Live switch is disabled.
+Say **stop** while listening or use the emergency shortcut for an immediate stop. Losing game focus also cancels the task and stops listening. Returning to Minecraft starts neither movement nor recording. Give a new command or explicitly toggle hands-free listening again. To quit, press Ctrl+C in the launching terminal. Shortcuts exist only while InputX is running. The old GPT-Live switch is disabled.
 
 For a first Survival run, follow the [guide to marking home, gathering wood, crafting tools and mining](SURVIVAL.md). It also covers the in-game markers, farm animals and returning to the surface after an interruption.
 
@@ -38,8 +37,8 @@ Use `./inputx --voice-status` to check the models and enrollment without opening
 
 Use `./inputx --pictures` for offline touch and typed controls without loading speech. Both `./play` and `./inputx --voice` already include pictures.
 
-1. Focus your single-player game. Tap **Arm InputX** in the lower-left dock, then **Actions**. Try **Jump** on clear ground. The menu closes before the command runs.
-2. Tap or click a card, swipe up to see more, or use **1–9** in card order. **Back** or **Escape** goes up one level. **×** closes the menu. Tap **Stop** to cancel and disarm.
+1. Focus your single-player game. Tap **Actions** in the lower-left dock or press **Super + F8**. Try **Jump** on clear ground. The menu closes before the command runs.
+2. Tap or click a card, swipe up to see more, or use **1–9** in card order. **Back** or **Escape** goes up one level. **×** closes the menu. Tap **Stop** to cancel the task and stop listening.
 3. To choose a visible tree, open **Move** → **Trees** and pick **Closest tree** or a species. Try **Find it**, **Look at it** or **Walk to it**. **Collect wood** asks for confirmation. If the view changes, reopen the menu to refresh suggestions.
 4. For a longer task, open **Goals** → **First pickaxe** → **Guide me**. Read the [goal controls and limits](SURVIVAL.md#saved-goals) before choosing **Help me** or **Do it**. Close any open bag or workbench first.
 
@@ -63,9 +62,9 @@ Choose **More** → **Game details** to ask about supplies, time, weather, healt
 | Wood | **Mine that tree** gathers logs from the tree you aim at. **Mine the nearest tree** or **mine the closest tree** picks the visible tree with the closest trunk base. The command bar also accepts the typo `mine the cloest tree`. |
 | Farm animals | **Find the nearest sheep** reports direction and distance without moving. **Face that sheep** turns the camera. **Walk to the nearest sheep** approaches it. You can also name a cow, pig or chicken. |
 | See and navigate | **What am I looking at?**, **walk until you reach that house**, **look towards the water**, **approach that chest**, **walk to the door and open it**, **follow the visible path**. Aim near one target. Path following needs a clear, level path. |
-| Doorways | **Open the door**, **enter the house**, **take me back outside**. Stand near a visible wooden door. Leave an empty hotbar slot and an empty offhand for opening. Entry memory lasts only while armed. |
+| Doorways | **Open the door**, **enter the house**, **take me back outside**. Stand near a visible wooden door. Leave an empty hotbar slot and an empty offhand for opening. Stopping or losing game focus clears the remembered entrance. |
 | Inventory | **Open inventory**, **close inventory**, **select slot nine**, **equip a sapling**, **plant a tree**. Planting needs an existing sapling, suitable ground and a free slot if the sapling is outside the hotbar. |
-| Building | **Place a block** uses a held building block on a clear top face. **Break the block** or **mine that block** targets one reachable, supported block away from your feet. Unsafe or uncertain blocks are refused. |
+| Building | **Place a block** uses a held building block on a clear top face. **Break the block** or **mine that block** can break a reachable block or crafting table at point-blank range. **Break this crafting table** checks that you are pointing at one. Containers, hazards and blocks supporting your feet stay protected. |
 | Mining | **Mine** targets the block under the crosshair. **Mine the dirt blocks** tries the same block and two neighbors on the same face. **Dig down** starts a shallow staircase in Survival. **Keep digging down** attempts up to four landings per request. **Get back to the surface** retraces the recorded route. |
 | Diamonds | **Where are the diamonds?** checks the current view without moving. **Get diamonds** starts a search for one new diamond. **Get three diamonds** asks for three new diamonds. Give these requests separately. Read the [gear and search limits](SURVIVAL.md#searching-for-diamonds) before starting. |
 | Crafting | **Craft planks**, **craft sticks**, **craft a crafting table**, **craft torches**. InputX makes missing planks from unstripped logs and missing sticks from planks. Torches also need coal or charcoal. Close inventory, clear the 2×2 grid and keep spare slots free. Check the grid if interrupted. |
@@ -80,7 +79,7 @@ For speech, InputX only considers clear, game-related transcripts for this fallb
 
 Use **then** between up to five supported steps. You can type longer requests with **Super + F9**. Try **look at that tree then walk to it**, **walk to that house then go inside**, **craft planks then make a crafting table** or **open inventory then close it**. Ask status questions separately.
 
-For a separate follow-up, try **find the nearest sheep**, pause for the result, then say **walk to it**. You can also say **face it** or **where is it?** after locating a tree or farm animal. InputX checks the original target again. It forgets the reference after 20 seconds, a different command, disarming or changing worlds. Name the target explicitly for mining or other interactions.
+For a separate follow-up, try **find the nearest sheep**, pause for the result, then say **walk to it**. You can also say **face it** or **where is it?** after locating a tree or farm animal. InputX checks the original target again. It forgets the reference after 20 seconds, a different command, stopping, losing focus or changing worlds. Name the target explicitly for mining or other interactions.
 
 InputX checks the entire instruction before starting. It reads the game again between steps and checks ingredients before a run of crafting recipes. The first failure ends the request. Completed actions stay in the world. Say **stop** by itself while listening or press **Ctrl + Shift + F10** at any time. The usual 90-second limit extends by 60 seconds for staircase digging or gathering cobblestone. Returning to the surface allows extra time for a long climb.
 
@@ -98,19 +97,21 @@ Navigation cannot cross arbitrary gaps, swim, bridge or dig through obstacles. T
 
 1. Use a regular x86-64 Wayland session with Hyprland's Lua API, Python with Pillow, rofi, grim, Lua, Quickshell, PipeWire, WirePlumber, SpeexDSP and a JDK supporting Java 25. The WebRTC fallback needs `webrtc-audio-processing-1`.
 2. Create a MultiMC instance named **InputX** using Minecraft Java **26.4** with Fabric Loader **0.20.1**. Run it once, then close the game. Check the instance path in `minecraft.toml`. The file reads the game's actual key bindings and camera options. Overrides must match the game.
-3. Run `./fabric/build`. Add `.local/InputX-26.4.jar` to that instance's **Loader mods**. Replace any older InputX jar and restart Minecraft and InputX. Use companion 1.8.0 for exposed ore checks, mining tools and furnace support. The build reads the local MultiMC libraries and packages only InputX code. Set `MULTIMC_ROOT` if your libraries are elsewhere.
+3. Run `./fabric/build`. Add `.local/InputX-26.4.jar` to that instance's **Loader mods**. Replace any older InputX jar and restart Minecraft and InputX. Use companion 1.8.1 for close-range mining, block feedback, exposed ore checks, tools and furnace support. The build reads the local MultiMC libraries and packages only InputX code. Set `MULTIMC_ROOT` if your libraries are elsewhere.
 4. Run `./inputx --setup-cv` and `./inputx --setup-voice`. The speech setup installs Vosk, Silero, [Parakeet TDT](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-transducer/nemo-transducer-models.html) and [TitaNet Small](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models). The Parakeet download is 482 MB. Run `./inputx --check` to check the desktop, controls and microphone source. `tests/mic-check` checks the source without listening.
 5. For Luna, set `OPENAI_API_KEY` through the environment or a private `.env` in the project directory with permissions 600. Start with `./play`. For offline speech and Fabric commands only, run `./inputx --voice`. For typed local controls, run `./inputx`.
 
 ## Live Minecraft signals
 
-Arm InputX and point at a nearby block. The overlay shows the block name and distance next to the crosshair icon. **Local** and **Luna** indicate who is handling the current stage. A warning takes priority over the held item. The strip disappears after 1.8 seconds without a fresh sample, including during longer requests. The microphone and command display work independently. During longer Luna stages the badge shows elapsed seconds.
+While Minecraft has focus, the overlay shows the local speech transcript and the outcome or reason a command stopped. The overlay keeps no transcript file. **Local** and **Luna** indicate who is handling the current stage. During longer Luna stages the badge shows elapsed seconds.
+
+Point at a nearby block and ask **what is that block?** The overlay shows the block name and distance next to the crosshair icon. A warning takes priority over the held item. The strip disappears after 1.8 seconds without a fresh sample, including during longer requests. The microphone and command display work independently.
 
 Guided travel can show an arrow and the horizontal distance to the selected block. The arrow points toward the goal even while the route takes a detour. For a house, the goal can be its wooden door. The Fabric mod can draw a temporary action panel, brackets around a target and a [dotted trail to upcoming waypoints](SURVIVAL.md#reading-the-markers).
 
 **What is that block?** checks the normal hit first, then looks for a visible solid block farther along the crosshair. **What am I looking at?** asks Luna to describe the wider scene and needs vision enabled. **What is ahead?** samples only the next three blocks along the center of your heading. A clear sample can miss gaps at the edges or moving creatures. **What is nearby?** reports up to four visible creatures within twelve blocks. Crowds may hide others.
 
-The mod supplies JSON over the existing private socket. InputX writes one owner-only snapshot to `.local/minecraft.json` at most five times a second as observations arrive. The file is replaced atomically and removed on disarm, opening inventory through InputX or normal exit. A crash can leave an old file. Check `sampledAtMs` before displaying it. The controller uses fresh socket replies directly.
+The mod supplies JSON over the existing private socket. InputX writes one owner-only snapshot to `.local/minecraft.json` at most five times a second as observations arrive. The file is replaced atomically and removed when you stop, lose game focus, open inventory through InputX or exit normally. A crash can leave an old file. Check `sampledAtMs` before displaying it. The controller uses fresh socket replies directly.
 
 | Snapshot field | Meaning |
 | --- | --- |
@@ -125,7 +126,7 @@ The mod supplies JSON over the existing private socket. InputX writes one owner-
 
 ## Privacy and tests
 
-InputX keeps home coordinates in `.local/homes/`, mining routes in `.local/mines/`, picture goals in `.local/goals/` and diamond search progress in `.local/diamonds/`. These local records are separate for each save and dimension and persist after disarming. The [Survival guide](SURVIVAL.md) explains how to use them.
+InputX keeps home coordinates in `.local/homes/`, mining routes in `.local/mines/`, picture goals in `.local/goals/` and diamond search progress in `.local/diamonds/`. These local records are separate for each save and dimension and persist after stopping. The [Survival guide](SURVIVAL.md) explains how to use them.
 
 Speech recognition and noise filtering run locally. Vosk listens for commands and immediate stops. Parakeet reads the whole utterance with an open vocabulary. Older installations without Parakeet can still use the previous local fallback. No microphone audio is uploaded or saved. `./play` enables `--vision`. Eligible navigation text can go to Luna Decisions. Unmatched typed requests and eligible game-related transcripts can go to Luna Responses as text only. The response schema limits plans to predefined actions. InputX never runs model-generated shell commands or raw controls. API calls can incur charges.
 
