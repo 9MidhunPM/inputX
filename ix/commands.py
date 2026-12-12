@@ -13,6 +13,7 @@ class Command:
 
 
 _HOUSE = r"(?:the|that|this|a) house"
+LIVESTOCK = ("cow", "pig", "sheep", "chicken")
 _APPROACH = (r"(?:(?:walk|go|move) (?:(?:up |over |all the way )?to|towards?|"
              r"(?:forward )?(?:until|till) (?:you|u) (?:reach|get to))|take me to|approach)")
 _STOPS = {"stop", "stop now", "stop walking", "stop moving", "stop jumping", "emergency stop",
@@ -48,6 +49,10 @@ _QUARRY = re.compile(
 
 
 def _survival(text: str) -> Command | None:
+    animal = re.fullmatch(rf"(?:(?P<walk>{_APPROACH})|look at|look towards?|turn towards?|face) "
+                          r"(?:(?:a|this|that|the) )?(?P<species>[a-z]+)", text)
+    if animal and animal["species"] in LIVESTOCK:
+        return Command("livestock", target=animal["species"], after="walk" if animal["walk"] else "look")
     harvest = re.fullmatch(
         r"(?:(?:collect|gather|harvest) (?:(?:some|more) )?wood(?: from (?:that|this|the|a) tree)?|"
         r"chop (?:down )?(?:that|this|the) tree)( with (?:that|this|the|my|a) axe)?", text)

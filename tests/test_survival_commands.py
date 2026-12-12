@@ -26,6 +26,9 @@ GOALS = {
     "collect more wood with that axe": Command("harvest", target="tree", after="axe"),
     "this is home remember this spot": Command("mark_home"),
     "take me back home": Command("home"),
+    **{f"{verb} that {species}": Command("livestock", target=species, after=action)
+       for species in ("cow", "pig", "sheep", "chicken")
+       for verb, action in (("walk to", "walk"), ("look at", "look"))},
 }
 
 
@@ -34,6 +37,21 @@ def words(text):
 
 
 class SurvivalCommands(unittest.TestCase):
+    def test_species_are_for_facing_or_walking_only(self):
+        for species in ("cow", "pig", "sheep", "chicken"):
+            self.assertEqual(parse("go to the " + species), Command("livestock", target=species, after="walk"))
+            self.assertEqual(parse("face this " + species), Command("livestock", target=species, after="look"))
+            with self.assertRaises(ValueError):
+                parse("kill that " + species)
+            self.assertFalse(accepted(words("kill that " + species)))
+            with self.assertRaises(ValueError):
+                split_plan(f"walk to that {species} then kill that animal")
+        for text in ("look at that animal", "walk to that animal", "walk to that horse", "look at that wolf",
+                     "look at that cow or pig", "attack that sheep", "find that cow"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                parse(text)
+            self.assertFalse(accepted(words(text)))
+
     def test_exact_goals_and_negations(self):
         for text, goal in GOALS.items():
             with self.subTest(text=text):
@@ -109,7 +127,8 @@ class SurvivalCommands(unittest.TestCase):
 
     def test_critical_words_must_be_clear(self):
         for text, index in (("kill that animal", 0), ("kill that animal", 1), ("kill that animal", 2),
-                            ("mine down", 0), ("collect twelve cobblestone", 1), ("place the crafting table", 0)):
+                            ("mine down", 0), ("collect twelve cobblestone", 1), ("place the crafting table", 0),
+                            ("walk to that cow", 0), ("look at that sheep", 3)):
             data = words(text)
             data["result"][index]["conf"] = .88
             self.assertFalse(accepted(data))
@@ -118,7 +137,8 @@ class SurvivalCommands(unittest.TestCase):
     def test_synthetic_survival_speech(self):
         negatives = ("do not mine down", "mind down", "my down", "don't kill that animal", "keep that animal", "kill an animal",
                      "heal that animal", "kill that animal then jump", "don't place the crafting table",
-                     "collect seventeen cobblestone", "don't take me home")
+                     "collect seventeen cobblestone", "don't take me home", "look at that animal",
+                     "walk to that animal", "kill that cow", "don't walk to that cow", "don't look at that sheep")
         with closing(Decoder()) as decoder:
             for text in (*GOALS, *negatives):
                 with self.subTest(text=text):

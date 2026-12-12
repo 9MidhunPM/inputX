@@ -12,7 +12,7 @@ import threading
 import urllib.request
 import zipfile
 
-from .commands import NUMBERS, NUMBER_WORDS, STATUS_QUESTIONS, parse, request_text
+from .commands import LIVESTOCK, NUMBERS, NUMBER_WORDS, STATUS_QUESTIONS, parse, request_text
 from .desktop import Fault
 from .profile import ROOT
 
@@ -90,6 +90,7 @@ def _angles():
 
 ANGLES = frozenset(_angles())
 SURVIVAL_PHRASES = [
+    *[f"{verb} that {species}" for species in LIVESTOCK for verb in ("walk to", "look at")],
     "collect some wood from that tree", "collect wood from that tree", "collect more wood",
     "collect some wood", "collect more wood with that axe", "collect wood with the axe",
     "chop down that tree", "chop that tree", "harvest wood from that tree",
@@ -172,7 +173,10 @@ REJECT = ["do not", "do not jump", "do not walk forward", "don't", "don't walk",
           "please kill that animal", "kill that animal now",
           "kill that animal and", "please never kill that animal", "you should not kill that animal",
           "do not kill that animal now",
-          "don't mine down", "do not mine down", "mine straight down", "mind down", "my down", "mind down here",
+          "walk to that animal", "face that animal", "walk to that horse",
+          *[f"kill that {species}" for species in LIVESTOCK],
+          "don't mine down", "do not mine down", "mine straight down",
+          "mind down", "my down", "mind down here", "mind down now",
           "don't collect wood", "don't chop that tree", "don't place the crafting table",
           "do not go home", "don't take me back home", "don't remember this spot",
           "collect zero cobblestone", "collect seventeen cobblestone", "collect twenty cobblestone",
@@ -185,7 +189,8 @@ ANGLE_EXAMPLES = [
       for direction in ("turn left", "turn right", "look up", "look down")
       for number in ("ten", "fifteen", "forty five", "sixty", "by thirty")],
     *[f"turn {number} degrees to the {side}" for side in ("left", "right")
-      for number in ("ten", "thirty", "forty five", "sixty", "ninety")],
+      for number in ("ten", "fifteen", "twenty", "twenty five", "thirty", "forty five",
+                     "fifty", "sixty", "seventy five", "ninety")],
     "turn twenty degrees right", "one degree",
     *[f"{word} degrees" for word,n in NUMBER_WORDS.items() if 1 < n <= 90],
 ]
@@ -194,6 +199,7 @@ ANGLE_EXAMPLES = [
 CONNECTORS = [
     "tree then pick up", "wood then craft", "table then place it", "then open it",
     "mine down then collect", "cobblestone then get back to the surface", "pick it up",
+    "surface then craft", "axe then take me back home",
     "pick up all the logs", "the wood from that tree", "collect the wood", "walk to that tree",
     "walk to that tree then look up", "walk to that tree then collect wood",
     "walk to that tree then turn around", "sticks and then a pickaxe", "and then a pickaxe",
@@ -287,7 +293,7 @@ def accepted(result):
         except ValueError:
             from .plans import accepted_sequence
             return accepted_sequence(result)
-        if extra.action not in {"harvest", "pickup", "place_table", "open_table", "close_table",
+        if extra.action not in {"livestock", "harvest", "pickup", "place_table", "open_table", "close_table",
                                 "tools", "mine", "quarry", "surface", "mark_home", "home"}:
             return ""
     for number, word in enumerate(NUMBERS, 1):
@@ -303,7 +309,7 @@ def accepted(result):
     significant = [w["conf"] for w in words if w["word"] not in optional]
     # Changing a block needs a clear verb and object. Sound-alikes such as
     # "play" and "place" can score well on the rest of the phrase.
-    if action in {"break", "place", "place_table", "mine", "quarry", "harvest"} and min(significant) < .90:
+    if action in {"break", "place", "place_table", "mine", "quarry", "harvest", "livestock"} and min(significant) < .90:
         return ""
     if min(significant) < .60 or sum(significant)/len(significant) < .83:
         return ""
@@ -355,7 +361,9 @@ class Decoder:
         try:
             result = json.loads(self.lib.vosk_recognizer_final_result(self.rec))
             decoded = result.get("text", "")
-            self.veto = _veto(decoded) or bool({"then", "and", "kill", "animal"} & set(decoded.split()))
+            # A rejected horse request must not turn into a house approach
+            # on the unrestricted second pass.
+            self.veto = _veto(decoded) or bool({"then", "and", "kill", "animal", "horse"} & set(decoded.split()))
             exact = accepted(result)
             self.hint = "" if exact else navigation_hint(result)
             return exact

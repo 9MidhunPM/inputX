@@ -87,7 +87,7 @@ class Plans(unittest.TestCase):
             next(w for w in value["result"] if w["word"] == weak)["conf"] = .89
             self.assertFalse(accepted_sequence(value))
 
-    def test_speech_requires_the_whole_block_changing_step_to_be_clear(self):
+    def test_speech_preserves_single_action_thresholds_inside_a_plan(self):
         from ix.speech import accepted
         for phrase, weak in (
             ("collect twelve cobblestone", "twelve"),
@@ -97,6 +97,8 @@ class Plans(unittest.TestCase):
             ("collect more wood with that axe", "axe"),
             ("chop down that tree", "tree"),
             ("place the crafting table", "table"),
+            ("walk to that cow", "walk"),
+            ("look at that pig", "pig"),
         ):
             for text in (phrase, f"turn left then {phrase} and then turn right"):
                 with self.subTest(text=text, weak=weak):
@@ -123,3 +125,25 @@ class Plans(unittest.TestCase):
         for text in ("jump and and place a crafting table", "craft sticks and and mine down",
                      "place the crafting table then do not make some sticks and and a pickaxe"):
             self.assertEqual(accepted_sequence(speech(text)), "")
+
+    def test_spoken_house_and_horse_are_distinct(self):
+        from ix.speech import Decoder, installed
+        from tests.voice_fixture import ROOT, synthesize
+        if not installed() or not ROOT.exists():
+            self.skipTest("Optional local speech fixtures unavailable")
+        decoder = Decoder()
+        self.addCleanup(decoder.close)
+        for text in ("walk to that house", "walk to that horse", "walk until you reach that horse"):
+            with self.subTest(text=text):
+                audio = synthesize(text, speed=145)
+                decoder.start()
+                for i in range(0, len(audio), 640):
+                    if decoder.feed(audio[i:i+640]):
+                        break
+                result = decoder.finish()
+                if text.endswith("horse"):
+                    self.assertFalse(result)
+                    self.assertFalse(decoder.hint)
+                    self.assertTrue(decoder.veto)
+                else:
+                    self.assertEqual(parse(result), parse(text))

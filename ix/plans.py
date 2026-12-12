@@ -1,7 +1,7 @@
 """Validate a whole instruction before any of its steps can run."""
 import re
 
-from .commands import Command, parse, request_text
+from .commands import Command, LIVESTOCK, parse, request_text
 
 
 _JOIN = re.compile(r"\b(?:and then|then|and)\b")
@@ -148,7 +148,7 @@ def accepted_sequence(result: dict) -> str:
     # A quiet noun or connector must not be hidden by a long high-scoring
     # sentence. The short articles and prepositions carry less information.
     scores = []
-    changes_blocks = False
+    strict, weakest = False, 1.
     for word in result["result"]:
         token, score = word["word"], word["conf"]
         if token in {"a", "the", "that", "to", "at"}:
@@ -158,16 +158,18 @@ def accepted_sequence(result: dict) -> str:
         # Vosk often divides confidence between "then" and "and", which
         # have the same meaning here. Keep action and target scores strict.
         if token in {"then", "and"}:
-            changes_blocks = False
-            minimum = .70
+            if score < .70:
+                return ""
+            strict, weakest = False, 1.
         else:
-            # Keep the single-command threshold for quantities, directions
-            # and targets as well as the verb, up to the next connector.
-            if token in {"break", "place", "mine", "dig", "harvest", "chop", "collect", "gather"}:
-                changes_blocks = True
-            minimum = .90 if changes_blocks or token == "block" else .85
-        if score < minimum:
-            return ""
+            # A species can be the last word. Check the preceding verb and
+            # the entire clause against the same threshold as a single action.
+            weakest = min(weakest, score)
+            if token in LIVESTOCK or token in {
+                    "break", "place", "block", "mine", "dig", "harvest", "chop", "collect", "gather"}:
+                strict = True
+            if weakest < (.90 if strict else .85):
+                return ""
         scores.append(score)
     if not scores or sum(scores) / len(scores) < .90:
         return ""

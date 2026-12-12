@@ -83,10 +83,12 @@ class Bridge:
         self.has_signals = False
         self.supports_routes = False
         self.supports_survival = False
+        self.supports_livestock = False
 
     def _record(self, view):
         self.supports_routes = view.get("terrainVersion") == 1
         self.supports_survival = view.get("survivalVersion") == 1
+        self.supports_livestock = view.get("livestockVersion") == 1
         if "signals" in view:
             view["signals"] = decode(view)
             if self.supports_survival:
@@ -111,7 +113,7 @@ class Bridge:
 
     def read(self, kind="state"):
         if kind not in {"state", "near", "trees", "plot", "block", "landmarks", "terrain", "ground",
-                        "tables", "drops", "quarry", "animal", "table"}:
+                        "tables", "drops", "quarry", "animal", "livestock", "table"}:
             raise Fault("Unknown observation")
         self.session.check()
         view = self.connection.request(kind)
