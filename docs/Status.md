@@ -12,6 +12,9 @@
 | Face 26cd750 | `& .\artifacts\look\win-x64\InputX.App.exe` | 171 offline passes. Measured synthetic shifts at different simulated sensitivities. DLL `777603267E041DEC4F6E1A1D73DF5B689B7A5C013F1D64698684080AFDAF571D`. | Actual camera response untested. |
 | Approach 5e92f77 | `& .\artifacts\approach\win-x64\InputX.App.exe` | Release build, 177 passes, one opt-in skipped. DLL `11033F2A4DED38520BF2E5D6BA68846C11474DD9CF9834A0FD69F8E8444228F8`. | Java approach, correction and near-stop trials pending. |
 | Follow-up 6ba2356 | `& .\artifacts\interactions\win-x64\InputX.App.exe` | Release build, 214 passed, two opt-ins skipped. Opened disarmed with the five reviewed bindings and AI sharing off. DLL `FC2EB2B25329726C577FC9A4A3A294F50A635995D00B29B3C1D95053E42388C1`. | Pending a player-selected, armed trial. |
+| Private ZIP 8a385f5 | `& .\artifacts\play\win-x64\InputX.App.exe` | Clean export, locked restore, no warnings or errors, 221 offline passes. SHA-256 for the application DLL `47D9967223C15316C4589109AB339AE91D1F86AD59D0F9F0F713CEEEAC9C2ADB`. | No game or clean-account result for this package. |
+
+**Package check at 06:41 UTC.** Exported just build inputs from Git, restored eight projects using the local package cache and ran `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\Publish.ps1 -Name play`. The process setting applied to that invocation only. Core 139, AI 47, Windows 35. Device and paid checks excluded. Extracted the ZIP and matched all 411 files to the manifest. ZIP SHA-256 `96310A3CC12FC9CFCD3AFF9A3915964A70296A3EE5A06558566F773CE207564D`. The archive and hash stay under ignored `artifacts/play`. A clean source export uses the same Windows user account.
 
 **Local measurements on 12 December 2026.** Six generated perspective trials passed after refining the last camera correction and adapting pulse duration to measured growth. Earlier trials stopped short due to drift and an exhausted check budget. These trials used an artificial planner and no native dispatch. Tests also covered one requested interaction, upward look or step through a clear entrance, missing bindings, an obstructed entrance and uncertain readiness.
 
@@ -31,9 +34,9 @@ Use `--access` for the existing rail setup or `--practice` for isolated recordin
 | M1 teaching | Manual editor built | 29 Core tests pass. TeachingTests cover simulated remapping, revoked trust, rehearsal and cross-profile role order. Physical interaction and saved preference restart checks pending. |
 | M2 Windows | Operator smoke passed | First slice 6b5da15 passed 29 Core and 14 Windows tests with no real sends. Operator confirmed the ten-touch receiver trial and Stop on 2026-12-12. Full device checks remain open. |
 | M3 Luna | Live discovery and board smoke passed | 25 offline adapter tests and five projection, frame and masking checks. Two separately approved live requests on the primary target. Hint, remap and full discovery matrix remain open. |
-| M4 alternative inputs | Pending | Switch, speech, silent path and memory |
-| M5 point and step | Pending | Calibration, tracking loss and safe halt |
-| M6 publishing | Pending | SHA-256, clean account and notices |
+| M4 alternative inputs | Partial | Local speech, scanning, point selection and memory implemented. Device paths unverified. Further work deferred for gameplay. |
+| M5 point and step | Partial | Local tracking and command-bar feedback tests passed. Individual guided steps on the rail and actual calibration still open. |
+| M6 publishing | Private ZIP | Includes hashes and notices. Clean-account and cross-target checks pending. |
 
 ## Run record to copy for each build
 
@@ -69,14 +72,28 @@ Update each row independently. Supply an observation, test name, build hash or r
 
 | ID | Capability | Target | Status | Evidence |
 |---|---|---|---|---|
-| F01 | Natural-language game control | M4 | Untested | Pending |
+| F01 | Natural-language game control | M4 | Offline checks | CommandTests, PlayVisionTests and PerspectiveTests. Live gameplay unverified. |
 | F02 | Automatic keybinding discovery | M3 | Live smoke | 7/7 visible pairs on one reviewed crop. Remap still needed. |
 | F03 | AI-generated touchscreen controls | M3 | Live smoke | 5/5 approved IDs and expected roles in the preview. Reordering and explicit local save observed. |
-| F04 | Touch an object to interact | M4–5 | Untested | Pending |
-| F05 | Context-aware suggestions | M3–4 | Untested | Pending |
-| F06 | Picture-based communication | M1, M4 | Untested | Pending |
-| F07 | Cognitive assistance | M1, M3 | Untested | Pending |
-| F08 | Session memory | M4 | Untested | Pending |
-| F09 | Progressive learning support | M4 | Untested | Pending |
+| F04 | Touch an object to interact | M4–5 | Partial | Point preview and tracking tests. Direct interaction outcome unverified. |
+| F05 | Context-aware suggestions | M3–4 | Offline checks | ID validation and confirmation tests. No live suggestion trial. |
+| F06 | Picture-based communication | M1, M4 | Partial | Board and scan tests. End-to-end silent trial open. |
+| F07 | Cognitive assistance | M1, M3 | Partial | Local goal and one-clue workflow. Live hint trial open. |
+| F08 | Session memory | M4 | Offline checks | MemoryTests. Actual resume after relaunch unverified. |
+| F09 | Progressive learning support | M4 | Partial | User-controlled reminder levels. User study unrun. |
 | F10 | Cross-game compatibility | M2, M6 | Untested | Pending |
-| F11 | Open-source architecture | M0, M6 | Untested | Pending |
+| F11 | Open-source architecture | M0, M6 | Partial | Verify.ps1 checks dependency boundaries. Private project, no owner licence decision. |
+
+### Original requirement coverage
+
+| IDs | Evidence and gaps |
+|---|---|
+| U01, U02 | Default is now disarmed Play. Offline recording is available via `--practice`. Target selection and Stop registration are separate from arming. |
+| U03, U04, U05, U06 | One approved extraction, manual entries, reviewed board and local save observed. Import tests passed. First physical game action failed. |
+| U07, U08, U09 | Panel and mode checks plus operator Lab smoke. Multi-touch, DPI matrix and loaded releases remain open. |
+| U10, U14, U24 | Goal, hints, reminders and opt-in notes implemented. Resume and learning trials pending. |
+| U11, U12, U13, U22, U23 | Point, speech, scan and picture paths have partial offline coverage. End-to-end device trials pending. |
+| U15, U16, U17 | Automated revocation, ownership, focus, lock, stop, validation and budget checks. Gameplay uses a bounded set of requests per command. Physical interruption matrix open. |
+| U18 | Generated-scene calibration and motion tests in Play. Manual rail calibration pending. |
+| U19 | Limited result messages and opt-in manual receiver report. Full diagnostics deferred. |
+| U20, U21, U25 | First reviewed layout and clean build observed. Withheld window, rebinding, fresh account and licence decision pending. |
