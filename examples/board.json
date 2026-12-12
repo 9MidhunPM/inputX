@@ -1,0 +1,12 @@
+{
+  "tiles": [
+    {
+      "action_id": "a_b6w2",
+      "slot": "interact"
+    },
+    {
+      "action_id": "a_m2n8",
+      "slot": "right"
+    }
+  ]
+}

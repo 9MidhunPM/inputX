@@ -1,0 +1,45 @@
+{
+  "type": "object",
+  "properties": {
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "binding_text": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "visible",
+              "ambiguous",
+              "unsupported"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "binding_text",
+          "evidence",
+          "status"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "page_note": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "rows",
+    "page_note"
+  ],
+  "additionalProperties": false
+}

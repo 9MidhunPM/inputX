@@ -1,0 +1,30 @@
+{
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "suggest",
+        "hint",
+        "clarify",
+        "unsupported"
+      ]
+    },
+    "action_id": {
+      "type": "string"
+    },
+    "message": {
+      "type": "string"
+    },
+    "evidence": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "kind",
+    "action_id",
+    "message",
+    "evidence"
+  ],
+  "additionalProperties": false
+}

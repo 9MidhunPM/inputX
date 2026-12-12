@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>Input Lab · Offline control test</title>
+<style>
+:root{font:16px/1.45 "Segoe UI",system-ui,sans-serif;color:#103b38;background:#f3f2ea;--ink:#103b38;--muted:#45625e;--rule:#d1dcd5;--mint:#b8efda;--coral:#ff6a49;--mono:Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}
+body,h1,h2,p,ol,dl,dd,figure{margin:0}
+body{min-height:100vh;padding:clamp(16px,3.2vh,42px) clamp(16px,3vw,64px) 18px}
+main{max-width:1320px;margin:auto}
+button,input{font:inherit;color:inherit;touch-action:manipulation;min-width:0}
+button{font-weight:650;display:inline-flex;align-items:center;justify-content:center;gap:7px;background:#fefdf9;border:1px solid #abc1b7;border-radius:10px;min-height:44px;padding:7px 14px;cursor:pointer;white-space:nowrap}
+button:hover{background:#e6f6ee}button:active{transform:translateY(1px)}
+:focus-visible{outline:3px solid #076ad3;outline-offset:3px}
+svg{height:1.19em;width:1.19em;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.symbols{position:absolute;width:0;height:0;overflow:hidden}
+header,.title,.settings,.row,.toolbar,.panel-head,.controls,.tag,.key-row,.location,footer,.reading,.warning,.legend{display:flex;align-items:center}
+header,.toolbar,.panel-head,.key-row,.location,footer,.reading{justify-content:space-between}
+header,.toolbar{gap:12px;flex-wrap:wrap}
+.title{gap:14px}
+.mark{width:51px;height:51px;color:var(--mint);padding:10px;border-radius:14px;background:var(--ink);stroke-width:2}
+h1{font-size:clamp(1.6rem,2.3vw,2.2rem);letter-spacing:-.055em;line-height:1.08;font-weight:760}
+.sub{font-size:.86rem;color:var(--muted);margin-top:3px}
+.settings,.controls{gap:9px;flex-wrap:wrap}
+.settings label,.eyebrow{font-weight:700;letter-spacing:.09em;text-transform:uppercase;font-size:.74rem;color:var(--muted)}
+.settings input{font:700 1.03rem var(--mono);font-variant-numeric:tabular-nums;width:94px;text-align:center;border:1px solid #abc1b7;border-radius:10px;background:white;min-height:44px}
+.primary{background:var(--ink);border-color:var(--ink);color:white}
+.primary:hover{background:#26544f}
+.toolbar{padding:clamp(14px,2.9vh,30px) 0 15px}
+.toolbar p{max-width:650px;font-size:clamp(.92rem,1.26vw,1.04rem)}
+.toolbar button{background:transparent;border:0;padding:5px 8px;font-size:.9rem}
+.toolbar button:hover{background:#dfebe2}
+.grid{display:grid;grid-template-columns:minmax(0,1.48fr) minmax(0,.98fr) minmax(0,1.07fr);grid-template-areas:"board map event";gap:clamp(10px,1.3vw,20px)}
+.grid.swap{grid-template-columns:minmax(0,.98fr) minmax(0,1.48fr) minmax(0,1.07fr);grid-template-areas:"map board event"}
+.panel{border:1px solid var(--rule);border-radius:20px;background:#fffefb;padding:clamp(14px,1.65vw,26px);display:flex;flex-direction:column;min-width:0;min-height:clamp(468px,calc(100svh - 242px),620px);box-shadow:0 4px 12px #14342f05}
+.panel-head{gap:6px;min-height:36px}
+h2{font-size:clamp(1.04rem,1.4vw,1.24rem);letter-spacing:-.035em;line-height:1.15}
+.tag{gap:7px;color:#195049;background:#e1f6eb;border-radius:22px;padding:6px 11px;font-size:.78rem;font-weight:700;white-space:nowrap}
+.tag:before{content:"";background:#107e5b;width:8px;height:8px;border-radius:50%}
+.tag.idle{background:#ffe7d9;color:#903f20}.tag.idle:before{background:#c94122}
+.board{grid-area:board;background:var(--ink);color:#fffefb;border-color:var(--ink)}
+.board .eyebrow{color:var(--mint)}.board .panel-head{margin-bottom:6px}
+#steps{font:600 .92rem var(--mono);color:#d0eee3}
+.stage{flex:1;display:grid;place-items:center;min-height:272px;container-type:size;margin:2px 0 14px}
+#board{width:min(100cqw,100cqh);aspect-ratio:1;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));grid-template-rows:repeat(5,minmax(0,1fr));gap:clamp(4px,.55vw,8px)}
+.cell{border-radius:15%;background:#224b47;border:1px solid #38605c;display:grid;place-items:center;position:relative}
+.cell:before{content:"";position:absolute;width:5px;height:5px;border-radius:50%;background:#72958c}
+.cell.player{background:var(--mint);border:1px solid var(--mint);color:var(--ink)}
+.cell.goal{background:var(--coral);border:1px solid #ff9076;color:#132f2f}
+.cell.goal.player{background:var(--mint);border:4px solid var(--coral)}
+.cell.player:before,.cell.goal:before{display:none}
+.cell svg{width:59%;height:59%;stroke-width:2.4}
+.location{gap:6px;font-size:.94rem;flex-wrap:wrap;margin-bottom:15px}
+.legend{gap:6px}.legend strong{font-family:var(--mono);font-size:1rem}
+.legend svg{color:var(--mint)}.legend:nth-child(2) svg{color:var(--coral)}
+#restart{background:transparent;border-color:#64928b;color:#f8fff9;width:100%;font-size:.9rem}
+#restart:hover{background:#25534e}
+.map{grid-area:map}
+#seed-label{font:.85rem var(--mono);color:var(--muted)}
+#bindings{padding:0;display:grid;grid-template-rows:repeat(6,1fr);flex:1;margin:10px 0 0}
+.key-row{border-top:1px solid var(--rule);gap:4px;padding:6px 0;min-height:54px}
+.key-row span{display:inline-flex;align-items:center;gap:10px;font-size:clamp(.96rem,1.39vw,1.13rem);font-weight:650}
+.key-row svg{color:#276e61}
+kbd{font:700 1.3rem var(--mono);display:inline-grid;place-items:center;border-radius:9px;min-width:43px;height:39px;border:1px solid #a5c0b8;border-bottom-width:3px;background:#eff5f1;color:#133c38}
+.key-row.down kbd{color:white;background:var(--ink);border-color:var(--ink)}
+.empty{flex:1;display:grid;align-content:center;text-align:center;place-items:center;gap:12px;color:var(--muted)}
+.empty svg{width:42px;height:42px}
+.event{grid-area:event}
+.last{padding:14px 15px 11px;border-radius:12px;background:#e3f5ed;margin:12px 0 10px}
+#last{display:block;font-weight:750;font-size:clamp(1rem,1.5vw,1.25rem);letter-spacing:-.025em;overflow-wrap:anywhere}
+#status{font-size:.86rem;color:#2b5a50;display:block;line-height:1.25;min-height:1.35em;margin-top:2px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);margin-bottom:8px}
+.stats div{padding:5px 0;text-align:center}
+.stats div+div{border-left:1px solid var(--rule)}
+.stats dt{font-size:.82rem;color:var(--muted);font-weight:550}
+.stats dd{font-size:1.45rem;font-weight:720;font-variant-numeric:tabular-nums}
+.readings{margin-bottom:14px;flex:1;display:grid;grid-template-rows:repeat(5,1fr)}
+.reading{border-top:1px solid var(--rule);min-height:31px;gap:6px;font-size:.88rem}
+.reading dd{font:700 .98rem var(--mono);overflow-wrap:anywhere;max-width:46%;text-align:right}
+.alert{color:#b62f10}
+#clear{font-size:.92rem;width:100%}
+footer{margin-top:15px;font-size:.82rem;color:var(--muted);gap:10px 24px;flex-wrap:wrap}
+footer strong{color:var(--ink)}
+details{margin-top:12px;color:var(--muted);font-size:.88rem}summary{cursor:pointer;width:max-content;font-weight:600}details p{max-width:80ch;margin:9px 0}
+[hidden]{display:none!important}
+@media(max-width:1050px){.toolbar p{max-width:52%}.panel{padding:14px}.grid,.grid.swap{gap:10px}.key-row span{gap:6px}.panel-head .tag{font-size:.72rem;padding:4px 7px}}
+@media(max-height:800px) and (min-width:861px){body{padding-top:14px}.toolbar{padding:7px 0}.panel{padding:14px 17px;min-height:clamp(418px,calc(100svh - 209px),575px)}.key-row{padding:4px 0;min-height:46px}.last{margin:7px 0;padding:10px}.stats div{padding:1px 0}.reading{min-height:27px}.location{margin-bottom:10px}.stage{margin-bottom:8px;min-height:240px}.readings{margin-bottom:10px}footer,details{margin-top:9px}}
+@media(max-width:860px){.grid,.grid.swap{grid-template-columns:1.4fr 1fr;grid-template-areas:"board map" "event event"}.grid.swap{grid-template-columns:1fr 1.4fr;grid-template-areas:"map board" "event event"}.event{min-height:0}.toolbar p{max-width:none}.panel{min-height:auto}.stage{min-height:295px}header{gap:16px}body{padding:15px}.toolbar{padding:16px 0 10px}}
+@media(max-width:560px){.grid,.grid.swap{grid-template-columns:1fr;grid-template-areas:"board" "map" "event"}.grid.swap{grid-template-areas:"map" "board" "event"}.settings{gap:6px}.settings button{padding:7px 9px}.settings input{width:80px}.stage{min-height:min(78vw,330px)}.toolbar button{font-size:.82rem;padding:5px}.controls{gap:4px}.key-row{padding:6px}.empty{min-height:160px}}
+@media(forced-colors:active){.cell,.board,.panel{border:1px solid CanvasText}.cell.player,.cell.goal{border:3px solid Highlight}}
+</style>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+ <symbol id="i-logo" viewBox="0 0 24 24"><path d="M2 9V3h6M16 3h6v6M22 15v6h-6M8 21H2v-6"/><path d="M12 6l6 6-6 6-6-6z" fill="#ff7255" stroke="none"/></symbol>
+ <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3 6h2c6 0 7 12 13 12h3m-3-3 3 3-3 3M3 18h2c2 0 3-1 4-3m6-7 2-2h4m-3-3 3 3-3 3"/></symbol>
+ <symbol id="i-switch" viewBox="0 0 24 24"><path d="M2 7h19l-4-4M22 17H3l4 4"/></symbol>
+ <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+ <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 21V3m-7 7 7-7 7 7"/></symbol>
+ <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v18m-7-7 7 7 7-7"/></symbol>
+ <symbol id="i-left" viewBox="0 0 24 24"><path d="M21 12H3m7-7-7 7 7 7"/></symbol>
+ <symbol id="i-right" viewBox="0 0 24 24"><path d="M3 12h18m-7-7 7 7-7 7"/></symbol>
+ <symbol id="i-use" viewBox="0 0 24 24"><path d="M5 12l5 5L20 6"/></symbol>
+ <symbol id="i-undo" viewBox="0 0 24 24"><path d="M3 9h11a7 7 0 0 1 7 7v2M8 4 3 9l5 5"/></symbol>
+ <symbol id="i-goal" viewBox="0 0 24 24"><path d="M12 2l9 10-9 10L3 12Z"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></symbol>
+ <symbol id="i-player" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></symbol>
+</svg>
+<main>
+<header>
+ <div class="title">
+  <svg class="mark" aria-hidden="true"><use href="#i-logo"/></svg>
+  <div><h1>Input Lab</h1><p class="sub">Offline test target for InputX</p></div>
+ </div>
+ <div class="settings">
+  <label for="seed">Seed</label>
+  <input id="seed" inputmode="numeric" type="text" pattern="[0-9]{1,6}" required maxlength="6" value="2400" aria-label="Seed from 0 to 999999">
+  <button id="load">Load</button>
+  <button id="shuffle" class="primary"><svg aria-hidden="true"><use href="#i-shuffle"/></svg>Shuffle</button>
+ </div>
+</header>
+<section class="toolbar">
+ <p id="task">Move the circle to the diamond. Press <strong id="use-name">Use</strong> to light the beacon.</p>
+ <div class="controls">
+  <button id="swap"><svg aria-hidden="true"><use href="#i-switch"/></svg>Switch layout</button>
+  <button id="hide" aria-controls="bindings" aria-expanded="true"><svg aria-hidden="true"><use href="#i-eye"/></svg><span id="toggle">Hide controls</span></button>
+ </div>
+</section>
+<div class="grid" id="grid">
+ <section class="panel board" aria-label="Keyboard test">
+  <div class="panel-head"><h2 id="board-title">Reach the beacon</h2><span id="steps">0 moves</span></div>
+  <div class="stage"><div id="board" role="img" aria-label="Test grid"></div></div>
+  <div class="location">
+   <span class="legend"><svg aria-hidden="true"><use href="#i-player"/></svg>You <strong id="pos"></strong></span>
+   <span class="legend"><svg aria-hidden="true"><use href="#i-goal"/></svg>Beacon <strong id="dest"></strong></span>
+  </div>
+  <button id="restart"><svg aria-hidden="true"><use href="#i-undo"/></svg>Restart run</button>
+ </section>
+ <section class="panel map">
+  <div class="panel-head"><h2>Controls</h2><span id="seed-label"></span></div>
+  <ol id="bindings"></ol>
+  <div class="empty" id="empty" hidden><svg aria-hidden="true"><use href="#i-eye"/></svg>Controls hidden<br>Bindings still active</div>
+ </section>
+ <section class="panel event" aria-label="Event monitor">
+  <div class="panel-head"><h2>Event monitor</h2><span class="tag" id="focus">Focused</span></div>
+  <div class="last" role="status" aria-live="polite" aria-atomic="true"><strong id="last">Waiting for input</strong><span id="status">Press a mapped key</span></div>
+  <dl class="stats">
+   <div><dt>Downs</dt><dd id="downs">0</dd></div>
+   <div><dt>Ups</dt><dd id="ups">0</dd></div>
+   <div><dt>Repeats</dt><dd id="repeats">0</dd></div>
+  </dl>
+  <dl class="readings">
+   <div class="reading"><dt>Held now</dt><dd id="held">None</dd></div>
+   <div class="reading"><dt>Held at last blur</dt><dd id="lost">None</dd></div>
+   <div class="reading"><dt>Touch downs</dt><dd id="touch">0</dd></div>
+   <div class="reading"><dt>Mouse downs</dt><dd id="mouse">0</dd></div>
+   <div class="reading"><dt>Pen downs</dt><dd id="pen">0</dd></div>
+  </dl>
+  <button id="clear">Clear counters</button>
+ </section>
+</div>
+<footer>
+ <span><strong>Single tap target</strong> &nbsp; 1 down · 1 up · 0 repeats · 0 pointer downs</span>
+ <span>Keyboard only on the board. Start each test with clear counters.</span>
+</footer>
+<details>
+ <summary>How to run a test</summary>
+ <p>Use a dedicated browser window. This page has no connection to InputX. It only displays the events it receives. Do not give InputX access to page internals.</p>
+ <p>Shuffle the controls, verify the new bindings in InputX, then clear counters. Use the overlay to reach the beacon and activate it. Buttons and taps on this page also register pointer downs. An intercepted overlay tap should leave those counts at zero.</p>
+ <p>Each new letter press produces at most one action. Holding a key may generate repeats, which are counted and ignored. Only unmodified A–Z presses outside the seed field are monitored. The lab forgets held keys on focus loss and records the last set. It cannot verify release outside this window.</p>
+ <p>Restart run recenters the circle. Clear counters leaves the board alone. Switch layout swaps the board and controls without rebinding. Load reproduces the original layout, goal and keys for a seed. Shuffle changes all six bindings, the labels, board layout and beacon.</p>
+</details>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const labels = [
+ ['Move up','Move down','Move left','Move right','Use','Undo'],
+ ['North','South','West','East','Activate','Rewind'],
+ ['Up','Down','Left','Right','Interact','Step back']
+];
+const icons=['up','down','left','right','use','undo'];
+const shifts=[[0,-1],[0,1],[-1,0],[1,0]];
+const position = point => 'ABCDE'[point[0]] + (point[1]+1);
+const equal = (a,b) => a[0]===b[0] && a[1]===b[1];
+const icon = name => '<svg aria-hidden="true"><use href="#i-'+name+'"/></svg>';
+const cells = Array.from({length:25}, () => $('board').appendChild(document.createElement('div')));
+let config, pos, active, moves, counts, historyStack, held = new Set(), lastBlur = [];
+function generate(seed){
+ let state=seed>>>0;
+ const random = () => (state=(Math.imul(1664525,state)+1013904223)>>>0)/4294967296;
+ function mix(array){
+  for(let i=array.length-1;i>0;i--){
+   const j=Math.floor(random()*(i+1));
+   [array[i],array[j]]=[array[j],array[i]];
+  }
+  return array;
+ }
+ const keys = mix(Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ')).slice(0,6);
+ const order = mix([0,1,2,3,4,5]);
+ let goal;
+ do { goal=[Math.floor(random()*5),Math.floor(random()*5)]; }
+ while(Math.abs(goal[0]-2)+Math.abs(goal[1]-2)<2);
+ return {seed,keys,order,goal,labels:labels[seed%3],swap:!!(seed%2)};
+}
+function shuffle(){
+ for(let n=0;n<10000;n++){
+  const next=generate(Math.floor(Math.random()*1000000));
+  if(next.labels!==config.labels && next.swap!==$('grid').classList.contains('swap') &&
+     !equal(next.goal,config.goal) && next.keys.every((k,i)=>k!==config.keys[i]) &&
+     next.order.join()!==config.order.join()) { load(next); return; }
+ }
+ inform('Shuffle unavailable','Try another seed');
+}
+function inform(title,detail){
+ $('last').textContent=title;
+ $('status').textContent=detail;
+}
+function renderBoard(){
+ for(let i=0;i<cells.length;i++){
+  const at=[i%5,Math.floor(i/5)];
+  const player=equal(pos,at), target=equal(config.goal,at);
+  cells[i].className='cell'+(player?' player':'')+(target?' goal':'');
+  cells[i].innerHTML=target?icon(active?'use':'goal'):player?icon('player'):'';
+ }
+ $('pos').textContent=position(pos);
+ $('dest').textContent=position(config.goal);
+ $('steps').textContent=moves+(moves===1?' move':' moves');
+ $('board-title').textContent=active?'Beacon lit':equal(pos,config.goal)?'Press '+config.labels[4]:'Reach the beacon';
+ $('board').setAttribute('aria-label','Five by five grid. Player '+position(pos)+'. Beacon '+position(config.goal)+'. '+$('board-title').textContent+'.');
+}
+function renderMetrics(){
+ for(const [name,value] of Object.entries(counts)){
+  $(name).textContent=value;
+  $(name).classList.toggle('alert',value>0 && ['mouse','touch','pen'].includes(name));
+ }
+ $('held').textContent=Array.from(held).join(' ')||'None';
+ $('lost').textContent=lastBlur.join(' ')||'None';
+ $('lost').classList.toggle('alert',lastBlur.length>0);
+ for(const row of $('bindings').children) row.classList.toggle('down',held.has(row.lastElementChild.textContent));
+}
+function clear(){
+ counts={downs:0,ups:0,repeats:0,touch:0,mouse:0,pen:0};
+ lastBlur=[];
+ inform('Waiting for input',held.size?'Release held keys':'Press a mapped key');
+ renderMetrics();
+}
+function restart(){
+ pos=[2,2]; moves=0; active=false; historyStack=[];
+ renderBoard(); clear();
+}
+function setVisible(show){
+ $('bindings').hidden=!show; $('empty').hidden=show;
+ $('toggle').textContent=show?'Hide controls':'Show controls';
+ $('hide').setAttribute('aria-expanded',String(show));
+}
+function load(next){
+ config=next;
+ $('grid').classList.toggle('swap',next.swap);
+ $('seed').value=next.seed;
+ $('seed-label').textContent='#'+next.seed;
+ $('use-name').textContent=next.labels[4];
+ $('bindings').replaceChildren();
+ for(const i of next.order){
+  const li=document.createElement('li');
+  li.className='key-row';
+  li.innerHTML='<span>'+icon(icons[i])+next.labels[i]+'</span><kbd>'+next.keys[i]+'</kbd>';
+  $('bindings').appendChild(li);
+ }
+ setVisible(true);
+ restart();
+}
+function act(i){
+ if(i===5){
+  const last=historyStack.pop();
+  if(!last) return 'Nothing to undo';
+  ({pos,active,moves}=last);
+  return 'Restored '+position(pos);
+ }
+ if(active) return 'Done · undo or restart';
+ if(i===4 && !equal(pos,config.goal)) return 'Move onto the beacon first';
+ let next=pos;
+ if(i<4){
+  next=[pos[0]+shifts[i][0],pos[1]+shifts[i][1]];
+  if(next.some(v=>v<0||v>4)) return 'Blocked by board edge';
+ }
+ historyStack.push({pos,active,moves});
+ if(i===4) { active=true; return 'Beacon lit'; }
+ pos=next; moves++;
+ return 'Moved to '+position(pos);
+}
+window.addEventListener('keydown',e=>{
+ if(e.target===$('seed')||e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||e.isComposing||!/^[a-z]$/i.test(e.key)) return;
+ const k=e.key.toUpperCase();
+ e.preventDefault();
+ if(e.repeat||held.has(k)){ counts.repeats++;renderMetrics();return; }
+ held.add(k); counts.downs++;
+ const i=config.keys.indexOf(k);
+ if(i<0) inform(k+' · Unmapped','No action');
+ else {inform(k+' · '+config.labels[i],act(i));renderBoard();}
+ renderMetrics();
+});
+window.addEventListener('keyup',e=>{
+ const k=e.key.toUpperCase();
+ if(!held.delete(k)) return;
+ counts.ups++;
+ renderMetrics();
+});
+window.addEventListener('pointerdown',e=>{
+ if(['mouse','touch','pen'].includes(e.pointerType)){counts[e.pointerType]++;renderMetrics();}
+},true);
+function showFocus(){
+ const focused=document.hasFocus() && !document.hidden;
+ $('focus').textContent=focused?'Focused':'Unfocused';
+ $('focus').classList.toggle('idle',!focused);
+}
+window.addEventListener('blur',()=>{
+ lastBlur=Array.from(held); held.clear();
+ showFocus();renderMetrics();
+});
+window.addEventListener('focus',showFocus);
+document.addEventListener('visibilitychange',showFocus);
+function loadSeed(){
+ if(!$('seed').reportValidity()) return;
+ $('seed').blur();
+ load(generate(Number($('seed').value)));
+}
+$('seed').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();loadSeed();}});
+$('load').addEventListener('click',loadSeed);
+$('shuffle').addEventListener('click',shuffle);
+$('swap').addEventListener('click',()=>$('grid').classList.toggle('swap'));
+$('hide').addEventListener('click',()=>setVisible($('bindings').hidden));
+$('restart').addEventListener('click',restart);
+$('clear').addEventListener('click',clear);
+load(generate(2400));showFocus();
+</script>
+</body>
+</html>

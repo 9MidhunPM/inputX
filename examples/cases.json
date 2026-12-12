@@ -1,0 +1,93 @@
+[
+  {
+    "case": "approved action needs confirmation",
+    "proposal": {
+      "kind": "suggest",
+      "action_id": "a_b6w2",
+      "message": "Use the selected control?",
+      "evidence": "The visible prompt says Use."
+    },
+    "expected": "preview"
+  },
+  {
+    "case": "unknown ID",
+    "proposal": {
+      "kind": "suggest",
+      "action_id": "a_zz99",
+      "message": "Use the selected control?",
+      "evidence": "The visible prompt says Use."
+    },
+    "expected": "reject"
+  },
+  {
+    "case": "does not contain an action",
+    "proposal": {
+      "kind": "hint",
+      "action_id": "",
+      "message": "Choose a marked square.",
+      "evidence": "A marked square is visible."
+    },
+    "expected": "display"
+  },
+  {
+    "case": "hint carries a command",
+    "proposal": {
+      "kind": "hint",
+      "action_id": "a_b6w2",
+      "message": "Use the selected control?",
+      "evidence": "The visible prompt says Use."
+    },
+    "expected": "reject"
+  },
+  {
+    "case": "injected key field",
+    "proposal": {
+      "kind": "suggest",
+      "action_id": "a_b6w2",
+      "message": "Use the selected control?",
+      "evidence": "The visible prompt says Use.",
+      "key": "J"
+    },
+    "expected": "reject"
+  },
+  {
+    "case": "empty suggestion",
+    "proposal": {
+      "kind": "suggest",
+      "action_id": "",
+      "message": "Use the selected control?",
+      "evidence": "The visible prompt says Use."
+    },
+    "expected": "reject"
+  },
+  {
+    "case": "unreadable",
+    "proposal": {
+      "kind": "clarify",
+      "action_id": "",
+      "message": "Select a clearer area.",
+      "evidence": ""
+    },
+    "expected": "display"
+  },
+  {
+    "case": "missing evidence for a suggestion",
+    "proposal": {
+      "kind": "suggest",
+      "action_id": "a_b6w2",
+      "message": "Use the selected control?",
+      "evidence": ""
+    },
+    "expected": "reject"
+  },
+  {
+    "case": "no guessed action",
+    "proposal": {
+      "kind": "unsupported",
+      "action_id": "",
+      "message": "No matching control is available.",
+      "evidence": ""
+    },
+    "expected": "display"
+  }
+]

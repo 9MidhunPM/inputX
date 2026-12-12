@@ -1,0 +1,42 @@
+{
+  "type": "object",
+  "properties": {
+    "tiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "slot": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down",
+              "left",
+              "right",
+              "forward",
+              "backward",
+              "interact",
+              "jump",
+              "open",
+              "undo",
+              "select",
+              "custom"
+            ]
+          }
+        },
+        "required": [
+          "action_id",
+          "slot"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "tiles"
+  ],
+  "additionalProperties": false
+}
