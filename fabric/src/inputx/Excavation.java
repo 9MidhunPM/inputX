@@ -34,6 +34,11 @@ public final class Excavation {
         return Terrain.undergrowth(state);
     }
 
+    static boolean soil(BlockState state) {
+        return state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.DIRT) || state.is(Blocks.COARSE_DIRT)
+                || state.is(Blocks.PODZOL) || state.is(Blocks.ROOTED_DIRT);
+    }
+
     private static boolean adjacent(BlockGetter level, BlockPos at) {
         for (Direction face : Direction.values()) {
             BlockPos pos = at.relative(face);
@@ -64,7 +69,7 @@ public final class Excavation {
             if ((!grass(b) && !NATURAL.contains(b.getBlock())) || !adjacent(level, p)) return -2;
             // A thin plant above eye level cannot be targeted through its
             // soil. Removing the checked supporting soil clears it naturally.
-            if (dy == 2 && grass(b) && level.getBlockState(p.below()).is(BlockTags.DIRT)) continue;
+            if (dy == 2 && grass(b) && soil(level.getBlockState(p.below()))) continue;
             if (top == 3) top = dy;
         }
         return top;

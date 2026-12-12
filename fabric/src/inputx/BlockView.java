@@ -79,8 +79,7 @@ public final class BlockView {
                     || adjacent.is(BlockTags.FLOWERS))) continue;
             // Removing soil may also dislodge wild grass or leaf litter.
             // Keep crops, planted saplings, flowers and attachments protected.
-            if (face == Direction.UP && Terrain.undergrowth(adjacent)
-                    && (state.is(BlockTags.DIRT) || state.is(Blocks.GRASS_BLOCK))) continue;
+            if (face == Direction.UP && Terrain.undergrowth(adjacent) && Excavation.soil(state)) continue;
             if (Terrain.undergrowth(state) && adjacent.is(state.getBlock())) continue;
             // Signs, torches, crops and similar attachments could break too.
             if (!adjacent.isAir() && !adjacent.isCollisionShapeFullBlock(level, at)) return false;

@@ -1,6 +1,8 @@
 package inputx;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import java.util.ArrayList;
 import java.lang.ref.WeakReference;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.component.DataComponents;
@@ -11,6 +13,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.EntityHitResult;
 
 /** The crosshair alone can select a mob. Tracking can never authorize an action. */
@@ -71,6 +74,28 @@ final class Animal {
         out.addProperty("x", center.x);
         out.addProperty("y", center.y);
         out.addProperty("z", center.z);
+        return out;
+    }
+
+    /** Guidance only. Seeing a mob here never grants permission to interact. */
+    static JsonObject visible(Minecraft mc) {
+        JsonObject out = Terrain.read(mc, new String[]{"terrain"});
+        JsonArray list = new JsonArray();
+        out.add("livestock", list);
+        var player = mc.player;
+        // The route controller still needs sight checks during a jump.
+        if (player.gameMode() != GameType.SURVIVAL || player.isPassenger() || player.getAbilities().flying)
+            return out;
+        var candidates = new ArrayList<Mob>();
+        mc.level.getEntities(EntityTypeTest.forClass(Mob.class), player.getBoundingBox().inflate(12),
+                mob -> mob.isAlive() && player.distanceToSqr(mob) <= 144 && eligible(mc, mob),
+                candidates, 24);
+        var frustum = mc.gameRenderer.mainCamera().getCullFrustum();
+        for (Mob mob : candidates) {
+            var center = mob.getBoundingBox().getCenter();
+            if (frustum.pointInFrustum(center.x, center.y, center.z) && player.hasLineOfSight(mob))
+                list.add(describe(mob));
+        }
         return out;
     }
 

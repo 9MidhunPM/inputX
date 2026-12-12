@@ -111,7 +111,7 @@ public final class LocalView {
     }
 
     public static boolean mining(Minecraft mc) {
-        return Dig.target != null && System.nanoTime()-Dig.last < 95000000L
+        return Dig.target != null && System.nanoTime()-Dig.last < 130000000L
             && level == mc.level && available(mc);
     }
 
@@ -151,6 +151,7 @@ public final class LocalView {
                     Animal.track(mc,out);
                 }
                 case "animal" -> out = Animal.read(mc);
+                case "livestock" -> out = Animal.visible(mc);
                 case "interactanimal" -> {
                     ok = fresh(a);
                     if (ok) out = Animal.interact(mc,Integer.parseInt(a[3]));
@@ -201,6 +202,7 @@ public final class LocalView {
         out.addProperty("protocol", 2);
         out.addProperty("terrainVersion", 1);
         out.addProperty("survivalVersion", 1);
+        out.addProperty("livestockVersion", 1);
         return out;
     }
 
@@ -229,7 +231,10 @@ public final class LocalView {
             }
             int count = client.read(request);
             if (count < 0 || ++idle > 20 || !request.hasRemaining()) { drop(); return; }
-            if (count == 0 || request.get(request.position()-1) != 10) { Dig.stop(mc); return; }
+            // Catch-up ticks can run back-to-back before the client has
+            // scheduled its next request. Do not advance a dig on an empty
+            // tick. The independent age and focus checks above still stop it.
+            if (count == 0 || request.get(request.position()-1) != 10) return;
             String query = new String(request.array(), 0, request.position()-1, StandardCharsets.US_ASCII);
             String line = answer(mc, query).toString() + "\n";
             ByteBuffer reply = StandardCharsets.UTF_8.encode(line);
