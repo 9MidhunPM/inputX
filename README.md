@@ -1,8 +1,8 @@
 # InputX
 
-Control Minecraft Java with picture buttons, local English speech or a floating command bar on Arch Linux and Hyprland. The InputX 1.7.1 Fabric client companion targets Minecraft 26.4 in a private, single-player world.
+Control Minecraft Java with picture buttons, local English speech or a floating command bar on Arch Linux and Hyprland. The InputX 1.8.0 Fabric client companion targets Minecraft 26.4 in a private, single-player world.
 
-Run `./play` after [setting up the instance](START.md). Focus Minecraft in first person. Press **Super + Shift + [** to arm and **Super + Shift + ]** to listen. Try **jump**, **face that tree**, then **walk to that tree**. **Ctrl + Shift + F10** releases controls and disarms.
+Run `./play` after [setting up the instance](START.md). Focus Minecraft in first person and press **Super + Shift + [** to arm. Hold **[** and **]** together, say **turn left** while **Push to talk** is visible, then release either key. **Super + Shift + ]** toggles hands-free listening. **Ctrl + Shift + F10** releases controls and disarms.
 
 For touch, tap **Arm InputX** in the lower-left dock, then **Actions** → **Jump**. **Super + F8** opens the same [picture menu](START.md#picture-controls) while armed. Run `./inputx --pictures` for offline picture and typed controls without loading speech.
 
@@ -10,11 +10,19 @@ Try **Goals** → **First pickaxe** → **Guide me** for the next step. **Help m
 
 Try **move forward for three seconds** on clear ground. While the overlay says **Stop only**, InputX listens locally for **stop** and discards other speech.
 
+Run `./inputx --enroll-voice` once to teach [voice focus](START.md#voice-focus) your voice. Try `./inputx --test-voice` to see what the local models hear without controlling the game. Say **turn left**, **turn right**, **look down**, or **look straight ahead**. With voice focus on, you can also say **left** or **right**.
+
+If hands-free voice misses a word, use push-to-talk for one request. It skips voice matching, so speak without others talking over you. To pause matching for this session, type `standard mic` with **Super + F9**. Type `voice focus on` to switch back.
+
+Point at a nearby block and say **mine** for one block. **Mine the dirt blocks** clears a row of up to three soil blocks within reach. **Dig down** makes a shallow staircase in Survival. Say **show details** for food, armor, air, equipment, supplies, time and weather. Say **hide details** to collapse it.
+
+**Where are the diamonds?** checks for exposed ore in your current view and within reach. **Keep digging down** attempts up to four staircase landings. **Get diamonds** starts a [longer search for one new diamond](SURVIVAL.md#searching-for-diamonds) that can spend supplies and change the world. **Ctrl + Shift + F10** stops InputX independently of the mic and network.
+
 Aim at clear ground and say **walk there**. You can also point at a visible solid block in render distance and say **what is that block?** or **walk to that block**. InputX plans a route across the nearby terrain and checks each movement against fresh game observations. It can detour, use stairs, jump up one block and step down onto a clear landing.
 
 Press **Super + F9** and type **find the nearest sheep** to get its direction and distance without moving. **Face that sheep** turns toward it. **Walk to that sheep** approaches it. For wood, aim at a trunk and say **mine that tree**, or type **mine the closest birch tree**. The [Survival guide](SURVIVAL.md) covers gathering logs, making tools, mining a shallow staircase and returning home.
 
-Try **look at that tree then walk to it**, **walk to that house then go inside**, or **craft planks then make a crafting table**. Give up to five steps in one request. The overlay shows the active step. The house command needs Luna and one visible wooden entrance.
+Try **look at that tree then walk to it**, **walk to that house then go inside**, or **craft planks then make a crafting table**. Give up to five steps in one request. For a separate follow-up, say **find the nearest sheep**, then say **walk to it** within 20 seconds. The overlay shows the active step. The house command needs Luna and one visible wooden entrance.
 
 With the updated Fabric mod, the overlay shows health, the crosshair target and warnings about terrain ahead. Ask **what is nearby?** or **what am I holding?** for a local answer. The latest [Minecraft signals](START.md#live-minecraft-signals) are available in `.local/minecraft.json` while armed.
 
