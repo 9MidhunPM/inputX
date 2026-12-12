@@ -1,6 +1,6 @@
 # Playing Survival with InputX
 
-Use the [InputX 1.4.4 setup](START.md#setup-on-another-arch-machine) in a private Survival world. Start in first person on dry ground with the HUD visible. Leave several inventory slots free and empty your offhand. These commands work offline with `./inputx --voice`.
+Use the [InputX 1.5.0 setup](START.md#setup-on-another-arch-machine) in a private Survival world. Start in first person on dry ground with the HUD visible. Leave several inventory slots free and empty your offhand. These commands work offline with `./inputx --voice`.
 
 Press **Super + Shift + [** to arm, then **Super + Shift + ]** to listen. Give one request at a time, or press **Super + F9** to type. **Ctrl + Shift + F10** releases controls and disarms. Completed changes stay in the world.
 
@@ -34,7 +34,7 @@ Try **look at that sheep** or **walk to that cow**. You can also name a pig or c
 
 Say **kill an animal** once, or use **kill that animal** or **kill a animal**. Give it as a standalone command. Speak all three words distinctly or use **Super + F9** to type it.
 
-Aim at one isolated adult cow, pig, sheep or chicken within reach. With the 1.4.4 companion, InputX can also approach a single eligible animal visible within twelve blocks. If several are visible, point directly at one within reach. Named, leashed, saddled and baby animals are excluded.
+Aim at one isolated adult cow, pig, sheep or chicken within reach. With the 1.5.0 companion, InputX can also approach a single eligible animal visible within twelve blocks. If several are visible, point directly at one within reach. Named, leashed, saddled and baby animals are excluded.
 
 InputX follows the same animal as it moves, rechecks the route and aims again before each hit. It pauses movement if the animal slips out of view and briefly looks for that same animal. It reports success only when Minecraft confirms death. Losing the target, blocked terrain, a changed item or stalled progress can end the command early. Say **stop** or press **Ctrl + Shift + F10** to interrupt.
 

@@ -11,6 +11,8 @@ Open the **InputX** instance in MultiMC, enter a private single-player world and
 | **Super + F9** | Type a command into rofi. Press Enter to run it or Escape to dismiss it. This mutes the mic. |
 | **Ctrl + Shift + F10** | Emergency stop. Releases owned keys and disarms independently of speech and network requests. |
 
+While a task runs, the overlay shows **Stop only**. The local mic stays open for **stop**. Other speech is discarded, including speech still in the buffer when the task ends. Wait for the task to finish before speaking again. If the detector hears sustained noise without recognizable words, it starts rejecting the noise after 2.5 seconds and waits for a pause.
+
 Say **stop** to interrupt while listening. Use the emergency shortcut for an immediate stop. Focus loss disarms InputX. To quit, press Ctrl+C in the launching terminal. Shortcuts exist only while InputX is running. The old GPT-Live switch is disabled.
 
 For a first Survival run, follow the [guide to marking home, gathering wood, crafting tools and mining](SURVIVAL.md). It also covers the in-game markers, farm animals and returning to the surface after an interruption.
@@ -21,9 +23,10 @@ For a first Survival run, follow the [guide to marking home, gathering wood, cra
 | --- | --- |
 | Local status | **Check my status**, **what am I holding?**, **what is that block?**, **what is ahead?**, **what is nearby?** These read the Fabric companion without moving or calling Luna. |
 | Survival | **Mark home**, **collect some wood from that tree**, **make a pickaxe**, **mine a staircase down**, **collect twelve cobblestone**, **get back to the surface**, **take me back home**. Check the [materials and limits](SURVIVAL.md) before starting. |
-| Movement | **Jump**, **walk forward for two seconds**, **move backwards**, **sidestep left**, **turn around**, **turn right thirty degrees**, **look up**, **look down**. Timed walks last at most ten seconds. |
-| Choose a spot | **Walk there**. Point the crosshair at the top of a solid block within 24 blocks. Dry grass, ferns and leaf litter can cover the block. |
-| Trees | **Find a tree**, **face that tree**, **walk to that tree**, **stop near that tree and look up**. Start on dry ground with one trunk visible. Low leaves increase the stopping distance. |
+| Movement | **Jump**, **move forward for three seconds**, **walk forward for two seconds**, **move backwards**, **sidestep left**, **turn around**, **turn right thirty degrees**, **look up**, **look down**. Timed walks last at most ten seconds. |
+| Choose a spot | **Walk there**. Point at the top of a walkable solid block. A thin layer of snow, dry grass, ferns or leaf litter can cover it. |
+| Choose a block | **What is that block?**, **look at that block**, **walk to that block**. Aim directly at a visible face. InputX approaches ordinary solid blocks like stone, grass blocks, planks and logs. It skips fluids, hazards, partial shapes and interactive blocks. |
+| Trees | **Find a tree**, **face that tree**, **walk to that tree**, **stop near that tree and look up**. Aim near the desired tree. InputX can also recognize a partially hidden trunk by its connected leaves. Low leaves increase the stopping distance. |
 | See and navigate | **What am I looking at?**, **walk until you reach that house**, **look towards the water**, **approach that chest**, **walk to the door and open it**, **follow the visible path**. Aim near one target. Path following needs a clear, level path. |
 | Doorways | **Open the door**, **enter the house**, **take me back outside**. Stand near a visible wooden door. Leave an empty hotbar slot and an empty offhand for opening. Entry memory lasts only while armed. |
 | Inventory | **Open inventory**, **close inventory**, **select slot nine**, **equip a sapling**, **plant a tree**. Planting needs an existing sapling, suitable ground and a free slot if the sapling is outside the hotbar. |
@@ -38,9 +41,11 @@ InputX checks the entire instruction before starting. It reads the game again be
 
 ## Terrain and limits
 
-The companion supplies a 21 × 21 local map. InputX uses A* for selected ground, trees, ordinary chests and wooden doors. For a house, Luna identifies the building and InputX matches its entrance to a visible door. A single house approach without a matching door can use the older level-ground visual controller. A sequence that needs an entrance stops if InputX cannot identify one.
+Target selection uses loaded, visible blocks within the effective render distance (up to 160 blocks at 10 chunks). For trees, doors and chests, InputX considers up to 160 visible candidates nearest the crosshair. A direct aim takes priority. For several distant trees with similar aim, walking favors the foreground. A selected target stays fixed throughout the approach.
 
-InputX checks headroom and the width of the player, combines clear straight stretches and looks for a detour when a route changes. It can use straight stairs, slabs and one-block rises or descents with clear landing space. Keep still while it moves. Losing the target, changing focus or stalling stops movement. Direct timed controls like **walk forward** do not plan routes.
+The companion refreshes a 21 × 21 local map as you move. InputX uses A* for selected ground, solid blocks, trees, ordinary chests and wooden doors. For a house, Luna identifies the building and InputX matches its entrance to a visible door. A single house approach without a matching door can use the older level-ground visual controller. A sequence that needs an entrance stops if InputX cannot identify one.
+
+InputX checks headroom and the width of the player, combines clear straight stretches and looks for a detour when a route changes. It can use straight stairs, slabs and one-block rises or descents with clear landing space. It walks on supported snow layers and can coast on ordinary, packed or blue ice when a wide, level stopping area is available. Powder snow, frosted ice and jumps onto ice are blocked. Keep still while it moves. Losing the target, changing focus or stalling stops movement. Direct timed controls like **walk forward** do not plan routes.
 
 Navigation cannot cross arbitrary gaps, swim, bridge or dig through obstacles. The inventory handles four basic recipes. At a crafting table, InputX can also make wooden and stone pickaxes and axes.
 
@@ -48,7 +53,7 @@ Navigation cannot cross arbitrary gaps, swim, bridge or dig through obstacles. T
 
 1. Use a regular x86-64 Wayland session with Hyprland's Lua API, Python with Pillow, rofi, grim, Lua, Quickshell, PipeWire, WirePlumber, SpeexDSP and a JDK supporting Java 25. The WebRTC fallback needs `webrtc-audio-processing-1`.
 2. Create a MultiMC instance named **InputX** using Minecraft Java **26.4** with Fabric Loader **0.20.1**. Run it once, then close the game. Check the instance path in `minecraft.toml`. The file reads the game's actual key bindings and camera options. Overrides must match the game.
-3. Run `./fabric/build`. Add `.local/InputX-26.4.jar` to that instance's **Loader mods**. Replace any older InputX jar and restart Minecraft and InputX. Use the 1.4.4 companion for Survival commands, farm animal guidance and in-game markers. The build reads the local MultiMC libraries and packages only InputX code. Set `MULTIMC_ROOT` if your libraries are elsewhere.
+3. Run `./fabric/build`. Add `.local/InputX-26.4.jar` to that instance's **Loader mods**. Replace any older InputX jar and restart Minecraft and InputX. Use companion 1.5.0 for render-distance targeting, snow and ice. The build reads the local MultiMC libraries and packages only InputX code. Set `MULTIMC_ROOT` if your libraries are elsewhere.
 4. Run `./inputx --setup-cv` and `./inputx --setup-voice`. The second command installs local Vosk and Silero detection. Run `./inputx --check` to check the desktop, controls and microphone source. `tests/mic-check` checks the source without listening. `tests/mic-trial` prompts you to speak twice for a local 14-second diagnostic with no game input.
 5. For Luna, set `OPENAI_API_KEY` through the environment or a private `.env` in the project directory with permissions 600. Start with `./play`. For offline speech and Fabric commands only, run `./inputx --voice`. For typed local controls, run `./inputx`.
 
@@ -58,7 +63,7 @@ Arm InputX and point at a nearby block. The overlay shows the block name and dis
 
 Guided travel can show an arrow and the horizontal distance to the selected block. The arrow points toward the goal even while the route takes a detour. For a house, the goal can be its wooden door. The Fabric mod can also draw a temporary action panel and brackets around a target inside Minecraft.
 
-**What is that block?** reads the exact in-reach hit. **What am I looking at?** asks Luna to describe the wider scene and needs vision enabled. **What is ahead?** samples only the next three blocks along the center of your heading. A clear sample can miss gaps at the edges or moving creatures. **What is nearby?** reports up to four visible creatures within twelve blocks. Crowds may hide others.
+**What is that block?** checks the normal hit first, then looks for a visible solid block farther along the crosshair. **What am I looking at?** asks Luna to describe the wider scene and needs vision enabled. **What is ahead?** samples only the next three blocks along the center of your heading. A clear sample can miss gaps at the edges or moving creatures. **What is nearby?** reports up to four visible creatures within twelve blocks. Crowds may hide others.
 
 The mod supplies JSON over the existing private socket. InputX writes one owner-only snapshot to `.local/minecraft.json` at most five times a second as observations arrive. The file is replaced atomically and removed on disarm, opening inventory through InputX or normal exit. A crash can leave an old file. Check `sampledAtMs` before displaying it. The controller uses fresh socket replies directly.
 
