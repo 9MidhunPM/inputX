@@ -21,6 +21,7 @@ public sealed class CommandTicket
 public static class GameCommands
 {
     public const int CameraUnit=16;
+    private static readonly string[] Prefixes=["CAN YOU ","COULD YOU ","WOULD YOU ","PLEASE "];
 
     // Show the timed version in the command bar before the user arms. Keep the rail profile intact.
     public static Profile ForSession(Profile source)
@@ -44,8 +45,12 @@ public static class GameCommands
     {
         if (!SafeJson.Text(input,240)) return "";
         var text=SafeJson.Phrase(input).TrimEnd('.','!','?').TrimEnd();
-        foreach (string prefix in new[]{"CAN YOU ","COULD YOU ","PLEASE "})
-            if (text.StartsWith(prefix,StringComparison.Ordinal)) text=text[prefix.Length..];
+        for (int i=0;i<3;i++)
+        {
+            var prefix=Prefixes.FirstOrDefault(p=>text.StartsWith(p,StringComparison.Ordinal));
+            if (prefix==null) break;
+            text=text[prefix.Length..];
+        }
         return text;
     }
 
@@ -54,34 +59,51 @@ public static class GameCommands
         var text=Normal(input);
         if (text.Length==0 || IsStop(text)) return null;
         var exact=Communication.Resolve(text,map.Actions);
-        var slot=text switch
-        {
-            "MOVE FORWARD" or "MOVE FORWARDS" or "WALK FORWARD" or "WALK FORWARDS" or "GO FORWARD" or
-            "FORWARD" or "WALK AHEAD" or "MOVE AHEAD" or "STEP FORWARD"=>"forward",
-            "MOVE BACK" or "MOVE BACKWARD" or "MOVE BACKWARDS" or "WALK BACK" or "WALK BACKWARD" or
-            "WALK BACKWARDS" or "BACK UP" or "GO BACK" or "STEP BACK"=>"backward",
-            "MOVE LEFT" or "STRAFE LEFT" or "STEP LEFT"=>"left",
-            "MOVE RIGHT" or "STRAFE RIGHT" or "STEP RIGHT"=>"right",
-            "JUMP" or "HOP"=>"jump",
-            "USE" or "INTERACT"=>"interact",
-            "OPEN INVENTORY" or "INVENTORY" or "SHOW INVENTORY"=>"open",
-            _=>null
-        };
+        var slot=Role(text);
         var mapped=map.Actions.SingleOrDefault(t=>t.Verified && t.Slot==slot);
         if (mapped!=null && exact!=null && exact.Id!=mapped.Id) return null;
-        CameraMove? move=text switch
-        {
-            "TURN LEFT" or "LOOK LEFT"=>new(-CameraUnit,0),
-            "TURN RIGHT" or "LOOK RIGHT"=>new(CameraUnit,0),
-            "LOOK UP" or "TILT UP"=>new(0,-CameraUnit),
-            "LOOK DOWN" or "TILT DOWN"=>new(0,CameraUnit),
-            _=>null
-        };
+        var move=Camera(text);
         if (move!=null) return exact==null ? new(null,move) : null;
         return (exact??mapped) is { } chosen ? new(chosen.Id) : null;
     }
 
-    public static bool IsStop(string text) => Normal(text) is "STOP" or "STOP NOW" or "CANCEL" or "HALT";
+    private static string? Role(string text) => text switch
+        {
+            "MOVE FORWARD" or "MOVE FORWARDS" or "WALK FORWARD" or "WALK FORWARDS" or "GO FORWARD" or
+            "FORWARD" or "WALK AHEAD" or "MOVE AHEAD" or "STEP FORWARD"=>"forward",
+            "MOVE BACK" or "MOVE BACKWARD" or "MOVE BACKWARDS" or "WALK BACK" or "WALK BACKWARD" or
+            "WALK BACKWARDS" or "BACK UP" or "GO BACK" or "STEP BACK" or "STEP BACKWARD" or "STEP BACKWARDS"=>"backward",
+            "MOVE LEFT" or "STRAFE LEFT" or "STEP LEFT"=>"left",
+            "MOVE RIGHT" or "STRAFE RIGHT" or "STEP RIGHT"=>"right",
+            "JUMP" or "HOP"=>"jump",
+            "USE" or "INTERACT"=>"interact",
+            "OPEN INVENTORY" or "INVENTORY" or "SHOW INVENTORY" or "OPEN MY INVENTORY" or "OPEN THE INVENTORY"=>"open",
+            _=>null
+        };
+
+    private static CameraMove? Camera(string text) => text switch
+        {
+            "TURN LEFT" or "LOOK LEFT" or "ROTATE LEFT"=>new(-CameraUnit,0),
+            "TURN RIGHT" or "LOOK RIGHT" or "ROTATE RIGHT"=>new(CameraUnit,0),
+            "LOOK UP" or "TILT UP"=>new(0,-CameraUnit),
+            "LOOK DOWN" or "TILT DOWN"=>new(0,CameraUnit),
+            _=>null
+        };
+
+    public static bool IsStop(string text) => Normal(text).Split(' ',2)[0].TrimEnd(',','!','.') is "STOP" or "CANCEL" or "HALT";
+
+    /// Called after exact local resolution, before taking any picture.
+    public static string? VisualIssue(string input)
+    {
+        string text=Normal(input);
+        if (text.Length==0 || IsStop(text)) return "Stopped.";
+        if (Role(text)!=null || Camera(text)!=null) return "Check this action in Edit controls.";
+        var words=text.Split(' ');
+        if (words[0] is "PRESS" or "HOLD" or "CLICK" or "TYPE" or "SEND" ||
+            words.Any(word=>word is "NOT" or "DON'T" or "DON’T" or "NEVER" or "FOREVER" or "CHAT" or "BUY" or "PURCHASE"))
+            return "Try one visible target or an approved local action.";
+        return null;
+    }
 
     public static bool RequestedRole(string text,Tile tile)
     {

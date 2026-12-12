@@ -51,6 +51,7 @@ public sealed partial class PlayVision(IClock clock, TargetLease lease, Profile 
 
     public async Task<string> RunAsync(string input,bool consent,CancellationToken token)
     {
+        if (GameCommands.VisualIssue(input) is { } issue) return issue;
         if (!consent) return "Enable vision to use a visual command.";
         if (Interlocked.Exchange(ref started,1)!=0) return "This command has ended.";
         Check(token);

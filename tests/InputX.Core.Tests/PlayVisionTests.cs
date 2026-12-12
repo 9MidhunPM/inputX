@@ -38,6 +38,15 @@ public sealed class PlayVisionTests : IFrameSource
     }
 
     [Fact]
+    public async Task MissingLocalActionsAndInvalidRequestsNeverCaptureOrUpload()
+    {
+        foreach(var text in new[]{"Open inventory","Jump","Turn left","Stop moving","hold R","Press key T",
+            "Do not move","Walk to the door but don't open it","Walk forever","Walk to the exit and then open chat"})
+            await Runner().RunAsync(text,true,default);
+        Assert.Equal((0,0,0,0),(stills,calls,marks,sends));
+    }
+
+    [Fact]
     public async Task WithoutConsentThereAreNoCapturesOrRequests()
     {
         await Runner().RunAsync("Find the sign",false,default);

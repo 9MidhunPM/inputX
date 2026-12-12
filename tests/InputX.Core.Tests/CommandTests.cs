@@ -13,6 +13,8 @@ public sealed class CommandTests
     [Theory]
     [InlineData("Walk forward.", "a_north")]
     [InlineData("Please move backwards", "a_south")]
+    [InlineData("Could you please step backwards?", "a_south")]
+    [InlineData("Please can you walk ahead", "a_north")]
     [InlineData("CAN you jump?", "a_lift")]
     [InlineData("move on", "a_north")]
     [InlineData("advance", "a_north")]
@@ -31,6 +33,17 @@ public sealed class CommandTests
     [InlineData("Open inventory")]
     [InlineData("go to a marker")]
     public void NeverExtractAKeyOrPartialAction(string input) => Assert.Null(GameCommands.Basic(input,Original));
+
+    [Theory]
+    [InlineData("stop walking")]
+    [InlineData("Stop, please!")]
+    [InlineData("can you halt now?")]
+    [InlineData("cancel that command")]
+    public void StopAlwaysWinsLocally(string phrase)
+    {
+        Assert.True(GameCommands.IsStop(phrase));
+        Assert.False(GameCommands.IsStop("Move closer to the path and stop"));
+    }
 
     [Fact]
     public void CommandTimingIsAnExplicitSessionCopy()

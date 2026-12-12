@@ -365,6 +365,7 @@ internal sealed partial class CommandBar : Window
         var action=GameCommands.Basic(input,map);
         if (action==null)
         {
+            if (GameCommands.VisualIssue(input) is { } issue) return issue;
             if (!consent || planner==null) return "Enable AI vision in Setup for visual commands.";
             long generation=live.Generation;
             bool Current() => !token.IsCancellationRequested && live.Armed && live.Ready &&
