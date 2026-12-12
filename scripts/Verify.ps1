@@ -21,7 +21,7 @@ try {
     }
     $source = Get-ChildItem src -File -Recurse -Include *.cs,*.xaml,*.csproj,*.txt |
         Where-Object { $_.FullName -notmatch '[\\/](obj|bin)[\\/]' }
-    $forbidden = 'Minecraft|Mineflayer|Baritone|Lunar Client|InputLab|InputReceiver|ProcessName|ReadProcessMemory|WriteProcessMemory|SetWindowsHookEx|sk-[a-zA-Z0-9_-]{24,}'
+    $forbidden = 'Minecraft|Mineflayer|Baritone|Lunar Client|InputLab|InputReceiver|FixturePlanner|ProcessName|ReadProcessMemory|WriteProcessMemory|SetWindowsHookEx|sk-[a-zA-Z0-9_-]{24,}'
     foreach ($file in $source) {
         if (Select-String -LiteralPath $file.FullName -Quiet -Pattern $forbidden) { throw "Review production boundary in $($file.Name)" }
         if ($file.FullName -ne (Join-Path $PWD 'src\InputX.Windows\Win32Output.cs') -and

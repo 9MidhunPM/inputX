@@ -75,10 +75,3 @@ public interface IPlanner
 {
     Task<Answer> PlanAsync(Payload reviewed,CancellationToken token);
 }
-
-public sealed class FixturePlanner(Func<Payload,Answer> resolve) : IPlanner
-{
-    public Task<Answer> PlanAsync(Payload reviewed, CancellationToken token) =>
-        System.Threading.Tasks.Task.FromResult(token.IsCancellationRequested ? new(Problem.Cancelled) :
-            !reviewed.TakeConsent() ? new(Problem.Consent) : resolve(reviewed));
-}
