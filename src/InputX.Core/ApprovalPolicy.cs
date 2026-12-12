@@ -25,12 +25,15 @@ public interface IApprovalPolicy : IStopSignal
 /// A capability by reference. No serializable form of a permit is accepted.
 public sealed class Permit
 {
-    internal Permit(long generation, long issued, TargetLease target, Tile tile, bool confirmed)
-        => (Generation, Issued, Target, Tile, Confirmed) = (generation, issued, target, tile, confirmed);
+    internal Permit(long generation, long issued, TargetLease target, Tile? tile, bool confirmed,
+        CameraMove? motion=null, CommandTicket? command=null)
+        => (Generation, Issued, Target, Tile, Confirmed, Motion, Command) = (generation, issued, target, tile, confirmed, motion, command);
     public long Generation { get; }
     public long Issued { get; }
     public TargetLease Target { get; }
-    public Tile Tile { get; }
+    public Tile? Tile { get; }
+    public CameraMove? Motion { get; }
+    internal CommandTicket? Command { get; }
     public bool Confirmed { get; }
 }
 
@@ -46,11 +49,13 @@ public sealed class ApprovalPolicy(IClock clock) : IApprovalPolicy
     private Permit? permit;
     private Tile? preview;
     private Request? pending;
+    private bool allowCommands;
+    private CommandTicket? command;
 
     public bool Armed { get { lock (gate) return armed; } }
     public long Generation { get { lock (gate) return generation; } }
 
-    public void Configure(TargetLease selected, Profile reviewed, PlayMode value)
+    public void Configure(TargetLease selected, Profile reviewed, PlayMode value, bool allowCommands=false)
     {
         lock (gate)
         {
@@ -58,6 +63,7 @@ public sealed class ApprovalPolicy(IClock clock) : IApprovalPolicy
             profile = null;
             target = selected;
             mode = value;
+            this.allowCommands=allowCommands;
             profile = Profiles.Validate(reviewed);
         }
     }
@@ -79,7 +85,7 @@ public sealed class ApprovalPolicy(IClock clock) : IApprovalPolicy
         {
             preview = null;
             var request = new Request(generation, ++sequence);
-            pending = armed && permit == null ? request : null;
+            pending = armed && permit == null && !allowCommands ? request : null;
             return request;
         }
     }
@@ -107,7 +113,46 @@ public sealed class ApprovalPolicy(IClock clock) : IApprovalPolicy
 
     public Permit? Direct(string id)
     {
-        lock (gate) return preview != null ? null : Issue(Resolve(id), false);
+        lock (gate) return preview != null || allowCommands ? null : Issue(Resolve(id), false);
+    }
+
+    public CommandTicket? BeginCommand(long expected)
+    {
+        lock (gate)
+        {
+            if (!armed || !allowCommands || expected!=generation || permit!=null || command!=null) return null;
+            return command=new(clock.Milliseconds);
+        }
+    }
+
+    public Permit? Step(CommandTicket ticket,GameStep step)
+    {
+        lock (gate)
+        {
+            var now=clock.Milliseconds;
+            if (!armed || target==null || permit!=null || command==null || command!=ticket ||
+                !ticket.Current(now) || ticket.Actions>=CommandTicket.MaxActions) return null;
+            Tile? tile=null;
+            if (step.Motion is { } move)
+            {
+                if (!move.Valid || step.ActionId!=null) return null;
+            }
+            else
+            {
+                if (step.ActionId==null || (tile=Resolve(step.ActionId))==null) return null;
+                int ms=tile.Binding.DurationMs;
+                if (ticket.HeldMs+ms>6000 || now-ticket.Started+ms>=CommandTicket.TimeoutMs) return null;
+                ticket.HeldMs+=ms;
+            }
+            ticket.Actions++;
+            consumed=false;
+            return permit=new(generation,now,target,tile,true,step.Motion,ticket);
+        }
+    }
+
+    public void EndCommand(CommandTicket ticket)
+    {
+        lock (gate) if (ticket==command) command=null;
     }
 
     private Tile? Resolve(string id) => profile?.Actions.SingleOrDefault(a => a.Verified && a.Id == id);
@@ -132,7 +177,8 @@ public sealed class ApprovalPolicy(IClock clock) : IApprovalPolicy
 
     public bool Current(Permit candidate)
     {
-        lock (gate) return armed && candidate != null && ReferenceEquals(candidate, permit) && generation == candidate.Generation;
+        lock (gate) return armed && candidate != null && ReferenceEquals(candidate, permit) && generation == candidate.Generation &&
+            (candidate.Command==null || candidate.Command==command && candidate.Command.Current(clock.Milliseconds));
     }
 
     public void Finish(Permit candidate)
@@ -145,6 +191,7 @@ public sealed class ApprovalPolicy(IClock clock) : IApprovalPolicy
     {
         ++generation;
         armed = false;
+        command = null;
         permit = null;
         pending = null;
         preview = null;

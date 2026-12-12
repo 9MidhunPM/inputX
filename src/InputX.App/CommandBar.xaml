@@ -74,9 +74,9 @@
          </ControlTemplate>
         </ToggleButton.Template>
        </ToggleButton>
-       <TextBlock x:Name="Empty" Text="{TemplateBinding Tag}" Foreground="#9CB2C9" Margin="11,1,28,1" Visibility="Hidden" IsHitTestVisible="False"/>
+       <TextBlock x:Name="Empty" Text="{TemplateBinding Tag}" VerticalAlignment="Center" Foreground="#9CB2C9" Margin="11,1,28,1" Visibility="Hidden" IsHitTestVisible="False"/>
        <TextBlock Text="{Binding SelectedItem, RelativeSource={RelativeSource TemplatedParent}}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="11,1,29,1" VerticalAlignment="Center" IsHitTestVisible="False"/>
-       <TextBlock Margin="0,1,11,0" FontFamily="Segoe Fluent Icons" Text="&#xE70D;" FontSize="13" Foreground="#C1D6E8" HorizontalAlignment="Right" IsHitTestVisible="False"/>
+       <TextBlock Margin="0,1,11,0" FontFamily="Segoe Fluent Icons" Text="&#xE70D;" VerticalAlignment="Center" FontSize="13" Foreground="#C1D6E8" HorizontalAlignment="Right" IsHitTestVisible="False"/>
        <Popup Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False">
         <Border Background="#152138" BorderBrush="#455876" BorderThickness="1" CornerRadius="10" Width="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="300" Margin="0,4">
          <ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer>
@@ -140,7 +140,7 @@
      <StackPanel><TextBlock Text="First-person controls" FontSize="13" Foreground="#A7B9CD"/><ComboBox x:Name="ProfilesList" Tag="Select a control profile" SelectionChanged="ProfileChanged" AutomationProperties.Name="Control profile"/></StackPanel>
      <StackPanel Grid.Column="2"><TextBlock Text="Command shortcut" FontSize="13" Foreground="#A7B9CD"/><ComboBox x:Name="Shortcut" AutomationProperties.Name="Open or close command bar"/></StackPanel>
     </Grid>
-    <TextBlock x:Name="Bindings" FontSize="14" Foreground="#C4D7EB" Margin="0,0,0,6"/>
+    <ScrollViewer MaxHeight="108" VerticalScrollBarVisibility="Auto"><TextBlock x:Name="Bindings" FontSize="14" Foreground="#C4D7EB" Margin="0,0,0,6"/></ScrollViewer>
     <CheckBox x:Name="Permitted" AutomationProperties.Name="Confirm offline play and these controls"><TextBlock Text="I checked the controls for this permitted offline single-player window." Width="457"/></CheckBox>
     <CheckBox x:Name="AllowVision" Visibility="Collapsed" AutomationProperties.Name="Allow selected game images and commands for this session"><TextBlock x:Name="VisionConsent" Width="457"/></CheckBox>
     <Grid Margin="0,12,0,0">

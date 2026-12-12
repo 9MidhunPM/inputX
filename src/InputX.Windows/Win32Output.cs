@@ -11,7 +11,10 @@ internal sealed class Win32Output(ITargetSession targets, Func<bool> stopReady) 
     [DllImport("user32")] internal static extern bool GetCursorPos(out Native.Point point);
     [DllImport("user32")] internal static extern nint WindowFromPoint(Native.Point point);
     private static bool Down(int key) => GetAsyncKeyState(key) < 0;
+    private static bool ModifierHeld => Down(16) || Down(17) || Down(18) || Down(91) || Down(92);
     public bool Eligible(TargetLease target) => stopReady() && targets.Foreground(target);
+    public bool CanMove(TargetLease target) => !ModifierHeld && !Down(1) && !Down(2) && !Down(4) &&
+        GetCursorPos(out var position) && Inside(target,position);
 
     internal static int Virtual(string code) => code switch
     {
@@ -27,7 +30,7 @@ internal sealed class Win32Output(ITargetSession targets, Func<bool> stopReady) 
     {
         stroke = default;
         int vk = Virtual(binding.Code);
-        if (vk == 0 || Down(vk) || Down(16) || Down(17) || Down(18) || Down(91) || Down(92)) return false;
+        if (vk == 0 || Down(vk) || ModifierHeld) return false;
         if (binding.Mouse)
         {
             if (!GetCursorPos(out var cursor) || !Inside(target,cursor) || Down(1) || Down(2)) return false;

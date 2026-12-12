@@ -29,7 +29,7 @@ public sealed class LiveSession : IDisposable
         Lease = lease;
         this.targets = targets;
         policy = new(clock);
-        policy.Configure(lease,profile,mode);
+        policy.Configure(lease,profile,mode,allowCommands:editor!=0 && commandKey!=0);
         executor = new(policy, new Win32Output(targets, () => Ready),clock,new Deadline());
         focus = new(lease.Window,editor);
         listener = new(lease,stopKey,switchKey,Revoke,SwitchPress,focus,commandKey,() =>
@@ -60,12 +60,42 @@ public sealed class LiveSession : IDisposable
         lock (gate) return Ready && policy.Arm(listener.Ready, Foreground);
     }
     public bool ReturnToTarget() => Ready && targets.Matches(Lease) && focus.ReturnToTarget();
-    public bool BeginCommand(long generation)
+    public CommandTicket? BeginCommand(long generation)
     {
         lock (gate)
-            return Ready && Armed && Generation==generation && targets.Matches(Lease) && focus.Start(Native.GetForegroundWindow());
+        {
+            if (!Ready || !Armed || Generation!=generation || !targets.Matches(Lease) ||
+                !focus.Start(Native.GetForegroundWindow())) return null;
+            var ticket=policy.BeginCommand(generation);
+            if (ticket==null) focus.Finish();
+            return ticket;
+        }
     }
-    public void EndCommand() => focus.Finish();
+    public void EndCommand(CommandTicket ticket)
+    {
+        policy.EndCommand(ticket);
+        focus.Finish();
+    }
+    public async Task<bool> StepAsync(CommandTicket ticket, GameStep step, long? sceneTime, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var registration=token.Register(()=>Stop("Command cancelled."));
+        var permit=policy.Step(ticket,step);
+        if (permit==null) return false;
+        var result=executor.Send(permit,sceneTime,token);
+        if (result is Delivery.Blocked or Delivery.Fault)
+        {
+            Revoke("Blocked. Check focus, held keys and pointer location.",result==Delivery.Fault);
+            return false;
+        }
+        if (result==Delivery.Holding)
+        {
+            // The independent deadline releases the key even if this continuation or WPF stalls.
+            await Task.Delay(permit.Tile!.Binding.DurationMs,token).ConfigureAwait(false);
+            executor.Lift();
+        }
+        return !token.IsCancellationRequested && Ready && Armed && Generation==permit.Generation && Foreground;
+    }
     public Delivery Direct(string id) => Send(policy.Direct(id));
     public Request BeginRequest() => policy.BeginRequest();
     public void Cancel() => policy.CancelRequest();

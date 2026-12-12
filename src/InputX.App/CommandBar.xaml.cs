@@ -96,7 +96,9 @@ internal sealed partial class CommandBar : Window
         Permitted.IsChecked=false;
         profile=(ProfilesList.SelectedItem as Option)?.Value;
         Bindings.Text=profile==null ? "Choose or edit your controls." :
-            string.Join("    ·    ",profile.Actions.Select(a=>$"{a.Label}  {a.Binding.Code}"));
+            string.Join("    ·    ",GameCommands.ForSession(profile).Actions.Select(a=>
+                $"{a.Label}  {a.Binding.Code}"+(a.Binding.Mode=="hold" ? $" ({a.Binding.DurationMs} ms)" : "")))+
+            "    ·    Relative camera";
     }
 
     private void EditControls(object sender,RoutedEventArgs args)
@@ -263,14 +265,14 @@ internal sealed partial class CommandBar : Window
         switching=true;
         try
         {
-            var reviewed=new Teaching(profile);
+            var reviewed=new Teaching(GameCommands.ForSession(profile));
             var rehearsal=new RecordingSink();
             long id=0;
             foreach (var a in profile.Actions)
                 if (!reviewed.Rehearse(a.Id,rehearsal,++id) || !reviewed.Approve(a.Id))
                 { Status("Check this profile before play."); return; }
-            profile=reviewed.Map;
-            var live=session=new LiveSession(clock,targets,game.Lease,profile,PlayMode.Assist,stopKey,
+            activeMap=reviewed.Map;
+            var live=session=new LiveSession(clock,targets,game.Lease,activeMap,PlayMode.Assist,stopKey,
                 editor:new WindowInteropHelper(this).Handle, commandKey:barKey);
             live.Stopped+=Stopped;
             live.ToggleBar+=ToggleFromShortcut;
@@ -295,24 +297,26 @@ internal sealed partial class CommandBar : Window
         finally { switching=false; }
     }
 
+    private Profile? activeMap;
     private async void Submit()
     {
-        if (session is not {Armed:true} live || profile==null || collapsed || !IsActive || switching || pending!=null) return;
+        if (session is not {Armed:true} live || activeMap==null || collapsed || !IsActive || switching || pending!=null) return;
         string input=Entry.Text.Trim();
         if (!SafeJson.Text(input,240)) { Status("Enter one short command."); return; }
         Entry.Clear();
-        if (SafeJson.Phrase(input) is "STOP" or "STOP NOW" or "CANCEL") { Halt("Stopped. Input is off."); return; }
+        if (GameCommands.IsStop(input)) { Halt("Stopped. Input is off."); return; }
         long generation=live.Generation;
-        using var job=pending=new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        CommandTicket? ticket=null;
+        using var job=pending=new CancellationTokenSource(CommandTicket.TimeoutMs);
         var token=job.Token;
         FoldTo(true);
         Status("Returning to the game…",true);
         try
         {
-            if (!await ReturnAsync(live,generation) || !live.BeginCommand(generation))
+            if (!await ReturnAsync(live,generation) || (ticket=live.BeginCommand(generation))==null)
             { live.Stop("Focus changed. Input is off."); return; }
             token.ThrowIfCancellationRequested();
-            var result=await PlayAsync(live,profile,input,generation,token);
+            var result=await PlayAsync(live,activeMap,input,ticket,token);
             if (!closing && live==session && live.Armed && generation==live.Generation)
                 Status(result+"   ·   "+shortcut);
         }
@@ -320,16 +324,18 @@ internal sealed partial class CommandBar : Window
         catch (Exception) { if (session==live) live.Stop("Couldn’t verify the command. Input is off."); }
         finally
         {
-            live.EndCommand();
+            if (ticket!=null) live.EndCommand(ticket);
             if (pending==job) pending=null;
         }
     }
 
-    private Task<string> PlayAsync(LiveSession live,Profile map,string input,long generation,CancellationToken token)
+    private async Task<string> PlayAsync(LiveSession live,Profile map,string input,CommandTicket ticket,CancellationToken token)
     {
-        var action=Communication.Resolve(input,map.Actions);
-        if (action==null) return Task.FromResult("Type an action from your controls.");
-        var result=live.Direct(action.Id);
-        return Task.FromResult(result is Delivery.Sent or Delivery.Holding ? $"Sent {action.Label}. Check the game." : "Blocked.");
+        var action=GameCommands.Basic(input,map);
+        if (action==null) return "I need a matching control.";
+        var label=action.Motion==null ? map.Actions.Single(a=>a.Id==action.ActionId).Label : "Camera";
+        Status(label+"…",true);
+        if (!await live.StepAsync(ticket,action,null,token)) { live.Stop("Command blocked."); return "Stopped."; }
+        return $"Sent {label}. Check the game.";
     }
 }

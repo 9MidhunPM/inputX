@@ -10,6 +10,8 @@ public class DispatchTests
         public long Milliseconds { get; set; }
         public bool Ready = true, Held, Focus = true;
         public int Checks, AllowChecks = 4, Due;
+        public bool Camera=true;
+        public bool CanMove(TargetLease target) => Camera && !Held;
         public Queue<int> Counts = new();
         public List<Stroke[]> Writes = [];
         public Action? Alarm;
@@ -47,6 +49,37 @@ public class DispatchTests
         policy.Configure(lease,new(1,"p_test","Example",1,[tile]),PlayMode.Assist);
         Assert.True(policy.Arm(true,true));
         return policy.Direct(tile.Id)!;
+    }
+
+    [Fact]
+    public void ACameraCommandIsASingleRelativeMoveWithNoKeyRelease()
+    {
+        var tile = new Tile("a_test","custom","Test","hand",[],new("A","tap",0),"manual",true);
+        policy.Configure(lease,new(1,"p_test","Example",1,[tile]),PlayMode.Assist,true);
+        Assert.True(policy.Arm(true,true));
+        var ticket=policy.BeginCommand(policy.Generation)!;
+        var p=policy.Step(ticket,new(null,new(-9,0)))!;
+        Assert.Equal(Delivery.Sent,executor.Send(p));
+        var native=Assert.Single(Assert.Single(rig.Writes)).Native();
+        Assert.Equal(0U,native.Type);
+        Assert.Equal(-9,native.Data.Mouse.X);
+        Assert.Equal(0,native.Data.Mouse.Y);
+        Assert.Equal(1,native.Data.Mouse.Flags);
+        rig.Camera=false;
+        var blocked=policy.Step(ticket,new(null,new(0,8)))!;
+        Assert.Equal(Delivery.Blocked,executor.Send(blocked));
+        executor.Stop();
+        Assert.Single(rig.Writes);
+    }
+
+    [Fact]
+    public void CancellationBeforeTheLastGuardDoesNotWrite()
+    {
+        var p=Permit(200);
+        using var interrupt=new CancellationTokenSource();
+        interrupt.Cancel();
+        Assert.Equal(Delivery.Blocked,executor.Send(p,null,interrupt.Token));
+        Assert.Empty(rig.Writes);
     }
 
     [Fact]
