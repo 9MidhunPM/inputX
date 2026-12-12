@@ -34,13 +34,16 @@ public sealed class Payload
     public string Text { get; }
     public ImmutableArray<byte> Png { get; }
     public string After { get; }
+    public bool Facing { get; }
     public Payload(Analysis task, IEnumerable<Tile> catalog, string request,string goal, ImmutableArray<byte> png,
-        Mark? point=null,string after="none")
+        Mark? point=null,string after="none",bool facing=false)
     {
         Task=task;
         SafeJson.Require(after=="none" || task==Analysis.Decide && after is "interact" or "look_up" or "enter",
             "Unknown visual check.");
         After=after;
+        SafeJson.Require(!facing || task==Analysis.Decide && after=="none","Check the camera request.");
+        Facing=facing;
         SafeJson.Require(Enum.IsDefined(task) && SafeJson.Text(request,300,true) && SafeJson.Text(goal,120,true),"Check the request length.");
         var actions = catalog.Where(a=>a.Verified).Select(a=>new { id=a.Id,label=a.Label }).ToArray();
         Ids=[..actions.Select(a=>a.id)];

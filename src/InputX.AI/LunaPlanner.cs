@@ -28,7 +28,7 @@ public sealed class LunaPlanner(HttpClient client,IClock clock,Func<string?> cre
     {
         var parts=new List<object> { new { type="input_text",text=p.Text } };
         if (!p.Png.IsEmpty) parts.Add(new { type="input_image",image_url="data:image/png;base64,"+Convert.ToBase64String(p.Png.AsSpan()) });
-        if (p.Task==Analysis.Decide) return Decisions.Body([..parts],p.After);
+        if (p.Task==Analysis.Decide) return Decisions.Body([..parts],p.After,p.Facing);
         var schemaName=p.Task switch { Analysis.Discover=>"discovery",Analysis.Arrange=>"board",Analysis.Navigate=>"navigation",_=>"suggestion" };
         using var schema=JsonDocument.Parse(Resource(schemaName+".schema.json"));
         return new
@@ -97,7 +97,7 @@ public sealed class LunaPlanner(HttpClient client,IClock clock,Func<string?> cre
         if (root.TryGetProperty("usage",out var usage) && usage.ValueKind==JsonValueKind.Object &&
             usage.TryGetProperty("total_tokens",out var count) && count.TryGetInt32(out var used) && used>=0)
             Interlocked.Add(ref tokens,used);
-        if (p.Task==Analysis.Decide) return new(Decision:Decisions.Parse(root,p.After!="none"));
+        if (p.Task==Analysis.Decide) return new(Decision:Decisions.Parse(root,p.After!="none",p.Facing));
         if (root.GetProperty("status").GetString()!="completed" ||
             root.TryGetProperty("error",out var error) && error.ValueKind!=JsonValueKind.Null) return new(Problem.Invalid);
         string? text=null;

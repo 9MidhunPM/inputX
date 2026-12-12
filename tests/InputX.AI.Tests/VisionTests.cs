@@ -105,6 +105,27 @@ public sealed class VisionTests
     }
 
     [Theory]
+    [InlineData("look_up")]
+    [InlineData("look_down")]
+    [InlineData("centered")]
+    public async Task FacingNeverOffersAdvanceAndApproachNeverRequestsPitch(string choice)
+    {
+        string[] options=["turn_left","turn_right","look_up","look_down","centered","stop"];
+        var scores=options.Select(value=>new {value,probability=value==choice?.95:.01});
+        var json=System.Text.Json.Nodes.JsonNode.Parse(Decision())!;
+        json["answers"]![4]!["choice"]=choice;
+        json["answers"]![4]!["probabilities"]=JsonSerializer.SerializeToNode(scores);
+        var network=new Network(json.ToJsonString());
+        var api=new LunaPlanner(new(network),new Time(),()=>Guid.NewGuid().ToString("N"));
+        var payload=new Payload(Analysis.Decide,[],"subject","",[..Image],new(.5,.31),facing:true);
+        var result=await api.PlanAsync(payload.Approve(),default);
+        Assert.Equal(choice,result.Decision?.Next);
+        Assert.Contains("look_up",network.Body);
+        Assert.DoesNotContain("\"advance\"",network.Body);
+        Assert.Equal(Problem.Invalid,(await api.PlanAsync(Request(Analysis.Decide).Approve(),default)).Problem);
+    }
+
+    [Theory]
     [InlineData("interact")]
     [InlineData("enter")]
     [InlineData("look_up")]
