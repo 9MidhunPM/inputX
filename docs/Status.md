@@ -9,7 +9,7 @@
 | M0 skeleton | Implemented | 2026-12-12 release build on Windows x64 10.0.26300 with SDK 10.0.405 and Desktop runtime 10.0.16. Locked restore of eight projects succeeded. 27 Core tests passed including 1,000 deterministic sessions. Launched the practice executable and observed one UI activation advance 21 to 22. This was software input to the practice pad only. Physical touch untested. |
 | M1 teaching | Manual editor built | 29 Core tests pass. TeachingTests cover simulated remapping, revoked trust, rehearsal and cross-profile role order. Physical interaction and saved preference restart checks pending. |
 | M2 Windows | First build for operator | Release passed 29 Core and 14 Windows tests with no real sends. Empty AI suite at this milestone. Handed off a self-contained x64 build with local manual teaching and nonactivating rail. Device acceptance remains open. |
-| M3 Luna | Pending | Mock, opt-in live run and P0 report |
+| M3 Luna | Adapter checks passed | 25 offline tests of Responses, contracts, privacy and failure handling. No account request. Five projection, frame and masking checks passed. Live discovery untested. |
 | M4 alternative inputs | Pending | Switch, speech, silent path and memory |
 | M5 point and step | Pending | Calibration, tracking loss and safe halt |
 | M6 publishing | Pending | SHA-256, clean account and notices |
@@ -26,7 +26,7 @@ Record UTC time, commit, build hash, configuration, processor architecture, OS a
 
 | Target alias | Controls learned | Local keys | Touch | Stop | Switch | Hint | Point and step | Evidence |
 |---|---|---|---|---|---|---|---|---|
-| Offline lab | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Pending |
+| Offline lab | Two visible directions reviewed by hand | Attribution unverified | Untested | Disarmed after focus change | Untested | Untested | Untested | The PC displayed the isolated receiver and two reviewed tiles. At 05:03 UTC the event monitor showed 6 downs, 6 ups, 0 repeats, 0 held, 0 touch downs, 1 mouse down and 0 pen downs. No established input source or tap denominator. This is not a clean delivery test. |
 | Primary app | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Pending |
 | Withheld app | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Pending |
 
