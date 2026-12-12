@@ -5,7 +5,7 @@ import signal
 import sys
 import time
 
-from .commands import parse
+from .commands import Unrecognized, parse
 from .plans import split_plan
 from .desktop import Guard, Session, Fault, Cancelled, notify, command_bar
 from .profile import Profile, ROOT
@@ -39,13 +39,16 @@ def _survival(session, cmd):
         if cmd.action == "pickup":
             pick_up_wood(session, bridge)
         else:
-            collect(session, bridge, axe=cmd.after == "axe")
+            collect(session, bridge, axe=cmd.after == "axe", selector=cmd.selector)
     elif cmd.action == "animal":
         from .animal import perform
         perform(session, bridge)
     elif cmd.action == "livestock":
-        from .animal import approach
-        approach(session, bridge, cmd.target, cmd.after == "walk")
+        from .animal import approach, find
+        if cmd.after == "find":
+            find(session, bridge, cmd.target, selector=cmd.selector)
+        else:
+            approach(session, bridge, cmd.target, cmd.after == "walk", selector=cmd.selector)
     elif cmd.action in {"tools","craft"}:
         from .station import open_table
         from .workbench import make_tools, plan_tools

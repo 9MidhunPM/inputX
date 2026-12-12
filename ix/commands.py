@@ -3,6 +3,10 @@ from dataclasses import dataclass
 import re
 
 
+class Unrecognized(ValueError):
+    """A complete request without a local match, eligible for Luna."""
+
+
 @dataclass(frozen=True)
 class Command:
     action: str
@@ -10,6 +14,7 @@ class Command:
     target: str = ""
     after: str = ""
     degrees: float = 0
+    selector: str = ""
 
 
 _HOUSE = r"(?:the|that|this|a) house"
@@ -52,15 +57,47 @@ _QUARRY = re.compile(
     rf"(?:at ?least )?({_COUNT}) (?:(?:pieces|blocks) of )?cobble ?stone|"
     rf"cobble ?stone,? (?:at ?least )?({_COUNT})(?: of it)?)")
 
+# A target reference is independent of the action. Keep the selector
+# through a plan instead of treating "nearest" as another filler word.
+_TREE = (r"(?:(?:a|that|this|the) )?(?:(?P<near>closest|nearest) )?(?:visible )?tree"
+         r"(?: (?:(?P<relative>(?:(?:that|which) is )?(?:closest|nearest)(?: to (?:me|us))?)"
+         r"|(?:right )?(?:in front of me|over there|ahead|here)|(?:that )?i(?: am|'m) (?:looking|pointing) at))?")
+_WOOD = r"(?:get|bring|gather|collect|harvest|mine|chop)(?: me)? (?:(?:some|more|the) )?(?:wood|logs)"
+_AXE = r"(?: (?:with|using) (?:that|this|the|my|an?) axe)?"
+_HARVEST = re.compile(
+    rf"(?P<verb>mine|harvest|break|fell|(?:cut|chop)(?: down)?|{_WOOD} from) {_TREE}"
+    rf"(?P<down> down)?(?P<axe>{_AXE})(?: now| for me)?")
+_TREE_GOAL = re.compile(rf"(?P<verb>{_APPROACH}|(?P<find>find|locate|show me)|"
+                        rf"(?P<face>look at|look towards?|turn towards?|face|aim at)) {_TREE}")
+
+
+def _tree_command(text):
+    match = _HARVEST.fullmatch(text)
+    if match:
+        if match["down"] and match["verb"] not in {"cut", "chop", "break"}:
+            return None
+        action = "harvest"
+    else:
+        match = _TREE_GOAL.fullmatch(text)
+        if not match:
+            return None
+        action = "face" if match["face"] else "find" if match["find"] else "approach"
+    return Command(action, target="tree", after="axe" if action == "harvest" and match["axe"] else "",
+                   selector="nearest" if match["near"] or match["relative"] else "")
+
 
 def _survival(text: str) -> Command | None:
-    animal = re.fullmatch(rf"(?:(?P<walk>{_APPROACH})|look at|look towards?|turn towards?|face) "
-                          r"(?:(?:a|this|that|the) )?(?P<species>[a-z]+)", text)
+    animal = re.fullmatch(rf"(?:(?P<walk>{_APPROACH})|look at|look towards?|turn towards?|face|"
+                          r"(?P<find>find|locate|where is|where's|do you see|can you see|is there)) "
+                          r"(?:(?:a|this|that|the) )?(?P<near>nearest |closest )?(?P<species>[a-z]+)", text)
     if animal and animal["species"] in LIVESTOCK:
-        return Command("livestock", target=animal["species"], after="walk" if animal["walk"] else "look")
-    harvest = re.fullmatch(
-        r"(?:(?:collect|gather|harvest) (?:(?:some|more) )?wood(?: from (?:that|this|the|a) tree)?|"
-        r"chop (?:down )?(?:that|this|the) tree)( with (?:that|this|the|my|a) axe)?", text)
+        return Command("livestock", target=animal["species"],
+                       after="walk" if animal["walk"] else "find" if animal["find"] else "look",
+                       selector="nearest" if animal["near"] else "")
+    tree = _tree_command(text)
+    if tree:
+        return tree
+    harvest = re.fullmatch(rf"{_WOOD}({_AXE})", text)
     if harvest:
         return Command("harvest", target="tree", after="axe" if harvest[1] else "")
     if re.fullmatch(r"pick ?up (?:all )?(?:the |that |this )?(?:wood|logs)", text):
@@ -103,7 +140,8 @@ def _survival(text: str) -> Command | None:
 def request_text(text: str) -> str:
     # Keep the entire request after removing a few polite forms. A prefix
     # match would accidentally accept layered or negated instructions.
-    text = re.sub(r"^(?:(?:hey )?input ?x[, ]+)?(?:(?:can|could|would) you )?(?:please[, ]+)?", "", text)
+    text = re.sub(r"^(?:(?:hey )?input ?x[, ]+)?(?:(?:can|could|would|will) (?:you|u) |"
+                  r"i (?:want|need) you to |(?:help me|please help me) )?(?:please[, ]+)?", "", text)
     return re.sub(r"[, ]+please$", "", text)
 
 
@@ -121,6 +159,9 @@ def parse(text: str) -> Command:
     if text.rstrip(".!") in ANIMAL_COMMANDS:
         return Command("animal")
     text = request_text(text.rstrip(".?!"))
+    # Correct only target words, never guess a verb, a quantity or a negation.
+    text = re.sub(r"\b(?:cloest|closeest|closet|closeset|clostest) tree\b", "closest tree", text)
+    text = re.sub(r"\b(?:neerest|neareast|neareset) tree\b", "nearest tree", text)
     if text in _STOPS:
         return Command("stop")
     question = text.replace("what's ", "what is ")
@@ -156,9 +197,11 @@ def parse(text: str) -> Command:
         if slot[1].isdigit():
             return Command("select", target=slot[1])
         raise ValueError("Choose a hotbar slot from one to nine")
-    block = re.fullmatch(r"(break|place) (?:the |a |that |this )?block", text)
+    block = re.fullmatch(r"(break|mine|dig|remove|place) (?:the |a |that |this )?block"
+                         r"(?: (?:right )?(?:in front of me|(?:that )?i(?: am|'m) (?:looking|pointing|aiming) at|"
+                         r"under (?:my |the )?crosshair|for me))?", text)
     if block:
-        return Command(block[1], target="block")
+        return Command("place" if block[1] == "place" else "break", target="block")
     craft = re.fullmatch(r"(?:make|craft) (.+)", text)
     if craft and craft[1] in _RECIPES:
         return Command("craft", target=_RECIPES[craft[1]])
@@ -206,4 +249,4 @@ def parse(text: str) -> Command:
         if action == "approach" and target["name"] == "water":
             raise ValueError("I can look at water. Walking requires a dry route.")
         return Command(action, target=target["name"])
-    raise ValueError("Unknown command. Try jump, walk forward, turn left or stop.")
+    raise Unrecognized("I couldn't match that locally. Use ./play for Luna or rephrase the request.")

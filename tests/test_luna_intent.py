@@ -20,7 +20,7 @@ class NaturalGoals(unittest.TestCase):
     def test_single_targets_without_image_or_controls_in_payload(self):
         for phrase, canonical in (
             ("Walk until u reach that house!", "walk to the house"),
-            ("Can you walk over there to the nearest tree?", "walk to that tree"),
+            ("Can you walk over there to the nearest tree?", "walk to the nearest tree"),
             ("Please get a little closer to that chest", "walk to the chest"),
             ("Turn and face that wooden house", "face the house"),
             ("Look directly at the water over there", "face the water"),

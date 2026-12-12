@@ -34,8 +34,15 @@ def _angle(view, tree):
     return math.degrees(math.atan2(math.hypot(right, up), depth))
 
 
-def _select(view, pin=None, *, harvesting=False):
-    """Honor an explicit aim or a pinned tree before ranking the treeline."""
+def _hit(tree, hit):
+    return (hit["x"] == tree["x"] and hit["z"] == tree["z"]
+            and tree["y"] <= hit["y"] < tree["y"] + tree["height"]) or _matches_crown(tree, hit)
+
+
+def _select(view, pin=None, *, harvesting=False, selector=""):
+    """Keep a pinned tree. Otherwise use the requested selection rule once."""
+    if selector not in {"", "nearest"}:
+        raise Fault("Unknown tree selection")
     candidates = view["trees"]
     if pin:
         for t in candidates:
@@ -45,13 +52,24 @@ def _select(view, pin=None, *, harvesting=False):
     if not candidates:
         raise Fault("I can't see a tree in the loaded view. Aim at its trunk or leaves")
     hit = view.get("hit")
+    if selector == "nearest":
+        # Crown aim coordinates can move as leaves obscure a trunk. Measure
+        # from the player's feet to the center of the trunk at ground level.
+        distances = [math.hypot(_distance(view, t), t["y"] - view["y"]) for t in candidates]
+        closest = min(distances)
+        group = [t for t,d in zip(candidates, distances) if d - closest < .05]
+        if len(group) == 1:
+            return group[0]
+        pointed = [t for t in group if hit and _hit(t, hit)]
+        if len(pointed) == 1:
+            return pointed[0]
+        raise Fault("Two trees are equally close. Aim at one and say “that tree”")
     if hit:
-        for t in candidates:
-            if (hit["x"] == t["x"] and hit["z"] == t["z"]
-                    and t["y"] <= hit["y"] < t["y"] + t["height"]):
-                return t
-            if _matches_crown(t, hit):
-                return t
+        pointed = [t for t in candidates if _hit(t, hit)]
+        if len(pointed) > 1:
+            raise Fault("Two trees share that aim point. Aim at a trunk")
+        if pointed:
+            return pointed[0]
     elif len(candidates) > 1 and abs(view["pitch"]) < 89:
         # Beyond interaction reach Minecraft returns no hit. A player can
         # point directly at the base of a visible tree even when its sampled
@@ -85,6 +103,22 @@ def _select(view, pin=None, *, harvesting=False):
                     and max(abs(a["x"]-b["x"]), abs(a["z"]-b["z"])) <= 1)):
             return a
     raise Fault("Two trees look possible. Aim closer to the one you want")
+
+
+def _identity(tree):
+    return tree["x"], tree["y"], tree["z"], tree["height"], tree.get("id")
+
+
+def _plan_tree(session, view, *, selector="", harvesting=False):
+    tree = _select(view, session.plan_target, selector=selector, harvesting=harvesting)
+    identity = _identity(tree)
+    signature = (view["world"], identity)
+    previous = getattr(session, "tree_signature", None)
+    if session.plan_target and isinstance(previous, tuple) and previous != signature:
+        raise Fault("The selected tree changed between steps")
+    session.plan_target = ("tree", identity[:3])
+    session.tree_signature = signature
+    return tree
 
 
 def _projection(view, tree, size, fov):
@@ -161,13 +195,12 @@ def perform(session, bridge, cmd, image, debug):
     if (cmd.target != "tree" or cmd.action not in {"face", "find", "approach"}
             or cmd.after and (cmd.action != "approach" or cmd.after != "up")):
         raise Fault("Unsupported tree command")
-    session.progress("Finding the tree", "Scanning")
+    selector = cmd.selector
+    session.progress("Finding the nearest tree" if selector == "nearest" else "Finding the tree", "Scanning")
     view = bridge.read("trees")
     routed = getattr(bridge, "supports_routes", False) is True
-    tree = _select(view, session.plan_target if routed else None)
-    identity = tuple(tree[k] for k in ("x", "y", "z", "height"))
-    if routed:
-        session.plan_target = ("tree", identity[:3])
+    tree = _plan_tree(session, view, selector=selector) if routed else _select(view, selector=selector)
+    identity = _identity(tree)
     if debug or cmd.action == "find":
         target = _projection(view, tree, image.size, session.profile.fov)
         preview(image, target, "tree")
@@ -183,7 +216,7 @@ def perform(session, bridge, cmd, image, debug):
             raise Fault("The world changed or the tree observation expired")
         view = updated
         for candidate in view["trees"]:
-            if tuple(candidate[k] for k in ("x", "y", "z", "height")) == identity:
+            if _identity(candidate) == identity:
                 tree = candidate
                 return
         raise Fault("I lost sight of that tree")

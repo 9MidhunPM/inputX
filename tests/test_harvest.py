@@ -3,8 +3,10 @@ import math
 import unittest
 from unittest.mock import Mock
 
+from ix.commands import parse
 from ix.desktop import Cancelled, Fault
 from ix.harvest import collect, pickup, pick_up_wood
+from ix.tree_goal import _plan_tree
 from tests.test_terrain import cell
 from tests.test_travel import Motion
 
@@ -85,6 +87,40 @@ def item(z=5, name="oak_log", number=3, entity=1):
 
 
 class Harvest(unittest.TestCase):
+    def test_mining_nearest_ignores_a_farther_tree_in_the_crosshair(self):
+        grove = Grove()
+        def aimed_at_other(view):
+            if "safeBreak" not in view:
+                view["trees"].insert(0,dict(grove.tree,x=2,z=11))
+                view["hit"] = dict(x=2,y=65,z=11,id="oak_log")
+        grove.disturb = aimed_at_other
+        cmd = parse("mine the cloest tree")
+        self.assertEqual(cmd.action,"harvest")
+        collect(grove.session,grove,selector=cmd.selector)
+        self.assertEqual(grove.session.plan_target,("tree",(0,64,7)))
+        self.assertEqual(len(grove.broken),5)
+
+    def test_mining_nearest_keeps_previously_pinned_tree(self):
+        grove = Grove()
+        _plan_tree(grove.session,grove.read("trees"),selector="nearest")
+        grove.disturb = lambda v: v["trees"].insert(0,dict(grove.tree,x=1,z=4))
+        collect(grove.session,grove,selector="nearest")
+        self.assertEqual(grove.session.plan_target,("tree",(0,64,7)))
+        self.assertEqual(len(grove.broken),5)
+
+    def test_tied_or_replaced_trees_never_start_harvesting(self):
+        for variant in ("tie","lost","species","height"):
+            grove = Grove()
+            if variant == "tie":
+                grove.disturb = lambda v: v["trees"].append(dict(grove.tree,x=7,z=0))
+            else:
+                _plan_tree(grove.session,grove.read("trees"),selector="nearest")
+                grove.tree.update({"lost":{"x":1},"species":{"id":"birch_log"},"height":{"height":4}}[variant])
+            with self.subTest(variant=variant), self.assertRaises(Fault):
+                collect(grove.session,grove,selector="nearest")
+            self.assertFalse(grove.events)
+            self.assertFalse(grove.broken)
+
     def test_walk_to_tree_then_collect_one_pinned_column_and_level_camera(self):
         grove = Grove()
         collect(grove.session,grove)

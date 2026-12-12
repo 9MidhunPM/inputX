@@ -72,7 +72,7 @@ class SurvivalCommands(unittest.TestCase):
             with self.assertRaises(ValueError):
                 split_plan(f"walk to that {species} then kill that animal")
         for text in ("look at that animal", "walk to that animal", "walk to that horse", "look at that wolf",
-                     "look at that cow or pig", "attack that sheep", "find that cow"):
+                     "look at that cow or pig", "attack that sheep", "find that horse"):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 parse(text)
             self.assertFalse(accepted(words(text)))

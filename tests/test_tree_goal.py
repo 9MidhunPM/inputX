@@ -69,6 +69,66 @@ class TreeGoal(unittest.TestCase):
         scene.view["hit"] = dict(x=1, y=1, z=3)
         self.assertEqual(_select(scene.view)["x"], 1)
 
+    def test_nearest_uses_base_distance_even_when_crosshair_and_crown_suggest_otherwise(self):
+        aimed = trunk(0,4)
+        nearest = dict(trunk(1,3,8), crown=True, aimX=3.5, aimZ=5.5)
+        uphill = dict(trunk(-1,2), y=5)
+        view = Scene(aimed).view
+        view.update(trees=[aimed,uphill,nearest], hit=dict(x=0,y=1,z=4,id="oak_log"))
+        self.assertIs(_select(view), aimed)
+        for harvesting in (True,False):
+            self.assertIs(_select(view,selector="nearest",harvesting=harvesting), nearest)
+        with self.assertRaisesRegex(Fault, "Unknown"):
+            _select(view,selector="unknown")
+
+    def test_nearest_requires_an_unambiguous_tie_break(self):
+        left,right = trunk(-1,3),trunk(1,3)
+        view = Scene(left).view
+        view["trees"] = [left,right]
+        for harvesting in (True,False):
+            with self.assertRaisesRegex(Fault, "equally close"):
+                _select(view,selector="nearest",harvesting=harvesting)
+        view["hit"] = dict(x=1,y=1,z=3,id="oak_log")
+        self.assertIs(_select(view,selector="nearest",harvesting=True), right)
+
+    def test_shared_leaf_hit_does_not_choose_a_random_tree(self):
+        left, right = [dict(trunk(x,3,5.5), crown=True, aimX=.5, aimZ=3.5) for x in (-1,1)]
+        view = Scene(left).view
+        view.update(trees=[left,right], hit=dict(x=0,y=5,z=3,id="oak_leaves"))
+        for selector in ("", "nearest"):
+            with self.assertRaisesRegex(Fault, "Two trees"):
+                _select(view,selector=selector,harvesting=True)
+
+    def test_find_face_and_approach_pin_first_nearest_tree_across_steps(self):
+        scene = Scene(dict(trunk(2,3),id="oak_log"))
+        scene.supports_routes = True
+        self.session.plan_target = None
+        other = dict(trunk(0,7),id="oak_log")
+        scene.view["trees"].append(other)
+        def execute(phrase):
+            cmd = parse(phrase)
+            self.assertEqual(cmd.selector,"nearest")
+            perform(self.session,scene,cmd,self.image,False)
+        with patch("ix.tree_goal.preview"):
+            execute("find the nearest tree")
+        self.assertEqual(self.session.plan_target, ("tree", (2,0,3)))
+        other["z"] = 2
+        execute("face the closest tree")
+        self.assertAlmostEqual(scene.view["yaw"], math.degrees(math.atan2(-2,3)))
+        with patch("ix.travel.approach") as route:
+            route.return_value = dict(scene.view,focus=scene.view["trees"][0])
+            execute("walk to the nearest tree")
+            self.assertEqual(route.call_args.args[2]["x"],2)
+        scene.view["trees"].pop(0)
+        with self.assertRaisesRegex(Fault, "changed"):
+            execute("walk to the nearest tree")
+
+    def test_same_position_replacement_after_aim_is_rejected(self):
+        scene = Scene(dict(trunk(1,5),id="oak_log"))
+        scene.after = lambda v: v["trees"][0].update(id="birch_log")
+        with self.assertRaisesRegex(Fault,"lost sight"):
+            self.execute(scene,"look at that tree")
+
     def test_aim_at_far_trunk_base_overrides_tied_sample_heights(self):
         scene = Scene(trunk(0,3,69.5))
         scene.view.update(x=-5.5, z=-1.347, eye=69.62, yaw=310.27, pitch=10.52)

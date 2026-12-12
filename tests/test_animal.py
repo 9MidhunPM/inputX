@@ -3,7 +3,7 @@ import math
 import unittest
 from unittest.mock import Mock, call, patch
 
-from ix.animal import approach, perform
+from ix.animal import approach, find, perform
 from ix.desktop import Cancelled, Fault
 from tests.test_terrain import scene, cell
 from tests.test_travel import Motion
@@ -212,7 +212,9 @@ class Herd(Motion):
         current = super().read(query)
         if query == "livestock":
             current["livestock"] = [*self.others,self.target.copy()]
-            cell(current,0,9,None)
+            x, z = math.floor(self.target["x"]), math.floor(self.target["z"])
+            if current["x0"] <= x < current["x0"]+21 and current["z0"] <= z < current["z0"]+21:
+                cell(current,x,z,None)
         else:
             close = math.hypot(self.x-self.target["x"], self.z-self.target["z"]) <= 3
             current.update(entityHit=close,animalMode=True,animal=self.target.copy() if close else None)
@@ -300,6 +302,65 @@ class Guidance(unittest.TestCase):
         with self.assertRaisesRegex(Fault, "lost sight"):
             approach(self.b.session,self.b,"cow",True)
         self.assertFalse(self.b.events)
+
+    def test_rendered_sheep_beyond_local_map_replans_until_in_reach(self):
+        self.b.target.update(id="sheep", z=44.5)
+        def rendered(v):
+            hit = self.b.face.called and abs(self.b.z-44.5) <= 2.6
+            v.update(renderDistance=96, livestock=[],
+                     visibleLivestock=[dict(self.b.target, pointed=True, hit=hit, aimY=64.8)])
+        self.b.disturb = rendered
+        approach(self.b.session,self.b,"sheep",True)
+        self.assertEqual(set(self.b.queries), {"livestock"})
+        self.assertGreater(self.b.z,41.9)
+        self.b.face.assert_called_once_with(.5,64.8,44.5)
+        self.b.session.report.assert_called_once_with("Stopped near the sheep")
+
+    def test_find_nearest_reports_direction_without_camera_or_input(self):
+        near = mob(id="sheep", entity=17, x=-4.5, z=5.5)
+        far = mob(id="sheep", z=29.5, pointed=True)
+        self.b.disturb = lambda v: v.update(visibleLivestock=[far,near])
+        find(self.b.session,self.b,"sheep","nearest")
+        self.b.session.waypoint.assert_called_once_with(-4.5,64.5,5.5)
+        self.b.session.report.assert_called_once_with("Sheep   ·   7.2 blocks   ·   45° right")
+        self.b.face.assert_not_called()
+        self.assertFalse(self.b.events)
+        self.assertEqual(self.b.queries,["livestock"])
+
+    def test_face_prefers_pointed_sheep_unless_nearest_was_explicit(self):
+        near = mob(id="sheep", entity=17, x=-4.5, z=5.5)
+        far = mob(id="sheep", z=29.5, pointed=True, aimY=65.)
+        self.b.disturb = lambda v: v.update(visibleLivestock=[far,near])
+        approach(self.b.session,self.b,"sheep",False)
+        self.b.face.assert_called_once_with(.5,65.,29.5)
+        self.b.session.plan_target = None
+        approach(self.b.session,self.b,"sheep",False,selector="nearest")
+        self.b.face.assert_called_with(-4.5,64.5,5.5)
+        self.assertFalse(self.b.events)
+
+    def test_empty_visibility_wins_over_legacy_nearby_list(self):
+        self.b.disturb = lambda v: v.update(visibleLivestock=[])
+        with self.assertRaisesRegex(Fault, "can't see"):
+            find(self.b.session,self.b,"cow")
+        self.b.face.assert_not_called()
+        self.assertFalse(self.b.events)
+
+    def test_obstructed_crosshair_does_not_confirm_arrival(self):
+        self.b.target.update(id="sheep", z=2.5)
+        self.b.disturb = lambda v: v.update(visibleLivestock=[dict(self.b.target,hit=False)])
+        with self.assertRaisesRegex(Fault,"within reach"):
+            approach(self.b.session,self.b,"sheep",True)
+        self.b.session.report.assert_not_called()
+
+    def test_lost_rendered_observation_never_falls_back_while_walking(self):
+        def disappear(v):
+            if not self.b.held:
+                v["visibleLivestock"] = [self.b.target.copy()]
+        self.b.disturb = disappear
+        with self.assertRaisesRegex(Fault, "Lost"):
+            approach(self.b.session,self.b,"cow",True)
+        self.assertEqual([op for op,_ in self.b.events],["hold","up"])
+        self.b.session.report.assert_not_called()
 
 
 class FleeingMob(Motion):

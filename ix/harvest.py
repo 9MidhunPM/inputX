@@ -5,7 +5,7 @@ from .blocks import _inventory, _point
 from .desktop import Fault
 from .terrain import plan
 from .travel import _move, _safe, approach
-from .tree_goal import _select
+from .tree_goal import _plan_tree
 
 
 def _log(name):
@@ -210,7 +210,7 @@ def _beneath(session, bridge, tree):
     raise Fault("I couldn't reach the rest of the trunk")
 
 
-def collect(session, bridge, axe=False):
+def collect(session, bridge, axe=False, selector=""):
     """Take at most six contiguous logs from a single natural tree."""
     session.progress("Checking the trunk and your inventory", "Scanning")
     start = bridge.read("trees")
@@ -219,11 +219,7 @@ def collect(session, bridge, axe=False):
         raise Fault("Collect logs in Survival with the updated InputX mod")
     if not start["grounded"]:
         raise Fault("Stand on the ground in Survival to collect logs")
-    tree = _select(start, session.plan_target, harvesting=True)
-    pin = ("tree", _point(tree))
-    if session.plan_target and session.plan_target != pin:
-        raise Fault("The selected tree changed between steps")
-    session.plan_target = pin
+    tree = _plan_tree(session, start, selector=selector, harvesting=True)
     x,y,z = _point(tree)
     name = tree["id"]
     total = min(6, tree["height"])

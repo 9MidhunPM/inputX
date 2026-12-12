@@ -1,4 +1,5 @@
 """A second opinion for longer navigation requests. No model-generated controls."""
+from dataclasses import replace
 import math
 import re
 
@@ -150,4 +151,7 @@ def resolve(session, image, text: str) -> Command:
     data, _ = Perception(session).ask("decisions", payload, image)
     if not _confirmed(data, expected, set(commands) | {_OTHER}):
         raise ValueError("I couldn't confirm which navigation action you meant")
-    return commands[expected]
+    command = commands[expected]
+    if noun == "tree" and set(phrase.split()) & {"nearest", "closest"}:
+        return replace(command, selector="nearest")
+    return command

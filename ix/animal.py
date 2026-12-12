@@ -20,47 +20,104 @@ def _point(mob):
     return mob["x"], mob["y"], mob["z"]
 
 
+def _aim(mob):
+    return tuple(mob.get("aim"+axis.upper(),mob[axis]) for axis in "xyz")
+
+
 def _error(view, mob):
     from .tree_goal import _camera
-    side, up, depth = _camera(view, _point(mob))
+    side, up, depth = _camera(view, _aim(mob))
     return math.degrees(math.atan2(math.hypot(side,up), depth))
 
 
-def approach(session, bridge, species, walk):
+def _distance(view, mob):
+    return math.dist(_point(mob),(view["x"],view["eye"],view["z"]))
+
+
+def _select(view, species, selector="", pin=None):
+    if species not in LIVESTOCK or selector not in {"","nearest"}:
+        raise Fault("Choose a cow, pig, sheep or chicken")
+    # The larger list is strictly for passive guidance. An empty result
+    # must stay empty even if the old nearby list contains an animal.
+    candidates = view.get("visibleLivestock",view.get("livestock",()))
+    visible = [m for m in candidates if m["id"] == species and m["dead"] is False
+               and m["health"] > 0 and all(math.isfinite(x) for x in _aim(m))
+               and _distance(view,m) <= view.get("renderDistance",512)+1]
+    if pin is not None:
+        matches = [m for m in visible if _key(m) == pin]
+        if len(matches) != 1:
+            raise Fault(f"I lost sight of that {species}")
+        return matches[0]
+    if not visible:
+        raise Fault(f"I can't see a {species} in the loaded view")
+    if selector == "nearest":
+        visible.sort(key=lambda m: _distance(view,m))
+        best = _distance(view,visible[0])
+        visible = [m for m in visible if _distance(view,m)-best < .05]
+    for flag in ("hit","pointed"):
+        direct = [m for m in visible if m.get(flag) is True]
+        if len(direct) == 1:
+            return direct[0]
+    if len(visible) > 1:
+        visible.sort(key=lambda m: _error(view,m))
+        best = _error(view,visible[0])
+        # Distant animals can be very close together in screen space.
+        size = math.degrees(math.atan2(.5,_distance(view,visible[0])))
+        if _error(view,visible[1])-best < max(min(4.,size),best*.4):
+            raise Fault(f"Aim closer to one {species}")
+    return visible[0]
+
+
+def _choose(session, view, species, selector):
+    previous = getattr(session, "plan_target", None)
+    pin = previous[1] if isinstance(previous,tuple) and previous[0] == species else None
+    mob = _select(view,species,selector,pin)
+    session.plan_target = species, _key(mob)
+    return mob
+
+
+def find(session, bridge, species, selector=""):
+    """Report where the animal is without turning or moving."""
+    view = bridge.read("livestock")
+    session.check()
+    mob = _choose(session,view,species,selector)
+    x,y,z = _aim(mob)
+    yaw = math.degrees(math.atan2(view["x"]-x,z-view["z"]))
+    offset = (yaw-view["yaw"]+180)%360-180
+    side = "right" if offset > 0 else "left"
+    heading = "straight ahead" if abs(offset) < 2 else f"{abs(offset):.0f}° {side}"
+    session.waypoint(x,y,z)
+    session.report(f"{species.capitalize()}   ·   {_distance(view,mob):.1f} blocks   ·   {heading}")
+
+
+def approach(session, bridge, species, walk, selector=""):
     """Face or approach one visible animal. Never interact with it."""
     if species not in LIVESTOCK or type(walk) is not bool:
         raise Fault("Choose a cow, pig, sheep or chicken")
     session.progress(f"Looking for a {species}", "Scanning")
-    deadline = time.monotonic() + 15
     first = bridge.read("livestock")
     tick = first["tick"]-1
-    pin = None
+    selected = _choose(session,first,species,selector)
+    pin = _key(selected)
+    initial = _distance(first,selected)
+    rendered = "visibleLivestock" in first
+    seconds = 15 + initial*.85
+    deadline = time.monotonic() + seconds
 
     def check(view):
         nonlocal tick
         session.check()
         if (view["world"] != first["world"] or view["tick"] <= tick
-                or view["tick"]-first["tick"] > 300 or time.monotonic() > deadline):
+                or view["tick"]-first["tick"] > seconds*20 or time.monotonic() > deadline):
             raise Fault("Animal observation expired")
         tick = view["tick"]
         if walk:
             _safe(view)
 
     def select(view):
-        visible = [m for m in view["livestock"] if m["id"] == species and m["dead"] is False
-                   and m["health"] > 0 and math.dist(_point(m),(view["x"],view["eye"],view["z"])) <= 13]
-        if pin is not None:
-            visible = [m for m in visible if _key(m) == pin]
-            if len(visible) != 1:
-                raise Fault(f"I lost sight of that {species}")
-        if not visible:
-            raise Fault(f"I need to see an adult {species} nearby")
-        if len(visible) > 1:
-            visible.sort(key=lambda m: _error(view,m))
-            best = _error(view,visible[0])
-            if _error(view,visible[1])-best < max(4., best*.4):
-                raise Fault(f"Aim closer to one {species}")
-        return visible[0]
+        if rendered and "visibleLivestock" not in view:
+            raise Fault("Lost the rendered animal observation")
+        return _select(view,species,pin=pin)
 
     def sample():
         current = bridge.read("livestock")
@@ -69,23 +126,18 @@ def approach(session, bridge, species, walk):
         return current
 
     check(first)
-    previous = getattr(session, "plan_target", None)
-    if isinstance(previous, tuple) and previous[0] == species:
-        pin = previous[1]
-    pin = _key(select(first))
-    session.plan_target = species, pin
     view = first
-    budget, stalls = 16., 0
-    for _ in range(12):
+    budget, stalls = 16+initial*1.5, 0
+    for _ in range(12+math.ceil(initial)):
         mob = select(view)
-        session.waypoint(*_point(mob))
+        session.waypoint(*_aim(mob))
         dx, dz = mob["x"]-view["x"], mob["z"]-view["z"]
         distance = math.hypot(dx,dz)
         if not walk or distance <= 2.6:
             session.progress(f"Facing the {species}", "Aiming")
-            aim = _point(mob)
+            aim = _aim(mob)
             for _ in range(4):
-                before, start_tick = _point(mob), tick
+                before, start_tick = _aim(mob), tick
                 bridge.face(*aim)
                 view = sample()
                 mob = select(view)
@@ -93,26 +145,35 @@ def approach(session, bridge, species, walk):
                     # It walked out of reach during the turn. Check the new
                     # route from this observation, keeping the same identity.
                     break
-                if _error(view,mob) <= 2.5:
+                tolerance = min(2.5,max(.5,math.degrees(math.atan2(.25,_distance(view,mob)))))
+                aligned = _error(view,mob) <= tolerance
+                if mob.get("hit") is True or (aligned and not (walk and rendered)):
                     break
                 # A short camera correction takes several game ticks. Aim
                 # slightly ahead of lateral movement, never outside the
                 # bounded local area. Verify the real crosshair after turning.
-                now = _point(mob)
+                now = _aim(mob)
                 delta = math.dist(before,now)
                 lead = min(5 / (tick-start_tick), .6 / max(delta,.001))
                 aim = tuple(b+(b-a)*lead for a,b in zip(before,now))
             else:
+                if walk and rendered and aligned:
+                    raise Fault(f"I couldn't confirm that {species} within reach")
                 raise Fault(f"The {species} moved while aiming")
             if walk:
                 if math.hypot(mob["x"]-view["x"], mob["z"]-view["z"]) > 2.6:
                     continue
-                final = bridge.read("animal")
-                check(final)
-                chosen = final.get("animal")
-                if (not final.get("grounded") or final.get("animalMode") is not True
-                        or final.get("entityHit") is not True or not chosen or _key(chosen) != pin
-                        or chosen["dead"] or chosen["health"] <= 0):
+                if rendered:
+                    confirmed = view["grounded"] and mob.get("hit") is True
+                else:
+                    # Older companions only expose crosshair identity here.
+                    final = bridge.read("animal")
+                    check(final)
+                    chosen = final.get("animal")
+                    confirmed = (final.get("grounded") and final.get("animalMode") is True
+                                 and final.get("entityHit") is True and chosen and _key(chosen) == pin
+                                 and not chosen["dead"] and chosen["health"] > 0)
+                if not confirmed:
                     raise Fault(f"I couldn't confirm that {species} within reach")
             session.report(f"Stopped near the {species}" if walk else f"Facing the {species}")
             return
@@ -126,11 +187,12 @@ def approach(session, bridge, species, walk):
         seg = route[0]
         sx, sz = seg.x-view["x"],seg.z-view["z"]
         length = math.hypot(sx,sz)
-        if seg.kind == "walk" and length > 3.5:
-            x, z = view["x"]+sx*3.5/length, view["z"]+sz*3.5/length
+        limit = 8. if distance > 13 else 3.5
+        if seg.kind == "walk" and length > limit:
+            x, z = view["x"]+sx*limit/length,view["z"]+sz*limit/length
             y = view["heights"][math.floor(z)-view["z0"]][math.floor(x)-view["x0"]]
             seg = Segment(x,z,y,"walk")
-            length = 3.5
+            length = limit
         budget -= length
         if budget < 0 or not validate(view,view,seg):
             raise Fault(f"No clear short approach to the {species}")

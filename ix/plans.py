@@ -23,6 +23,11 @@ def _resolve(phrase: str, previous: Command | None) -> str:
         return "close the crafting table"
     if phrase == "pick it up" and previous.action == "harvest":
         return "pick up the wood"
+    if previous.target == "tree" and previous.action in {"find", "face", "approach"}:
+        if phrase in {"mine it", "chop it", "chop it down", "cut it down", "harvest it", "break it"}:
+            return "mine that tree"
+    if previous.action == "livestock" and _REFERENCE.fullmatch(phrase):
+        return phrase.removesuffix("it") + "that " + previous.target
     if (previous.action in {"find", "face", "approach"} and not previous.after
             and _REFERENCE.fullmatch(phrase)):
         noun = "block" if previous.target == "pointed" else previous.target
@@ -167,7 +172,8 @@ def accepted_sequence(result: dict) -> str:
             # the entire clause against the same threshold as a single action.
             weakest = min(weakest, score)
             if token in LIVESTOCK or token in {
-                    "break", "place", "block", "mine", "dig", "harvest", "chop", "collect", "gather"}:
+                    "break", "place", "block", "mine", "dig", "harvest", "chop", "collect", "gather",
+                    "cut", "remove", "fell", "wood", "logs"}:
                 strict = True
             if weakest < (.90 if strict else .85):
                 return ""
