@@ -175,15 +175,16 @@ def interpret(session, text, image, vision):
     phrase = " ".join("you" if w == "u" else w for w in text.casefold().split())
     try:
         local = parse(text)
-    except ValueError:
+    except Unrecognized:
         if not candidate(phrase):
             raise
-        natural = True
     else:
         if (not natural and (not set(phrase.split()) & {"until", "till"}
                              or not vision or not candidate(phrase))):
             return local
-    if session.inventory_open or session.table_open is True or not vision or not candidate(phrase):
+    if not candidate(phrase):
+        raise Unrecognized("Please repeat that request more clearly")
+    if session.inventory_open or session.table_open is True or not vision:
         raise ValueError("Try a shorter navigation command")
     session.progress(phrase.capitalize(), "Luna")
     confirmed = resolve(session, image, phrase)
@@ -211,22 +212,35 @@ def _settle(bridge):
 
 
 def act(session, text, image, args):
+    translated = False
     try:
-        parts = split_plan(text)
+        try:
+            parts = split_plan(text)
+            commands = ([interpret(session, text, image, args.vision)] if len(parts) == 1
+                        else [parse(part) for part in parts])
+        except Unrecognized:
+            # Only an unmatched request can fall through. Never ask a second
+            # model to overrule a failed safety check or uncertain decision.
+            if (not args.vision or session.inventory_open or session.table_open is True
+                    or session.verify_destination is True):
+                raise
+            from .language import eligible, translate
+            if not eligible(text, speech=session.natural_request is True):
+                raise ValueError("Please give a single clear Minecraft request.") from None
+            translated = True
+            parts = translate(session, image, text)
+            commands = [parse(part) for part in parts]
         if len(parts) > 1:
-            if session.natural_request or session.verify_destination:
+            if (session.natural_request and not translated) or session.verify_destination:
                 raise ValueError("Repeat the steps as separate commands")
             if not session.bridge or not session.bridge.supports_routes:
                 raise ValueError("Sequences need the InputX 1.3 mod")
-            commands = [parse(part) for part in parts]
             if session.inventory_open != (commands[0].action == "close"):
                 raise ValueError("Check whether the inventory is open")
             if not args.vision and any(c.action == "follow" or
                     (c.target in {"house", "water"} and c.action in {"face","find","approach"}) or
                     (c.action == "find" and c.target != "tree") for c in commands):
                 raise ValueError("This sequence needs Luna vision")
-        else:
-            commands = [interpret(session, text, image, args.vision)]
         if any(c.action in SURVIVAL for c in commands):
             if not session.bridge or session.bridge.supports_survival is not True:
                 raise ValueError("These actions need the InputX 1.4 mod")
@@ -236,10 +250,11 @@ def act(session, text, image, args):
                 session.deadline += 60
     except ValueError as error:
         if session.overlay:
-            session.overlay.show("error", str(error), "Ready for another command")
+            session.overlay.show("error", str(error), "Ready for another command",
+                                 stage="Luna" if translated else "")
         else:
             notify(str(error))
-        print("Unsupported command. No input sent.", flush=True)
+        print("Request declined. No input sent.", flush=True)
         return
     if commands[0].action == "stop":
         session.guard.rpc(session.state.epoch, "stop")
@@ -297,7 +312,8 @@ def act(session, text, image, args):
         detail = ("Listening   ·   Super + Shift + ] to mute" if session.overlay.mic
                   else "Super + Shift + ] for voice   ·   Super + F9 to type")
         prefix = f"{count} steps complete   ·   " if count > 1 else ""
-        session.overlay.show("done", prefix + (session.result or parts[-1].capitalize()), detail)
+        session.overlay.show("done", prefix + (session.result or parts[-1].capitalize()), detail,
+                             stage="Luna" if translated else "")
 
 
 def hands_free(session, decoder, args):

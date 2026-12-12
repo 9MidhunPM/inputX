@@ -99,10 +99,12 @@ def _level(block):
 
 
 def navigation_request(decoder, pcm, guard, overlay):
-    """Recheck a longer utterance locally. Only navigation text may leave here."""
+    """Recover a complete, high-confidence game request using local speech."""
     if getattr(decoder, "veto", False) is True or not RATE * 2 <= len(pcm) <= RATE * 2 * MAX_SECONDS:
         return ""
     from .intents import candidate
+    from .language import eligible
+    compound = getattr(decoder, "compound", False) is True
     guard()
     overlay.show("busy", "Checking your request", "Recognizing speech on this device", stage="Voice")
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="InputX-local")
@@ -115,7 +117,11 @@ def navigation_request(decoder, pcm, guard, overlay):
                 raise Fault("Local speech took too long. Please try again.")
         guard()
         text = job.result()
-        return text if text and candidate(text) else ""
+        if not text or len(text.split()) < 3:
+            return ""
+        if compound and not {"and", "then"}.intersection(text.split()):
+            return ""  # Never act on a fragment of the primary utterance.
+        return text if candidate(text) or eligible(text, speech=True) else ""
     finally:
         # No result callback and no input or network access in the worker.
         # On cancellation the recognizer holds its own model reference.

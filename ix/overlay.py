@@ -110,7 +110,7 @@ class Overlay:
         if self.mic and mode == "busy" and detail == "Ctrl + Shift + F10 to stop":
             detail = "Say stop or press Ctrl + Shift + F10"
         # Session.progress can prepend a step counter to the stage.
-        cloud = mode == "busy" and stage.endswith(("Luna", "Vision", "Verifying"))
+        cloud = stage == "Luna" or mode == "busy" and stage.endswith(("Luna", "Vision", "Verifying"))
         event = dict(self.placement, mode=mode, title=title[:260], detail=detail[:120], level=level,
                      source="Luna" if cloud else "Local",
                      armed=self.armed, live=self.live, mic=self.mic or mode == "listen", stage=stage[:18])

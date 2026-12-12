@@ -2,7 +2,8 @@
 
 Both nodes have autoconnect disabled. No physical mic, speakers, desktop mix,
 persistent devices, default-source switches or simulated game state. Speech
-is local. Visual cases enable Luna for selected Minecraft frames only.
+is local. Visual cases enable Luna. The luna-health case sends a fixed
+locally recognized request and permits only the player status readout.
 """
 import argparse
 from contextlib import closing, contextmanager
@@ -42,6 +43,8 @@ VISUAL = SHARED_VISUAL | {"face", "approach", "describe", "path", "house"}
 
 
 def actions(text):
+    if text == PHRASES["luna-health"]:
+        return (parse("check my status"),)
     return tuple(parse(step) for step in split_plan(text))
 
 
@@ -215,7 +218,7 @@ def hands_free_child(args):
                 raise Fault("Incomplete synthetic speech")
         text, frame = listen(listener)
         if (index >= len(expected) or not text or actions(text) != plans[index]
-                or args.case == "house" and text != expected[index]):
+                or args.case in {"house", "luna-health"} and text != expected[index]):
             raise Fault(f"Unexpected hands-free result {text!r}. Command blocked.")
         index += 1
         print("Recognized locally", repr(text), flush=True)
@@ -383,7 +386,7 @@ if __name__ == "__main__":
     opt = parser.parse_args()
     if opt.hands_free and opt.case == "negative":
         parser.error("negative requires single-command mode")
-    if (opt.case in SEQUENCES or opt.case in {"timed","busy-stop"}) and not opt.hands_free:
+    if (opt.case in SEQUENCES or opt.case in {"timed","busy-stop","luna-health"}) and not opt.hands_free:
         parser.error(f"{opt.case} requires --hands-free")
     if opt.pipewire:
         check_pipewire()

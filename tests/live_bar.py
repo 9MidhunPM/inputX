@@ -20,9 +20,9 @@ SHARED_CASES = {
     "combo": "jump then turn left", "trek": "look at that tree then walk to it",
     "here": "walk there", "journey": "walk to that house then go inside",
     "craft-table": "craft planks then make a crafting table", "status": "check my status",
-    "doorway": "walk to the door and open it",
+    "doorway": "walk to the door and open it", "luna-health": "how much health do i have",
 }
-SHARED_VISUAL = {"trek", "journey", "doorway"}
+SHARED_VISUAL = {"trek", "journey", "doorway", "luna-health"}
 PHRASES = {**SHARED_CASES, "jump": "jump", "stop-walk": "walk forward for 2 seconds", "stop-typed": "stop",
            "plant": "plant a tree", "enter": "enter the house", "exit":"take me back outside",
            "inventory": "open inventory", "forward": "walk forward for 2 seconds",
