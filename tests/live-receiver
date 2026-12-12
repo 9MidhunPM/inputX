@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd -- "$(dirname -- "$0")/.."
+umask 077
+mkdir -p .local
+cc -Wall -Wextra tests/sdl_probe.c -o .local/sdl-probe -lSDL3
+exec .venv/bin/python -m tests.receiver > .local/receiver.log 2>&1
