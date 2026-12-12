@@ -174,10 +174,14 @@ def parse(text: str) -> Command:
         if not 1 <= degrees <= (90 if direction[1].startswith("turn") else 60):
             raise ValueError("Choose 1 to 90 degrees horizontally or 1 to 60 vertically")
         return Command(simple[direction[1]], degrees=degrees)
-    walk = re.fullmatch(r"(?:(?:walk|move) (forwards?|back(?:wards?)?)|(?:sidestep|side step|strafe) (left|right))"
-                        r"(?: (?:for )?([0-9]{1,2}(?:\.[0-9]{1,3})?|[a-z]+(?= seconds?)) ?(?:s|seconds?))?", text)
+    walk = re.fullmatch(
+        r"(?:(?:walk|move|go) (forwards?|back(?:wards?)?)|"
+        r"(?:walk|move|go|sidestep|side step|step|strafe) (?:to the )?(left|right))"
+        r"(?: (?:for )?([0-9]{1,2}(?:\.[0-9]{1,3})?|[a-z]+(?= seconds?)) ?(?:s|secs?|seconds?))?", text)
     if walk:
-        duration = _amount(walk[3]) if walk[3] else (.6 if walk[2] else 1)
+        duration = .6 if walk[2] else 1
+        if walk[3]:
+            duration = 1 if walk[3] == "a" and text.endswith("a second") else _amount(walk[3])
         if not 0.1 <= duration <= 10:
             raise ValueError("Choose a duration from 0.1 to 10 seconds")
         if walk[2]:

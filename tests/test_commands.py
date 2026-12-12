@@ -11,6 +11,33 @@ from ix.profile import Profile
 
 
 class Parsing(unittest.TestCase):
+    def test_movement_direction_is_distinct_from_turning(self):
+        for phrase, expected in {
+            "move forward for 3 seconds": Command("forward", 3),
+            "Move forward for three seconds.": Command("forward", 3),
+            "walk forwards three seconds": Command("forward", 3),
+            "go forward for a second": Command("forward", 1),
+            "go back 0.1s": Command("back", .1),
+            "move backward 3 secs": Command("back", 3),
+            "walk backwards for ten seconds": Command("back", 10),
+            "move left for 3 seconds": Command("strafe_left", 3),
+            "walk to the right for two seconds": Command("strafe_right", 2),
+            "step left": Command("strafe_left", .6),
+            "turn left": Command("left"),
+            "turn right": Command("right"),
+        }.items():
+            with self.subTest(phrase=phrase):
+                self.assertEqual(parse(phrase), expected)
+
+    def test_reject_unsafe_or_incomplete_movement(self):
+        for phrase in ("do not move forward for three seconds", "don't go back for two seconds",
+                       "move forwards for zero seconds", "move forward for 0.09s", "move left for 11s",
+                       "walk forward for -3 seconds", "move forward for three", "move forward for 3 minutes",
+                       "move forward for three seconds or four", "move forward until I say stop",
+                       "move forward three times", "move forward for three seconds and stop"):
+            with self.subTest(phrase=phrase), self.assertRaises(ValueError):
+                parse(phrase)
+
     def test_local_commands(self):
         for phrase, result in {
             "Jump!": Command("jump"), "  walk  forward": Command("forward", 1),

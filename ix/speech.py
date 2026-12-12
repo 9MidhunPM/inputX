@@ -145,21 +145,28 @@ PHRASES = [
     *[f"{verb} {item}" for verb in ("craft", "make")
       for item in ("planks", "sticks", "a crafting table", "torches", "a torch")],
     *[f"{action} for {word} second{'s' if i else ''}"
-      for action in ("walk forward", "move backwards", "strafe left", "strafe right")
+      for action in ("walk forward", "move forward", "walk backwards", "move backwards", "strafe left", "strafe right")
       for i, word in enumerate(NUMBERS)],
 ]
 
 
 # Include both polite forms and words that can reverse a command's meaning.
 REQUESTS = ["can you", "could you", "would you", "can you please", "could you please", "please go to",
+            "please walk to that tree", "can you walk to that tree", "could you walk to that tree",
+            "walk there please", "please walk there", "can you walk there", "could you walk there",
+            "go there please", "can you go there",
             "stop please", "please mine down", "can you mine down", "would you mine down"]
 REJECT = ["do not", "do not jump", "do not walk forward", "don't", "don't walk", "no", "not",
+          "don't move forward", "do not move", "never move", "do not go forward",
+          "for zero seconds", "for eleven seconds", "for three minutes", "for minus three seconds",
           "can you not", "could you not", "please don't",
           "never", "wait", "don't jump", "please don't turn", "say jump", "say the",
           "don't go outside", "do not leave", "don't plant a tree", "do not go inside",
           "don't walk until you reach that house", "do not turn left", "do not turn right",
           "one hundred", "three hundred and sixty", "negative", "minus",
           "don't break that block", "do not place a block", "don't craft", "don't make",
+          "don't walk to that tree", "do not walk to that tree",
+          "don't walk there", "don't go there",
           "don't open the door", "do not close inventory", "play a block", "break that clock", "break the glass",
           "select slot zero",
           "select slot ten", "break two blocks", "break all blocks", "drop", "remove",
@@ -291,20 +298,29 @@ def accepted(result):
     # remove repeated connectors from arbitrary sequences.
     if phrase == "open the crafting table and make some sticks and and a pickaxe":
         phrase = "open the crafting table and make some sticks and then a pickaxe"
+    try:
+        command = parse(phrase)
+    except ValueError:
+        from .plans import accepted_sequence
+        return accepted_sequence(result)
+    action = command.action
     if phrase not in PHRASES and phrase not in ANGLES:
-        try:
-            extra = parse(phrase)
-        except ValueError:
-            from .plans import accepted_sequence
-            return accepted_sequence(result)
-        if extra.action not in {"livestock", "harvest", "pickup", "place_table", "open_table", "close_table",
-                                "tools", "mine", "quarry", "surface", "mark_home", "home"}:
+        # Vosk can form more valid direction/duration combinations than the
+        # example phrases used to train the decoder. Require a full parse.
+        if action not in {"forward", "back", "strafe_left", "strafe_right",
+                          "livestock", "harvest", "pickup", "place_table", "open_table", "close_table",
+                          "tools", "mine", "quarry", "surface", "mark_home", "home"}:
             return ""
-    for number, word in enumerate(NUMBERS, 1):
-        phrase = phrase.replace(f"for {word} ", f"for {number} ")
-    action = parse(phrase).action
     if action == "stop":
         return "stop"
+    if action in {"forward", "back", "strafe_left", "strafe_right"}:
+        # A wrong number or direction could send the player much too far.
+        directions = {"forward", "forwards", "back", "backward", "backwards", "left", "right"}
+        for word in words:
+            token = word["word"]
+            if (token in NUMBERS or token in directions or token[:1].isdigit()) and word["conf"] < .85:
+                return ""
+        phrase = re.sub(r" [a-z]+(?= seconds?$)", f" {command.seconds:g}", phrase)
     # These articles and short prepositions don't determine the action or
     # target. Keep both the verb and noun mandatory and high confidence.
     optional = {"a", "the", "that", "to", "at"}
@@ -313,7 +329,8 @@ def accepted(result):
     significant = [w["conf"] for w in words if w["word"] not in optional]
     # Changing a block needs a clear verb and object. Sound-alikes such as
     # "play" and "place" can score well on the rest of the phrase.
-    if action in {"break", "place", "place_table", "mine", "quarry", "harvest", "livestock"} and min(significant) < .90:
+    if (action in {"break", "place", "place_table", "mine", "quarry",
+                                                  "harvest", "livestock"}) and min(significant) < .90:
         return ""
     if min(significant) < .60 or sum(significant)/len(significant) < .83:
         return ""

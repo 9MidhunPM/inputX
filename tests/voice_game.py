@@ -31,6 +31,7 @@ PHRASES = {
     "path": "follow the visible path", "plant": "plant a tree", "craft": "craft planks",
     "turn": "turn right thirty degrees", "slot": "select slot two",
     "cancel": "jump", "negative": "do not jump", "spoken-stop": "stop",
+    "timed": "move forward for three seconds", "busy-stop": "move forward for three seconds",
 }
 SEQUENCES = {
     "roundtrip": ("enter the house", "take me back outside"),
@@ -152,6 +153,7 @@ def hands_free_child(args):
     expected = phrases(args.case)
     plans = [actions(text) for text in expected]
     clips = [speech(text) for text in expected]
+    interruption = speech("stop" if args.case == "busy-stop" else "jump") if args.case in {"timed","busy-stop"} else None
     listen, execute = Listener.listen, ix.__main__.execute
     index = 0
     stream = placed = None
@@ -188,6 +190,10 @@ def hands_free_child(args):
                 placed = (view["world"], hit["x"], hit["y"]+1, hit["z"], view["heldBlock"])
             elif placed != (view["world"], hit["x"], hit["y"], hit["z"], hit["id"]):
                 raise Fault("Crosshair moved away from the test block. Break blocked.")
+        if interruption:
+            pos = os.lseek(stream, 0, os.SEEK_CUR) + RATE
+            if os.pwrite(stream, interruption, pos) != len(interruption):
+                raise Fault("Incomplete busy speech injection")
         execute(session, cmd, image, options)
         completed += 1
 
@@ -251,12 +257,30 @@ def hands_free_test(args, reader, status, shown, focused, press):
                 if state.startswith("idle/") or state == "absent":
                     raise Fault("Disarmed before " + task)
                 return state.startswith("running/") and not state.endswith("/-")
-            if task in {"jump", "enter", "exit"}:
+            if task in {"jump", "enter", "exit"} or args.case in {"timed","busy-stop"}:
                 wait_for(held, f"{task} key down", 6)
+            if args.case in {"timed","busy-stop"}:
+                start = time.monotonic()
+                wait_for(lambda: status().endswith("/-"), "forward released", 4)
+                duration = time.monotonic() - start
+                print(f"Observed forward key held for {duration:.2f}s", flush=True)
+                if args.case == "busy-stop":
+                    if not .25 <= duration < 2.8:
+                        raise Fault("Stop did not interrupt the timed action")
+                    expect(b"X")
+                    wait_for(lambda: status()=="idle/stopped/-" and shown() and focused(), "spoken stop")
+                    print("Busy stop interrupted forward, disarmed and released controls", flush=True)
+                    return
+                if not 2.8 < duration < 3.2:
+                    raise Fault("Timed action did not last three seconds")
             expect(b"D", 95 if args.case in VISUAL else 25)
             wait_for(lambda: status()=="voice/listening/-" and shown() and focused(),
                      f"{task} released, listening again")
             print("Completed", phrase, "and resumed listening", flush=True)
+            if args.case == "timed":
+                if select.select([reader], [], [], 1.25)[0] or status() != "voice/listening/-":
+                    raise Fault("Speech from the busy period was replayed")
+                print("Ignored jump during movement, no action queued", flush=True)
         press("voice")
         wait_for(lambda: status()=="armed/mic-off/-" and shown(), "mic off, still armed")
         expect(b"X")
@@ -359,7 +383,7 @@ if __name__ == "__main__":
     opt = parser.parse_args()
     if opt.hands_free and opt.case == "negative":
         parser.error("negative requires single-command mode")
-    if opt.case in SEQUENCES and not opt.hands_free:
+    if (opt.case in SEQUENCES or opt.case in {"timed","busy-stop"}) and not opt.hands_free:
         parser.error(f"{opt.case} requires --hands-free")
     if opt.pipewire:
         check_pipewire()

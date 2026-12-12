@@ -19,6 +19,46 @@ def recognition(text, confidence=1.):
 
 
 class LocalVoice(unittest.TestCase):
+    def test_timed_movement_uses_the_typed_bounds(self):
+        for direction in ("walk forward", "move forward", "move back", "walk backwards",
+                          "go forward", "move left", "move right", "side step left", "strafe right"):
+            for duration, amount in (("one second", 1), ("three seconds", 3), ("ten seconds", 10)):
+                phrase = f"{direction} for {duration}"
+                with self.subTest(phrase=phrase):
+                    decoded = accepted(recognition(phrase))
+                    self.assertEqual(parse(decoded), parse(phrase))
+                    self.assertIn(f"for {amount} second", decoded)
+        self.assertEqual(accepted(recognition("move forward three seconds")), "move forward 3 seconds")
+        self.assertEqual(accepted(recognition("move forward for 3 seconds")), "move forward for 3 seconds")
+        for index in (1, 3):
+            data = recognition("move forward for three seconds")
+            data["result"][index]["conf"] = .72
+            self.assertFalse(accepted(data))
+
+    @unittest.skipUnless(installed() and SYNTH.exists(), "Optional voice fixtures not installed")
+    def test_spoken_movement_and_negations(self):
+        decoder = Decoder()
+        self.addCleanup(decoder.close)
+        examples = ("move forward for three seconds", "move forward for 3 seconds",
+                    "move backwards for three seconds", "walk backwards for two seconds",
+                    "go forward for three seconds", "move left for three seconds", "move right for two seconds")
+        rejected = ("do not move forward for three seconds", "don't move forward for three seconds",
+                    "don't move backwards for two seconds", "do not move left", "move forward for zero seconds",
+                    "move forward for eleven seconds", "move forward for three minutes",
+                    "move forward for minus three seconds", "move forward for three seconds and stop")
+        for text in (*examples, *rejected):
+            with self.subTest(text=text):
+                audio = synthesize(text)
+                decoder.start()
+                for i in range(0, len(audio), 640):
+                    if decoder.feed(audio[i:i+640]):
+                        break
+                result = decoder.finish()
+                if text in examples:
+                    self.assertEqual(parse(result), parse(text))
+                else:
+                    self.assertFalse(result)
+
     def test_all_utterances_are_bounded(self):
         for phrase in PHRASES:
             with self.subTest(phrase=phrase):
