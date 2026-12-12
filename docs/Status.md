@@ -6,7 +6,7 @@
 
 | Milestone | Status | Evidence / next check |
 |---|---|---|
-| M0 skeleton | Pending | Create solution, build and offline practice |
+| M0 skeleton | Implemented | 2026-12-12 release build on Windows x64 10.0.26300 with SDK 10.0.405 and Desktop runtime 10.0.16. Locked restore of eight projects succeeded. 27 Core tests passed including 1,000 deterministic sessions. Launched the practice executable and observed one UI activation advance 21 to 22. This was software input to the practice pad only. Physical touch untested. |
 | M1 teaching | Pending | Remap two profiles, no network |
 | M2 Windows | Pending | Device checks, Stop, repeat and leakage |
 | M3 Luna | Pending | Mock, opt-in live run and P0 report |
