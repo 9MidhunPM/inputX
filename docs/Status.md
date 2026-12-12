@@ -8,7 +8,7 @@
 |---|---|---|
 | M0 skeleton | Implemented | 2026-12-12 release build on Windows x64 10.0.26300 with SDK 10.0.405 and Desktop runtime 10.0.16. Locked restore of eight projects succeeded. 27 Core tests passed including 1,000 deterministic sessions. Launched the practice executable and observed one UI activation advance 21 to 22. This was software input to the practice pad only. Physical touch untested. |
 | M1 teaching | Manual editor built | 29 Core tests pass. TeachingTests cover simulated remapping, revoked trust, rehearsal and cross-profile role order. Physical interaction and saved preference restart checks pending. |
-| M2 Windows | First build for operator | Release passed 29 Core and 14 Windows tests with no real sends. Empty AI suite at this milestone. Handed off a self-contained x64 build with local manual teaching and nonactivating rail. Device acceptance remains open. |
+| M2 Windows | Operator smoke passed | First slice 6b5da15 passed 29 Core and 14 Windows tests with no real sends. Operator confirmed the ten-touch receiver trial and Stop on 2026-12-12. Full device checks remain open. |
 | M3 Luna | Adapter checks passed | 25 offline tests of Responses, contracts, privacy and failure handling. No account request. Five projection, frame and masking checks passed. Live discovery untested. |
 | M4 alternative inputs | Pending | Switch, speech, silent path and memory |
 | M5 point and step | Pending | Calibration, tracking loss and safe halt |
@@ -26,7 +26,7 @@ Record UTC time, commit, build hash, configuration, processor architecture, OS a
 
 | Target alias | Controls learned | Local keys | Touch | Stop | Switch | Hint | Point and step | Evidence |
 |---|---|---|---|---|---|---|---|---|
-| Offline lab | Two visible directions reviewed by hand | Attribution unverified | Untested | Disarmed after focus change | Untested | Untested | Untested | The PC displayed the isolated receiver and two reviewed tiles. At 05:03 UTC the event monitor showed 6 downs, 6 ups, 0 repeats, 0 held, 0 touch downs, 1 mouse down and 0 pen downs. No established input source or tap denominator. This is not a clean delivery test. |
+| Offline lab | Two visible directions reviewed by hand | Operator pass | 10 / 10 operator pass | Operator confirmed disarm | Untested | Untested | Untested | At 05:19 UTC the operator confirmed a separate trial of 10 physical taps, 10 downs, 10 ups, 0 repeats, no leaked pointer events and successful Stop. No timing data. The earlier visible 6-down, 6-up, 1-mouse-down observation at 05:03 has unknown attribution and is excluded. |
 | Primary app | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Pending |
 | Withheld app | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Pending |
 
