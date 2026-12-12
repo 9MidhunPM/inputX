@@ -36,7 +36,9 @@ internal sealed partial class Shell : Window
         MinHeight = Math.Min(510, Height);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         pages.Add(("Practice", "hand", Practice));
+        if (!practiceOnly) pages.Add((WindowsTitle,"window",ChooseWindow));
         pages.Add((ControlsTitle, "controls", ControlsPage));
+        pages.Add(("Access","settings",AccessPage));
         TryLocal(() => prefs = store.PreferencesOrDefault());
         Contrast = prefs.Contrast;
         BuildLayout();
@@ -111,7 +113,11 @@ internal sealed partial class Shell : Window
         UIElementAutomationPeer.FromElement(status)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
-    private void Stop(string reason) => Tell(reason);
+    private void Stop(string reason)
+    {
+        rail?.Close();
+        Tell(reason);
+    }
     private void GoBack()
     {
         if (back != null) { var exit = back; back = null; exit(); }
@@ -150,7 +156,9 @@ internal sealed partial class Shell : Window
             Text("Practice stays on this PC. A tap changes the counter once. No real key or click goes to another window.")), Tint);
         Page("Try the controls", practiceOnly ? "Practice only. Live input is unavailable in this session." :
             "Start here, with all controls disarmed.", sample, privacy);
-        body.Children.Add(Row(Btn("Teach a button", () => { ShowPage(ControlsTitle); EditTile(); }, "add")));
+        var next = Row(Btn("Teach a button", () => { ShowPage(ControlsTitle); EditTile(); }, "add"));
+        if (!practiceOnly) next.Children.Add(Btn("Choose a window",()=>ShowPage(WindowsTitle),"window",Tone.Primary));
+        body.Children.Add(next);
         if (!Map.Actions.IsEmpty)
         {
             var tiles = Columns(2);

@@ -31,6 +31,11 @@ internal sealed partial class Shell
         back = null;
         Page(Map.Name, "Choose a picture and teach the key you checked. Rehearse each button here before approval.",
             Row(Btn("Teach a button", () => EditTile(), "add", Tone.Primary), Btn("Profiles", ProfilesPage,"controls")));
+        if (selected != null)
+        {
+            body.Children.Add(Text("Selected  ·  "+selected.Caption,16,Muted));
+            if (teaching.Reviewed) body.Children.Add(Btn("Review rail",ReviewRail,"go",Tone.Primary));
+        }
         if (Map.Actions.Length > 0)
         {
             var tiles = Columns(2);
@@ -76,6 +81,7 @@ internal sealed partial class Shell
 
     private void ChangeProfile(Profile p)
     {
+        worked.Clear();
         teaching = new(p);
         teaching.ApplyOrder(prefs.Order);
         ControlsPage();
@@ -135,6 +141,7 @@ internal sealed partial class Shell
                 [..aliases.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)],
                 new(code, held ? "hold":"tap", held ? ms : 0), source ?? "manual",false);
             teaching.Edit(proposal);
+            worked.Remove(proposal.Id);
             Review(proposal, true);
         });
         Page(old == null ? "Teach a button" : "Change a button", "Use a single control. Nothing is sent during setup.",
