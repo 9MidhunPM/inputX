@@ -174,7 +174,8 @@ PHRASES = [
 
 
 # Include both polite forms and words that can reverse a command's meaning.
-REQUESTS = ["can you", "could you", "would you", "can you please", "could you please", "please go to",
+GOAL_REQUESTS = ("what was i doing", "continue my task", "guide me", "help me", "do it")
+REQUESTS = [*GOAL_REQUESTS, "can you", "could you", "would you", "can you please", "could you please", "please go to",
             "could you tell me", "can you tell me", "please tell me", "tell me whether",
             "show me the nearest", "bring me right up beside", "get me some timber",
             "please mine the closest tree", "please mine the nearest tree", "please mine that tree",
@@ -347,6 +348,9 @@ def accepted(result):
         return ""
     words = result["result"]
     phrase = request_text(result["text"])
+    if phrase in GOAL_REQUESTS:
+        threshold = .90 if phrase in {"continue my task", "do it"} else .75
+        return phrase if min(w["conf"] for w in words) >= threshold else ""
     if {"animal", "kill"} & set(phrase.split()):
         # Check the unmodified transcript and require all three words, including the article.
         return phrase if result["text"] in ANIMAL_COMMANDS and min(w["conf"] for w in words) >= .95 else ""
