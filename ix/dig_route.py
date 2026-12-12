@@ -9,6 +9,9 @@ from .terrain import _Grid
 _DIRECTIONS = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}
 _NAMES = {v: k for k, v in _DIRECTIONS.items()}
 MAX_BYTES = 4096
+# Extended digging can follow a verified floor around a wider obstruction.
+# Count consecutive pairs in the saved route, including after a restart.
+MAX_BYPASS = 8
 
 
 class BlockedEntrance(Fault):
@@ -42,7 +45,13 @@ def encode(stair):
         legs.append(letter if path[i][1] > path[i+1][1] else letter.lower())
     if not stair.detours and all(_DIRECTIONS[k.upper()] == stair.direction for k in legs):
         return [*path[0], *stair.direction, depth] + ([tunnel] if tunnel else [])
-    return dict(v=2, start=path[0], heading=stair.direction, legs="".join(legs), tunnel=tunnel)
+    version = 2
+    for i in range(1, len(legs)-tunnel):
+        if legs[i].islower() and legs[i-1].islower() and (
+                legs[i] == legs[i-1] or i >= 2 and legs[i-2].islower()):
+            version = 3
+            break
+    return dict(v=version, start=path[0], heading=stair.direction, legs="".join(legs), tunnel=tunnel)
 
 
 def _check_ints(values, size):
@@ -52,6 +61,7 @@ def _check_ints(values, size):
 
 def decode(record, max_steps, max_tunnel):
     """Decode only geometry. Headings may be different from the last completed leg."""
+    max_flat = 2
     if isinstance(record, list):
         if len(record) == 6:
             record = [*record, 0]
@@ -64,8 +74,10 @@ def decode(record, max_steps, max_tunnel):
         legs = letter*depth + letter.lower()*tunnel
     else:
         if (not isinstance(record, dict) or set(record) != {"v","start","heading","legs","tunnel"}
-                or type(record["v"]) is not int or record["v"] != 2):
+                or type(record["v"]) is not int or record["v"] not in (2, 3)):
             raise ValueError
+        if record["v"] == 3:
+            max_flat = MAX_BYPASS
         _check_ints(record["start"], 3)
         _check_ints(record["heading"], 2)
         x, y, z = record["start"]
@@ -73,13 +85,13 @@ def decode(record, max_steps, max_tunnel):
         legs, tunnel = record["legs"], record["tunnel"]
         if (direction not in _NAMES or not isinstance(legs, str) or not legs.isascii()
                 or type(tunnel) is not int or not 0 <= tunnel <= min(max_tunnel, len(legs))
-                or len(legs) > 3*max_steps+2+max_tunnel):
+                or len(legs) > (max_flat+1)*max_steps+max_flat+max_tunnel):
             raise ValueError
     if max(abs(x),abs(z)) > 30_000_000 or abs(y) > 4096:
         raise ValueError
     path = [(x,y,z)]
     protected = {(x,z)}
-    depth = detours = 0
+    depth = detours = flat = 0
     for i, letter in enumerate(legs):
         if letter.upper() not in _DIRECTIONS:
             raise ValueError
@@ -88,12 +100,13 @@ def decode(record, max_steps, max_tunnel):
             if i >= len(legs)-tunnel or depth >= max_steps:
                 raise ValueError
             depth += 1
+            flat = 0
             y -= 1
             # Preserve the extra tile used to brake on the jump back up.
             protected.add((x-dx,z-dz))
         elif i < len(legs)-tunnel:
-            if i and legs[i-1].islower() and (
-                    (i >= 2 and legs[i-2].islower()) or legs[i-1] == letter):
+            flat += 1
+            if flat > max_flat or (max_flat == 2 and flat == 2 and legs[i-1] == letter):
                 raise ValueError
             detours += 1
         for _ in range(2):
@@ -145,8 +158,17 @@ def _headings(view, level, origin, reserved):
     return available
 
 
-def choose_heading(terrain, view, stair, level):
-    """Try a descent, then up to two perpendicular strips around an obstruction."""
+def flat_run(path):
+    pairs = 0
+    for i in range(len(path)-3, -1, -2):
+        if path[i][1] != path[-1][1]:
+            break
+        pairs += 1
+    return pairs
+
+
+def choose_heading(terrain, view, stair, level, *, extended=False):
+    """Prefer a descent, then consider only independently verified level passages."""
     grid = _Grid(terrain)
     x,y,z = stair.path[-1]
     here = x,z
@@ -186,12 +208,18 @@ def choose_heading(terrain, view, stair, level):
     # Make a two-block level strip to stand on before the next drop.
     # Never let a blocked descent become an unbounded horizontal tunnel.
     first = len(stair.path) == 1
-    corner = not first and stair.path[-3][1] == y
-    if (not corner or len(stair.path) < 5 or stair.path[-5][1] != y) and ("tunnel" in view or not first):
+    flat = flat_run(stair.path)
+    bypass = extended and not direct and "tunnel" in view
+    if flat < (MAX_BYPASS if bypass else 2) and ("tunnel" in view or not first):
         turns = _headings(view, True, stair.path[-1], reserved)
-        if corner:
+        if flat == 1:
             previous = heading(stair.path[-2], stair.path[-1])
-            turns = {d: item for d, item in turns.items() if d != previous and d in direct}
+            # Keep the floor of the turn intact. It only needs to support a
+            # flat passage, even if digging one block deeper would be unsafe.
+            # Recheck the next descent from the far end after walking there.
+            corners = {d: item for d, item in turns.items() if d != previous}
+            if corners or not bypass:
+                turns = corners
             if len(stair.path) >= 5:
                 preferred = heading(stair.path[-4], stair.path[-3])
         if turns:
@@ -200,7 +228,10 @@ def choose_heading(terrain, view, stair, level):
         raise BlockedEntrance("The ground is blocked here. Try a spot with two clear blocks nearby.")
     if direct:
         raise Fault("There's no room to jump back up at this turn. Say get back to the surface.")
-    raise Fault("No supported landing ahead or on either side. Say get back to the surface.")
+    if flat >= MAX_BYPASS:
+        raise Fault(f"After {2*flat} blocks at Y {y}, there's still no step down. Say get back to the surface.")
+    raise Fault(f"I need two clear spaces with solid ground at Y {y-1} for the next landing. "
+                "Say get back to the surface.")
 
 
 def nearby_start(terrain, level=False):

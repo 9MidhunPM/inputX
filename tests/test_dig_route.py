@@ -215,6 +215,19 @@ class Turning(TestCase):
         self.assertEqual(json.loads(self.file.read_text())["legs"], "SSSSSwsS")
         self.go_back()
 
+    def test_second_turn_can_be_flat_without_being_a_place_to_descend(self):
+        # At the end of a side passage only the route home supports a
+        # descent. The next two cells have a floor but no floor below it.
+        self.rock.options = lambda: (WEST,) if self.rock.pos[0] == 0 else (EAST, SOUTH)
+        for z in (11, 12):
+            self.rock.air.add((-2, 57, z))
+        self.step()
+        self.assertEqual(self.rock.pos, (-2, 58, 14))
+        self.assertEqual(self.rock.moves, ["walk"]*4 + ["drop", "walk"])
+        self.assertFalse({(-2, 58, 11), (-2, 58, 12)}.intersection(self.rock.broken))
+        self.assertEqual(json.loads(self.file.read_text())["legs"], "SSSSSwsS")
+        self.go_back()
+
     def test_detour_never_opens_a_third_strip(self):
         def options():
             x, y, z = self.rock.pos
@@ -224,6 +237,75 @@ class Turning(TestCase):
             self.step()
         self.assertEqual(self.rock.pos,(-2,59,12))
         self.assertEqual(len(self.rock.broken),12)
+        self.go_back()
+
+    def test_diamond_search_follows_a_level_floor_then_resumes_descent(self):
+        # First turn west and back south. Keep going south past the second
+        # turn until the new observation confirms a lower floor.
+        self.rock.options = lambda: (WEST,) if self.rock.pos[0] == 0 else (SOUTH,)
+        for z in (11, 12, 13, 14):
+            self.rock.air.add((-2, 57, z))
+        self.step()
+        self.assertEqual(self.rock.pos, (-2,58,16))
+        self.assertEqual(self.rock.moves, ["walk"] * 6 + ["drop", "walk"])
+        record = json.loads(self.file.read_text())
+        self.assertEqual((record["v"],record["legs"]), (3,"SSSSSwssS"))
+        self.restart()
+        stair = mining.current_route(self.session, self.rock.read("terrain"))
+        self.assertEqual(dig_route.flat_run(stair.path), 0)
+        self.assertEqual(dig_route.tunnels(stair), 0)
+        self.go_back()
+
+    def test_level_search_budget_survives_restart_and_never_undermines_floor(self):
+        self.rock.options = lambda: (SOUTH,)
+        self.rock.change = lambda v: v.update(quarry=[]) if "quarry" in v else None
+        with self.assertRaisesRegex(Fault, "16 blocks"):
+            self.step()
+        self.assertEqual(self.rock.moves, ["walk"] * 16)
+        self.assertTrue(all(y >= 59 for _,y,_ in self.rock.broken))
+        record = json.loads(self.file.read_text())
+        with self.assertRaises(ValueError):
+            dig_route.decode(dict(record, legs=record["legs"]+"s"), 384, 64)
+        self.restart()
+        previous = self.rock.broken.copy()
+        with self.assertRaisesRegex(Fault, "16 blocks"):
+            self.step()
+        self.assertEqual(self.rock.broken, previous)
+        self.go_back()
+
+    def test_regular_staircase_cannot_become_a_long_diamond_search(self):
+        self.rock.options = lambda: (SOUTH,)
+        self.rock.change = lambda v: v.update(quarry=[]) if "quarry" in v else None
+        with self.assertRaisesRegex(Fault,"landing"):
+            mining.mine(self.session,self.rock)
+        self.assertEqual(self.rock.moves, ["walk"] * 2)
+        self.go_back()
+
+    def test_interrupted_extended_crossing_rechecks_the_floor_before_continuing(self):
+        self.rock.options = lambda: (WEST,) if self.rock.pos[0] == 0 else (SOUTH,)
+        for z in (11, 12, 13, 14):
+            self.rock.air.add((-2, 57, z))
+        def stop_on_third_pair(*args):
+            if self.rock.pos == (-2,59,12):
+                raise Cancelled("manual input")
+            return self.rock.move(*args)
+        self.move.side_effect = stop_on_third_pair
+        with self.assertRaises(Cancelled):
+            mining.mine(self.session, self.rock, continuous=True)
+        self.assertEqual(json.loads(self.file.read_text())["v"], 3)
+        self.move.side_effect = self.rock.move
+        before = self.rock.broken.copy()
+        self.restart()
+        self.rock.air.remove((-2, 59, 13))
+        with self.assertRaisesRegex(Fault, "landing"):
+            self.step()
+        self.assertEqual(self.rock.pos, (-2,59,12))
+        self.rock.air.add((-2, 59, 13))
+        self.step()
+        self.assertEqual(self.rock.pos, (-2,59,14))
+        self.assertEqual(self.rock.broken, before)
+        self.step()
+        self.assertEqual(self.rock.pos, (-2,58,16))
         self.go_back()
 
     def test_level_tunnel_turn_preserves_the_original_stairs(self):

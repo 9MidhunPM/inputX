@@ -345,10 +345,12 @@ def _landing(view, start, direction, level=False):
     return [(a,height,c) for a,c in (first,last)]
 
 
-def _descend(session, bridge, stair, count, *, level=False, diamonds=False, progress=""):
+def _descend(session, bridge, stair, count, *, level=False, diamonds=False, continuous=False, progress=""):
     """Choose a new heading only between landings, never during a break."""
     total = 0
-    for attempt in range(3):
+    extended = diamonds or continuous
+    limit = dig_route.MAX_BYPASS if extended else 2
+    for attempt in range(limit + 1):
         terrain = _center(session, bridge, stair)
         if _feet(terrain) != stair.path[-1]:
             raise Fault("Return to the last step before digging farther")
@@ -357,15 +359,18 @@ def _descend(session, bridge, stair, count, *, level=False, diamonds=False, prog
         _check(view, stair)
         if _feet(view) != stair.path[-1] or not _centered(view):
             raise Fault("Stay on the last step while digging")
-        leg = dig_route.choose_heading(terrain, view, stair, level)
+        leg = dig_route.choose_heading(terrain, view, stair, level, extended=extended)
         detour = leg.level and not level
-        if detour and attempt >= 2:
+        if detour and attempt >= limit:
             raise Fault("The side passage is blocked. Say get back to the surface.")
         if leg.direction != stair.direction:
             session.progress("Turning around the obstruction", "Mining")
             _save(terrain, replace(stair, direction=leg.direction))
             stair.direction = leg.direction
         label = "Making room to turn" if detour else progress
+        if detour and extended:
+            blocks = 2 * (dig_route.flat_run(stair.path) + 1)
+            label = f"Looking for a step down at Y {stair.path[-1][1]}   ·   {blocks}/{2*limit} blocks"
         state, stone = _open_pair(session, bridge, stair, count, view, level=leg.level,
                                   detour=detour, diamonds=diamonds, progress=label)
         total += stone
@@ -554,7 +559,8 @@ def mine(session, bridge, count=None, *, continuous=False):
             if steps and (stair.path[-1][1] <= _MIN_Y or _depth(stair) >= _MAX_STEPS):
                 break
             _can_descend(stair)
-            _descend(session, bridge, stair, None, progress=f"Digging down   ·   {steps+1}/{_BATCH} landings")
+            _descend(session, bridge, stair, None, continuous=True,
+                     progress=f"Digging down   ·   {steps+1}/{_BATCH} landings")
             steps += 1
         session.report(f"Completed {steps}/{_BATCH} landings   ·   Y {stair.path[-1][1]}   ·   Say get back to the surface")
         return
