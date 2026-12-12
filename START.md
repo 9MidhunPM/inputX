@@ -7,12 +7,15 @@ Open the **InputX** instance in MultiMC, enter a private single-player world and
 | Shortcut | Action |
 | --- | --- |
 | **Super + Shift + [** | Arm the selected game or disarm it. InputX can resume a recognized vanilla pause menu. |
+| **[** + **]** | Hold both brackets together in either order, with no modifiers. Speak while **Push to talk** is visible. Release either key to send one request, then lift both before the next one. |
 | **Super + Shift + ]** | Toggle hands-free listening. Wait for **Mic on**, say a request in under seven seconds, then pause. |
 | **Super + F8** | Open the picture menu while armed. This mutes hands-free listening. |
 | **Super + F9** | Type a command into rofi. Press Enter to run it or Escape to dismiss it. This mutes the mic. |
 | **Ctrl + Shift + F10** | Emergency stop. Releases owned keys and disarms independently of speech and network requests. |
 
-While a task runs, the overlay shows **Stop only**. The local mic stays open for **stop**. Other speech is discarded, including speech still in the buffer when the task ends. Wait for the task to finish before speaking again. If the detector hears sustained noise without recognizable words, it starts rejecting the noise after 2.5 seconds and waits for a pause.
+Push-to-talk works with `./play` and `./inputx --voice`. It uses the entire hold, including pauses, up to seven seconds. It skips speaker matching for this deliberate request, so another person speaking nearby could be heard. It closes the mic on release, processes speech locally and returns to armed mode with hands-free listening off. Use **Ctrl + Shift + F10** to cancel even after release. An overlong, interrupted or unclear recording sends no gameplay input.
+
+In hands-free mode, the overlay shows **Stop only** while a task runs. The local mic stays open for **stop**. Other speech is discarded, including speech still in the buffer when the task ends. Wait for the task to finish before speaking again. If the detector hears sustained noise without recognizable words, it starts rejecting the noise after 2.5 seconds and waits for a pause.
 
 Say **stop** to interrupt while listening. Use the emergency shortcut for an immediate stop. Focus loss disarms InputX. To quit, press Ctrl+C in the launching terminal. Shortcuts exist only while InputX is running. The old GPT-Live switch is disabled.
 

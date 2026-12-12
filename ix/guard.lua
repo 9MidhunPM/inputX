@@ -94,6 +94,7 @@ local function stop(reason)
              or reason == "key-timeout" or reason == "exit")
     s.epoch = s.epoch + 1
     s.phase = "idle"
+    s.first_bracket, s.ptt, s.listen_epoch = nil, nil, nil
     if pause and valid() and not hl.is_key_down("Escape") then
         -- Use explicit states inside a bind. send_shortcut can inherit the
         -- triggering chord's down/up state instead of sending both halves.
@@ -125,7 +126,7 @@ end
 
 local function open(pictures)
     if (s.phase == "armed" or (hands_free and s.phase == "voice")) and valid() then
-        s.overlay = nil
+        s.overlay, s.ptt = nil, nil
         s.epoch, s.phase, s.reason = s.epoch + 1, "requested", pictures == true and "pictures" or "selected"
     elseif s.phase == "idle" then
         stop("arm-first")
@@ -135,9 +136,9 @@ end
 local function voice()
     if s.phase == "armed" and valid() then
         s.epoch, s.phase, s.reason = s.epoch + 1, "voice", "selected"
-    elseif hands_free and s.phase == "voice" and valid() then
+    elseif (hands_free or s.ptt) and s.phase == "voice" and valid() then
         s.epoch, s.phase, s.reason = s.epoch + 1, "armed", "mic-off"
-        s.overlay = nil
+        s.overlay, s.ptt = nil, nil
     elseif s.phase == "idle" then
         stop("arm-first")
     else
@@ -178,6 +179,40 @@ local function check()
     if not same(w) or not match(w) then stop("focus-lost") end
 end
 
+-- Passive observation keeps the individual bracket keys available for typing.
+-- Hyprland reports XKB codes and is_key_down reflects the state *before*
+-- this event. Only a fresh first press in the same armed epoch can pair.
+local left, right = 34, 35
+local modifiers = {37, 105, 50, 62, 64, 108, 133, 134} -- Ctrl, Shift, Alt, Super
+local function bracket(code, state)
+    if state == 0 then
+        s.first_bracket = nil
+        if s.ptt and s.phase == "voice" and s.reason == "ptt-held" then
+            check()
+            if s.ptt then s.reason = "ptt-released" end
+        end
+        return
+    end
+    if state ~= 1 or hl.is_key_down(code) then return end
+    local first = s.first_bracket
+    s.first_bracket = nil
+    if s.phase ~= "armed" and not (hands_free and s.phase == "voice" and not s.ptt) then return end
+    for _,mod in ipairs(modifiers) do
+        if hl.is_key_down(mod) then return end
+    end
+    check()
+    if s.phase == "idle" or not valid() then return end
+    local other = code == left and right or left
+    if not hl.is_key_down(other) then
+        s.first_bracket = {code=code, epoch=s.epoch}
+    elseif first and first.code == other and first.epoch == s.epoch then
+        -- The previous listener must lose its authority immediately, but
+        -- keep watching its overlay until the new listener registers.
+        s.epoch, s.phase, s.reason = s.epoch + 1, "voice", "ptt-held"
+        s.ptt = true
+    end
+end
+
 local function bind(combo, name, action)
     local b = hl.bind(combo, action, {description="InputX " .. name, dont_inhibit=true, submap_universal=true})
     table.insert(s.handles, b)
@@ -192,6 +227,11 @@ local function tick()
     s.life = s.life + 1
     if s.life > 200 then s.remove() return end
     if s.life > 60 and s.phase ~= "idle" then stop("heartbeat-lost") end
+    if s.ptt and s.reason == "ptt-held" and
+        (not hl.is_key_down(left) or not hl.is_key_down(right)) then
+        -- A disappearing keyboard is not permission to submit a clip.
+        stop("ptt-lost")
+    end
     if s.jump then
         s.jump_ticks = s.jump_ticks - 1
         if s.jump_ticks <= 0 and not release_jump() then stop("release-failed") return end
@@ -232,19 +272,21 @@ function s.rpc(epoch, op, arg, ms)
         elseif op == "submit" and s.phase == "bar" and valid() and not s.picture_shown then
             s.phase, s.bar = "running", nil
         elseif op == "listen" and s.phase == "voice" and valid() and ms > 0 then
-            s.overlay = ms
+            s.overlay, s.listen_epoch = ms, s.epoch
             check()
-        elseif op == "heard" and s.phase == "voice" and s.overlay and valid() then
+        elseif op == "heard" and s.phase == "voice" and s.overlay and valid()
+            and (not s.ptt or (s.reason == "ptt-released" and s.listen_epoch == s.epoch)) then
             s.phase = "running"
-        elseif op == "again" and hands_free and s.phase == "running" and s.overlay and valid() then
+        elseif op == "again" and hands_free and not s.ptt and s.phase == "running" and s.overlay and valid() then
             if s.key or s.fault then stop("release-failed")
             else s.epoch, s.phase, s.reason = s.epoch + 1, "voice", "listening" end
         elseif op == "next" and s.phase == "running" and valid() then
             if s.key or s.jump or s.fault then stop("release-failed")
             else s.epoch, s.reason = s.epoch + 1, "next" end
-        elseif op == "finish" and s.phase == "running" then
+        elseif (op == "finish" or (s.ptt and op == "again")) and s.phase == "running" then
             release()
             s.overlay = nil
+            if s.ptt then s.ptt, s.reason = nil, "mic-off" end
             if s.fault then stop("release-failed") else s.phase = "armed" end
         elseif (op == "down" or op == "hold") and s.phase == "running" and valid() then
             if s.key or ms < 20 or ms > 700 or hl.is_key_down(arg) then
@@ -302,9 +344,13 @@ local ok, err = pcall(function()
     -- Hand control back on a manual keystroke (including Escape, chat or
     -- inventory). Leave the modifiers, F10 and bracket keys to their binds.
     watch("input.keyboard.key", function(code, _, state)
+        if voice_enabled and (code == left or code == right) then
+            bracket(code, state)
+            return
+        end
         -- Allow ordinary play between utterances. During execution any
         -- manual game control still interrupts the controller.
-        if hands_free and s.phase == "voice" and (code == 25 or code == 38 or code == 39 or
+        if hands_free and not s.ptt and s.phase == "voice" and (code == 25 or code == 38 or code == 39 or
             code == 40 or code == 65 or code == 33 or code == 75) then return end
         if (s.phase == "running" or s.phase == "voice") and state == 1
             and code ~= 76 and code ~= 37 and code ~= 105 and code ~= 50 and code ~= 62

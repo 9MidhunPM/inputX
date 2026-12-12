@@ -423,7 +423,7 @@ def run(args):
             guard.select(args.arm)
         else:
             voice_hint = ("Super+F8 for pictures • " if overlay else "") + (
-                "Super+Shift+] for local voice • " if args.voice else "")
+                "Hold [ and ] to talk • Super+Shift+] for hands-free • " if args.voice else "")
             notify("Ready • Super+Shift+[ to arm Minecraft • " + voice_hint + "Super+F9 to type • Ctrl+Shift+F10 to stop")
         while True:
             st = guard.rpc()
@@ -505,9 +505,11 @@ def run(args):
                         if bridge:
                             detail = ("Minecraft signals connected" if bridge.has_signals
                                       else "Update the InputX mod for live signals")
-                        overlay.show("ready", "Tap Actions or press Super + F8" +
-                                     ("   ·   Super + Shift + ] for voice" if args.voice else ""),
-                                     detail)
+                        if args.voice:
+                            overlay.show("ready", "Hold [ and ] together to talk",
+                                         "Release to send   ·   Super + Shift + ] for hands-free")
+                        else:
+                            overlay.show("ready", "Tap Actions or press Super + F8", detail)
                     else:
                         notify("Armed • Super+F9 for commands • Ctrl+Shift+F10 to stop")
                     continue
@@ -516,22 +518,31 @@ def run(args):
                 session.profile = profile
                 choice = None
                 if st.phase == "voice":
-                    if continuous:
+                    from . import push_to_talk
+                    held = st.reason in (push_to_talk.HELD, push_to_talk.RELEASED)
+                    if continuous and not held:
                         hands_free(session, decoder, args)
                         continue
-                    from .voice import listen
                     from .luna import unchanged
-                    before = (capture if inventory_open or table_open else world)(session, "voice")
-                    text = listen(session, decoder, overlay, st.live)
+                    retry = ""
+                    if held:
+                        text, before, retry = push_to_talk.listen(session, decoder, overlay)
+                    else:
+                        from .voice import listen
+                        before = (capture if inventory_open or table_open else world)(session, "voice")
+                        text = listen(session, decoder, overlay, st.live)
                     if text == "stop":
                         guard.rpc(op="stop")
                         continue
                     session.check("heard")
-                    image = (capture if inventory_open or table_open else world)(session)
-                    if not unchanged(before, image):
-                        raise Fault("View changed while speaking. Discarded command.")
-                    if not text:
-                        overlay.show("error", "No clear command", "Mic off   ·   Super + Shift + ] to try again")
+                    if text:
+                        image = (capture if inventory_open or table_open else world)(session)
+                        if not unchanged(before, image):
+                            raise Fault("View changed while speaking. Discarded command.")
+                    else:
+                        overlay.show("error", retry or "No clear command",
+                                     "Mic off   ·   Hold [ and ] to retry" if held else
+                                     "Mic off   ·   Super + Shift + ] to try again")
                         print("Speech unclear. No input sent.", flush=True)
                 else:
                     (capture if inventory_open or table_open else world)(session, "requested")

@@ -3,6 +3,7 @@ local game = {pid=42, stable_id="1800001c", address="0xf00", title="Minecraft 26
               class="com.mojang.minecraft", mapped=true, visible=true}
 local w = game
 local down = false
+local held = {}
 local events, binds, calls = {}, {}, {}
 local function handle() return {remove=function() end, is_enabled=function() return true end} end
 local tick,one,exclusive
@@ -12,13 +13,23 @@ hl = {
     get_active_window=function() return w end,
     get_layers=function() return exclusive and {exclusive} or {} end,
     get_window=function(sel) assert(sel == "address:0xf00") return game end,
-    is_key_down=function(_) return down end,
+    is_key_down=function(code) return down or held[code] or false end,
     dispatch=function(p) assert(p.window == game) table.insert(calls,p.key .. ":" .. p.state) end,
     dsp={send_key_state=function(p) return p end,send_shortcut=function(p) p.state="tap" return p end},
     timer=function(cb,opts) if opts.type=="repeat" then tick=cb else one=cb end return {set_enabled=function() end} end,
 }
 assert(dofile("ix/guard.lua")=="installed")
 local s=__inputx
+local function key(code, state)
+    -- Hyprland sends XKB code, time in ms, then state. The physical key
+    -- state changes after the callback. Listeners must not consume input.
+    assert(events["input.keyboard.key"](code, 31037951, state) == nil)
+    if state == 1 then held[code] = true elseif state == 0 then held[code] = nil end
+end
+local function brackets_up()
+    key(34,0)
+    key(35,0)
+end
 local function expect(...)
     local expected = {...}
     assert(table.concat(calls,",") == table.concat(expected,","), table.concat(calls,","))
@@ -190,6 +201,27 @@ s.rpc(s.epoch,"hold","w",240)
 exclusive=nil
 tick()
 assert(s.phase=="idle" and s.reason=="overlay-lost" and not s.key and calls[#calls]=="code:25:up")
+-- Push-to-talk also works in single-command mode. An empty clip can
+-- finish without game input, or a held clip can be cancelled directly.
+w,exclusive=game,nil
+binds["SUPER + SHIFT + bracketleft"]()
+s.rpc(s.epoch,"arm")
+key(34,1)
+key(35,1)
+assert(s.phase=="voice" and s.reason=="ptt-held")
+s.rpc(s.epoch,"voice-off")
+assert(s.phase=="armed" and not s.overlay)
+brackets_up()
+key(35,1)
+key(34,1)
+brackets_up()
+assert(s.phase=="voice" and s.reason=="ptt-released")
+exclusive={mapped=true,keyboard_interactivity=0,namespace="inputx-voice",pid=77}
+s.rpc(s.epoch,"listen","",77)
+s.rpc(s.epoch,"heard")
+assert(s.phase=="running")
+s.rpc(s.epoch,"finish")
+assert(s.phase=="armed" and not s.overlay)
 s.remove()
 -- A picture menu can own keyboard focus only for this epoch and the verified UI process.
 local picture_source = source:gsub("false %-%- INPUTX_PICTURES", "true -- INPUTX_PICTURES", 1)
@@ -200,6 +232,10 @@ w,exclusive=game,nil
 binds["SUPER + SHIFT + bracketleft"]()
 s.rpc(s.epoch,"arm")
 s.rpc(s.epoch,"voice-on")
+assert(s.phase=="armed")
+key(34,1)
+key(35,1)
+brackets_up()
 assert(s.phase=="armed")
 s.rpc(s.epoch,"stop")
 local function pictures()
@@ -253,5 +289,150 @@ assert(s.phase=="armed")
 binds["CTRL + SHIFT + F10"]()
 s.rpc(s.epoch,"voice-on")
 assert(s.phase=="idle")
+
+-- The chord is an observer, not a global hotkey or a new keyboard grab.
+assert(not binds["bracketleft"] and not binds["bracketright"])
+local before_calls = #calls
+local function arm_game()
+    w,exclusive=game,nil
+    binds["SUPER + SHIFT + bracketleft"]()
+    s.rpc(s.epoch,"arm")
+    assert(s.phase=="armed")
+end
+local function show_mic()
+    exclusive={mapped=true,keyboard_interactivity=0,namespace="inputx-voice",pid=77}
+    s.rpc(s.epoch,"listen","",77)
+    assert(s.phase=="voice" and s.overlay==77)
+end
+local function talk(a,b)
+    local previous_epoch=s.epoch
+    key(a,1)
+    assert(s.epoch==previous_epoch)
+    key(b,1)
+    assert(s.epoch==previous_epoch+1 and s.phase=="voice" and s.reason=="ptt-held")
+    tick()
+    return s.epoch
+end
+w={pid=777,stable_id="outside"}
+local idle_epoch=s.epoch
+key(34,1)
+key(35,1)
+brackets_up()
+assert(s.phase=="idle" and s.epoch==idle_epoch)
+w=game
+key(34,1)
+arm_game()
+key(35,1)
+assert(s.phase=="armed") -- both presses must occur after arming
+brackets_up()
+for _,mod in ipairs({37,105,50,62,64,108,133,134}) do
+    key(mod,1)
+    key(34,1)
+    key(35,1)
+    key(mod,0)
+    assert(s.phase=="armed")
+    brackets_up()
+    key(35,1)
+    key(mod,1)
+    key(34,1)
+    key(mod,0)
+    assert(s.phase=="armed")
+    brackets_up()
+end
+
+local clip=talk(34,35)
+key(34,1)
+key(35,2)
+show_mic()
+s.rpc(clip,"heard")
+s.rpc(clip,"down","space",120)
+assert(s.phase=="voice" and s.reason=="ptt-held" and not s.key)
+key(34,0)
+assert(s.epoch==clip and s.phase=="voice" and s.reason=="ptt-released")
+s.rpc(clip,"heard")
+assert(s.phase=="running")
+s.rpc(clip,"finish")
+assert(s.phase=="armed" and not s.overlay)
+-- Re-pressing a single bracket while the other stays down never retriggers.
+key(34,1)
+key(35,0)
+key(35,1)
+assert(s.phase=="armed" and s.epoch==clip)
+brackets_up()
+clip=talk(35,34)
+key(34,0)
+key(35,0)
+assert(s.reason=="ptt-released" and s.epoch==clip)
+s.rpc(clip,"heard")
+assert(s.phase=="voice") -- release alone does not replace the mic interlock
+show_mic()
+s.rpc(clip,"heard")
+s.rpc(clip,"next")
+s.rpc(s.epoch,"again")
+assert(s.phase=="armed" and not s.overlay)
+
+-- Switching from hands-free invalidates the old listener, keeps the HUD
+-- guarded and requires the new listener to register before it can submit.
+s.rpc(s.epoch,"voice-on")
+show_mic()
+local old_listener=s.epoch
+clip=talk(34,35)
+s.rpc(old_listener,"cancel")
+s.rpc(old_listener,"heard")
+key(35,0)
+assert(s.epoch==clip and s.phase=="voice" and s.reason=="ptt-released")
+s.rpc(clip,"heard")
+assert(s.phase=="voice")
+show_mic()
+s.rpc(clip,"heard")
+assert(s.phase=="running")
+s.rpc(clip,"finish")
+assert(s.phase=="armed" and not s.overlay)
+brackets_up()
+
+-- Every safety exit invalidates the whole clip, even if a late release or
+-- a delayed RPC arrives after the player has already rearmed.
+clip=talk(35,34)
+show_mic()
+binds["CTRL + SHIFT + F10"]()
+assert(s.phase=="idle" and s.reason=="stopped")
+arm_game()
+key(35,0)
+key(35,1)
+s.rpc(clip,"heard")
+assert(s.phase=="armed")
+brackets_up()
+talk(34,35)
+show_mic()
+key(9,1)
+key(9,0)
+brackets_up()
+assert(s.phase=="idle" and s.reason=="manual-input")
+arm_game()
+talk(34,35)
+show_mic()
+exclusive=nil
+tick()
+brackets_up()
+assert(s.phase=="idle" and s.reason=="overlay-lost")
+arm_game()
+talk(34,35)
+w=nil
+brackets_up()
+assert(s.phase=="idle" and s.reason=="focus-lost")
+arm_game()
+talk(35,34)
+held[35]=nil
+tick()
+brackets_up()
+assert(s.phase=="idle" and s.reason=="ptt-lost")
+arm_game()
+key(34,1)
+game.title="Minecraft 26.4 - Multiplayer"
+key(35,1)
+brackets_up()
+assert(s.phase=="idle" and s.reason=="focus-lost")
+game.title="Minecraft 26.4 - Singleplayer"
+assert(#calls==before_calls)
 s.remove()
 print("Guard simulation passed")

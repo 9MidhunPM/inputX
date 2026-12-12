@@ -232,7 +232,7 @@ class Session:
         else:
             notify(message)
 
-    def check(self, op="poll", key="", ms=0, phase="running"):
+    def check(self, op="poll", key="", ms=0, phase="running", *, observe=True):
         if time.monotonic() >= self.deadline:
             raise Fault("Command expired")
         # The compositor guards the microphone layer. A typed command with
@@ -247,7 +247,7 @@ class Session:
             raise Cancelled("Minecraft lost focus or the command expired")
         if (st.pid, st.window) != (self.state.pid, self.state.window):
             raise Cancelled("Selected Minecraft window changed")
-        if self.bridge and not self.inventory_open and phase == "voice" and op == "poll":
+        if observe and self.bridge and not self.inventory_open and phase == "voice" and op == "poll":
             self.bridge.observe()
         return st
 
