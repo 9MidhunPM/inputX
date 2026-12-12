@@ -16,6 +16,38 @@ public class PreflightTests
         }
     }
 
+    public sealed class ShortcutFactAttribute : FactAttribute
+    {
+        public ShortcutFactAttribute()
+        {
+            if (Environment.GetEnvironmentVariable("INPUTX_CHECK_CHORDS")!="1")
+                Skip="Opt in to a registration check without pressing any shortcut.";
+        }
+    }
+
+    [ShortcutFact]
+    [Trait("Category","Device")]
+    public void DefaultPlayChordsAreAvailableAndExclusive()
+    {
+        // No executor, window selection or key events. Listen only for the life of the test.
+        var probe=new TargetLease(Guid.NewGuid(),0,Environment.ProcessId,0,default,96,0);
+        var focus=new CommandFocus(0,0);
+        SafetyLoop Register(int stop,int editor)=>new(probe,stop,0,(_,_)=>{},()=>{},focus,editor,()=>{});
+        using (var stop=Register(10,0))
+        {
+            if (!stop.Ready)
+            {
+                using var alternate=Register(9,8);
+                Assert.Fail(alternate.Ready ? "Ctrl+Shift+F10 is unavailable. The listener with F9 and F8 succeeded." :
+                    "Unable to register Stop or the foreground listener.");
+            }
+        }
+        using var pair=Register(10,8);
+        Assert.True(pair.Ready,"Ctrl+Shift+F8 or the Stop shortcut is unavailable.");
+        using var collision=Register(10,8);
+        Assert.False(collision.Ready);
+    }
+
     [DeviceFact]
     [Trait("Category","Device")]
     public void DisarmedReceiverAndShortcut()
