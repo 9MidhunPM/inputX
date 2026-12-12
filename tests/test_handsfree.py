@@ -6,11 +6,14 @@ import json
 import math
 import os
 import random
+import subprocess
+import sys
 from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
 from ix.desktop import Cancelled, Fault
+from ix.endpoint import LocalDetector
 from ix.handsfree import FRAME, Listener, QUIET, SpeechGate
 from ix import voice
 from ix.overlay import Overlay
@@ -220,8 +223,14 @@ class Turns(unittest.TestCase):
         gate = SpeechGate()
         self.addCleanup(gate.close)
         rng = random.Random(19)
-        raw = QUIET*50 + b"".join(synthesize(word) for word in
-                                  ("jump", "walk to that tree", "do not jump", "stop"))
+        # eSpeak varies its waveform with process-global synthesizer state.
+        # Keep the reference speech as repeatable as the seeded room noise,
+        # regardless of which other speech tests have run before this one.
+        raw = QUIET*50 + subprocess.check_output([
+            sys.executable, "-c", "import sys; from tests.voice_fixture import synthesize; "
+            "sys.stdout.buffer.write(b''.join(map(synthesize, sys.argv[1:])))",
+            "jump", "walk to that tree", "do not jump", "stop",
+        ])
         def mix(i, sample):
             t = i / voice.RATE
             fan = math.sin(math.tau*70*t) * (1000 + 500*math.sin(math.pi*t))
@@ -281,6 +290,92 @@ class Turns(unittest.TestCase):
                 listener.decoder.partial.return_value = phrase
                 self.assertFalse(listener._stop("audio", QUIET))
             listener.decoder.finish.assert_not_called()
+
+    def test_busy_noise_and_overlong_segments_never_change_the_overlay(self):
+        with self.audio() as listener:
+            self.overlay.show.reset_mock()
+            listener.decoder = Mock()
+            listener.decoder.feed.return_value = False
+            listener.decoder.partial.return_value = "[unk]"
+            listener.gate.frames = 125
+            listener.stop_only = True
+            self.assertFalse(listener._stop("audio", QUIET))
+            self.assertFalse(listener.stop_only)
+            self.assertTrue(listener.gate.discard)
+            self.assertFalse(listener._stop("long", b""))
+            self.overlay.show.assert_not_called()
+            listener.decoder.finish.assert_not_called()
+            listener.decoder.transcribe.assert_not_called()
+
+    def test_vosk_independent_pause_needs_acoustic_evidence(self):
+        with self.audio() as listener:
+            listener.decoder = Mock()
+            listener.decoder.feed.return_value = True
+            listener.gate.frames = 75
+            listener.gate.quiet = 0
+            self.assertEqual(listener._decode("audio", QUIET), "audio")
+            listener.gate.quiet = 8
+            self.assertEqual(listener._decode("audio", QUIET), "end")
+            self.assertEqual(listener.gate.frames, 0)
+            listener.decoder.partial.assert_not_called()
+
+    def test_unintelligible_noise_is_refused_early_then_listening_recovers(self):
+        with self.audio("this is a long and completely unrelated story about the weather today",
+                        "jump") as listener:
+            with patch.object(self.decoder, "partial", return_value="[unk]"), \
+                    patch.object(self.decoder, "transcribe") as transcribe, \
+                    patch.object(self.decoder, "finish") as finish:
+                self.assertEqual(listener.listen(), ("", None))
+                self.assertTrue(listener.gate.discard)
+                self.assertIn("clear command", self.overlay.show.call_args.args[1])
+                finish.assert_not_called()
+                transcribe.assert_not_called()
+            self.assertEqual(listener.listen()[0], "jump")
+
+    @unittest.skipUnless(ctypes.util.find_library("speexdsp"), "Optional SpeexDSP unavailable")
+    def test_neural_detector_separates_commands_over_fan_and_background_voice(self):
+        try:
+            gate = LocalDetector()
+        except (ImportError, FileNotFoundError) as exc:
+            self.skipTest(str(exc))
+        self.addCleanup(gate.close)
+        import numpy as np
+        phrases = ("jump", "walk until you reach that house", "do not jump", "stop")
+        samples = np.frombuffer(QUIET*50 + b"".join(map(synthesize, phrases)), dtype="<i2")
+        t = np.arange(samples.size) / voice.RATE
+        fan = np.sin(math.tau*70*t)*(1000+500*np.sin(math.pi*t)) + 350*np.cos(math.tau*110*t)
+        narration = synthesize("This is a story about the very lovely cold afternoon and the weather report for today.")
+        distant = np.resize(np.frombuffer(narration, dtype="<i2")[4000:-28600], samples.size)
+        noise = np.random.default_rng(100).normal(0, 220, samples.size)
+        data = (.7*samples + .055*distant + fan + noise).astype("<i2").tobytes()
+        turns = []
+        for i in range(0, len(data)-FRAME+1, FRAME):
+            event = gate.feed(data[i:i+FRAME])
+            if event:
+                kind, audio = event
+                self.assertNotEqual(kind, "long")
+                if kind == "start":
+                    self.decoder.start()
+                self.decoder.feed(audio)
+                if kind == "end":
+                    turns.append(self.decoder.finish())
+        self.assertEqual(turns, ["jump", "walk until you reach that house", "", "stop"])
+        self.connect.assert_not_called()
+
+    def test_neural_detector_keeps_quieter_words_in_a_long_request(self):
+        try:
+            gate = LocalDetector()
+        except (ImportError, FileNotFoundError) as exc:
+            self.skipTest(str(exc))
+        self.addCleanup(gate.close)
+        phrase = "open the crafting table and make some sticks and then a pickaxe"
+        raw = QUIET*60 + synthesize(phrase)
+        events = []
+        for i in range(0, len(raw)-FRAME+1, FRAME):
+            event = gate.feed(raw[i:i+FRAME])
+            if event and event[0] != "audio":
+                events.append(event[0])
+        self.assertEqual(events, ["start", "end"])
 
     def test_silence_and_disconnected_microphone_report_why(self):
         with self.audio(silence=510) as listener, self.assertRaisesRegex(Fault, "disconnected"):
@@ -362,7 +457,27 @@ class Turns(unittest.TestCase):
 
     def test_stop_during_work_is_local_other_commands_do_not_queue(self):
         with self.audio("jump", "stop") as listener:
+            self.overlay.show.reset_mock()
             self.assertTrue(any(listener.poll_stop() for _ in range(32)))
-            self.assertTrue(any("in progress" in str(c.args) for c in self.overlay.show.call_args_list))
+            self.overlay.show.assert_not_called()
         self.connect.assert_not_called()
         self.world.assert_not_called()
+
+    def test_stop_buffered_at_return_to_listening_is_not_dropped(self):
+        with self.audio("jump", "stop") as listener:
+            self.overlay.show.reset_mock()
+            self.assertFalse(listener.poll_stop())
+            self.assertEqual(listener.listen(), ("stop", None))
+            self.overlay.show.assert_not_called()
+        self.world.assert_not_called()
+
+    def test_busy_backlog_is_discarded_before_a_fresh_command(self):
+        with self.audio("jump") as listener:
+            self.overlay.show.reset_mock()
+            self.assertFalse(listener.poll_stop())
+            self.assertFalse(listener._resume())
+            self.overlay.show.assert_not_called()
+            self.world.assert_not_called()
+            os.pwrite(self.fd, synthesize("open inventory"), os.fstat(self.fd).st_size)
+            self.assertEqual(listener.listen()[0], "open inventory")
+            self.world.assert_called_once()

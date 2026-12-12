@@ -3,8 +3,10 @@ from array import array
 from collections import deque
 from contextlib import ExitStack, closing
 import ctypes as ct
+import fcntl
 import os
 import select
+import termios
 import time
 
 from . import voice
@@ -60,6 +62,13 @@ class SpeechGate:
         if self.handle:
             self.lib.WebRtcVad_Free(self.handle)
             self.handle = None
+
+    def finish_turn(self, *, discard=False):
+        self.frames = self.quiet = 0
+        self.lead.clear()
+        self.votes.clear()
+        self.recent.clear()
+        self.discard = discard
 
     def feed(self, frame):
         """Return an event and PCM, or None while waiting for speech."""
@@ -131,12 +140,11 @@ class SpeechGate:
             self.votes.clear()
             return "start", data
         self.frames += 1
-        if self.frames > 50 * voice.MAX_SECONDS:
-            self.frames = 0
-            self.discard = True
+        if self.frames - self.quiet > 50 * voice.MAX_SECONDS:
+            self.finish_turn(discard=True)
             return "long", b""
         if ended:
-            self.frames = 0
+            self.finish_turn()
             return "end", frame
         return "audio", frame
 
@@ -151,6 +159,8 @@ class Listener:
         self.resources = ExitStack()
         self.pending = bytearray()
         self.stop_only = False
+        self.was_busy = False
+        self.skip_fragment = False
         self.inventory_hint = False
         self.silent_frames = 0
 
@@ -180,12 +190,12 @@ class Listener:
     def _check(self):
         return self.session.check(phase="voice")
 
-    def _events(self, timeout):
-        if select.select([self.fd], [], [], timeout)[0]:
+    def _events(self, timeout, limit=FRAME*20):
+        if limit and select.select([self.fd], [], [], timeout)[0]:
             if timeout and self.gate.frames:
                 # A mute or focus change may have occurred during the wait.
                 self._check()
-            data = os.read(self.fd, FRAME * 20)
+            data = os.read(self.fd, limit)
             if not data:
                 raise Fault("Microphone disconnected. Check the PipeWire source.")
             self.last_audio = time.monotonic()
@@ -195,8 +205,11 @@ class Listener:
         while len(self.pending) >= FRAME:
             frame = bytes(self.pending[:FRAME])
             del self.pending[:FRAME]
+            if self.skip_fragment:
+                self.skip_fragment = False
+                continue
             self.silent_frames = self.silent_frames + 1 if frame == QUIET else 0
-            if timeout and self.silent_frames == 500:
+            if timeout and not self.stop_only and self.silent_frames == 500:
                 self.overlay.show("ready", "No microphone signal yet",
                                   "If you're speaking, check mute and your input device", stage="Listening")
             event = self.gate.feed(frame)
@@ -210,17 +223,14 @@ class Listener:
         if kind == "long":
             self.stop_only = False
             self.decoder.reset()
-            self.overlay.show("ready", "Speech was too long",
-                              "Say “stop” to interrupt the current command", stage="Voice")
             return False
-        self.decoder.feed(audio)
+        kind = self._decode(kind, audio)
+        if kind == "noise":
+            self.stop_only = False
+            return False
         if kind == "end":
             self.stop_only = False
-            command = self.decoder.finish()
-            if command != "stop":
-                self.overlay.show("ready", "Another command was in progress",
-                                  "Say “stop” to interrupt, or repeat after it finishes", stage="Voice")
-            return command == "stop"
+            return self.decoder.finish() == "stop"
         # A partial may interrupt movement, never start it.
         phrase = self.decoder.partial()
         if not phrase:
@@ -232,13 +242,53 @@ class Listener:
 
     def poll_stop(self):
         """Nonblocking callback for Session.check. No cloud calls or action queue."""
+        self.was_busy = True
         return any(self._stop(kind, audio) for kind, audio in self._events(0))
+
+    def _decode(self, kind, audio):
+        # Vosk can detect a pause independently when the neural detector
+        # hears background speech. Never turn partial text into an action.
+        endpoint = self.decoder.feed(audio)
+        if kind == "audio" and endpoint is True and self.gate.quiet >= 5:
+            self.gate.finish_turn()
+            return "end"
+        # Sustained unrelated sound can keep both detectors active. Once
+        # there's been 2.5 s with no recognizable words, refuse the entire
+        # segment. Never parse a suffix or send this audio to a second pass.
+        if kind == "audio" and self.gate.frames >= 125 and self.gate.frames % 25 == 0:
+            if not self.decoder.partial().replace("[unk]", "").strip():
+                self.decoder.reset()
+                self.gate.finish_turn(discard=True)
+                return "noise"
+        return kind
+
+    def _resume(self):
+        # Only process audio already in the pipe as stop-only. A fixed
+        # snapshot avoids chasing new microphone data indefinitely.
+        self.was_busy = False
+        waiting = array("i", [0])
+        fcntl.ioctl(self.fd, termios.FIONREAD, waiting)
+        remaining = waiting[0]
+        while remaining or len(self.pending) >= FRAME:
+            self._check()
+            size = min(remaining, FRAME*20)
+            if any(self._stop(kind, audio) for kind, audio in self._events(0, size)):
+                return True
+            remaining -= size
+        if not self.stop_only:
+            # Don't replay the busy period's lead-in, even if the first
+            # syllable had not yet triggered the speech detector.
+            self.skip_fragment = bool(self.pending)
+            self.gate.finish_turn(discard=self.gate.discard or any(self.gate.recent))
+        return False
 
     def listen(self):
         """Return normalized text and a frame taken at speech onset."""
         self.session.poll_stop = None
         self.session.natural_request = False
         self.session.verify_destination = False
+        if self.was_busy and self._resume():
+            return "stop", None
         image = None
         pcm = bytearray()
         last_update = 0.
@@ -282,7 +332,11 @@ class Listener:
                         image = (capture if inventory or table else world)(self.session, "voice")
                         self._check()
                     pcm.extend(audio)
-                    self.decoder.feed(audio)
+                    kind = self._decode(kind, audio)
+                    if kind == "noise":
+                        self.overlay.show("ready", "Waiting for a clear command",
+                                          "Pause briefly, then speak again", stage=label)
+                        return "", None
                     if kind == "end":
                         self._check()
                         text = self.decoder.finish()
