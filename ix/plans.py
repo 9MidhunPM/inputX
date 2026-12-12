@@ -15,6 +15,14 @@ def _resolve(phrase: str, previous: Command | None) -> str:
         return phrase
     if phrase == "close it" and previous.action == "inventory":
         return "close inventory"
+    if phrase == "place it" and previous.action == "craft" and previous.target == "crafting_table":
+        return "place the crafting table"
+    if phrase == "open it" and previous.action == "place_table":
+        return "open the crafting table"
+    if phrase == "close it" and previous.action == "open_table":
+        return "close the crafting table"
+    if phrase == "pick it up" and previous.action == "harvest":
+        return "pick up the wood"
     if (previous.action in {"find", "face", "approach"} and not previous.after
             and _REFERENCE.fullmatch(phrase)):
         return phrase.removesuffix("it") + "that " + previous.target
@@ -24,12 +32,34 @@ def _resolve(phrase: str, previous: Command | None) -> str:
 def _canonical(phrase: str, command: Command) -> str:
     if command.action == "select":
         return f"select slot {command.target}"
+    if command.action == "quarry":
+        return f"collect {command.target} cobblestone"
     if 0 < command.degrees <= 90:
         verb = "turn" if command.action in {"left", "right"} else "look"
         return f"{verb} {command.action} {command.degrees} degrees"
     if command.seconds:
         phrase = re.sub(r" [a-z]+(?= seconds?$)", f" {command.seconds:g}", phrase)
     return phrase
+
+
+def _group_recipes(parts, links):
+    """Keep a combined workbench recipe together when surrounded by other steps."""
+    i = 0
+    while i < len(parts):
+        for size in (3, 2):
+            if i + size > len(parts) or "axe" not in parts[i + size - 1]:
+                continue
+            recipe = parts[i].strip() + "".join(
+                " " + links[j] + " " + parts[j+1].strip() for j in range(i, i+size-1))
+            try:
+                if parse(recipe).action != "tools":
+                    continue
+            except ValueError:
+                continue
+            parts[i:i+size] = [recipe]
+            del links[i:i+size-1]
+            break
+        i += 1
 
 
 def split_plan(text: str) -> list[str]:
@@ -44,8 +74,6 @@ def split_plan(text: str) -> list[str]:
     links = _JOIN.findall(phrase)
     if not links:
         return [text]
-    if len(links) >= _MAX_STEPS:
-        raise ValueError("Give up to five steps at a time")
     try:
         parse(phrase)
     except ValueError:
@@ -57,6 +85,9 @@ def split_plan(text: str) -> list[str]:
         return [text]
 
     parts = _JOIN.split(phrase)
+    _group_recipes(parts, links)
+    if len(parts) > _MAX_STEPS:
+        raise ValueError("Give up to five steps at a time")
     steps = []
     previous = None
     for index, part in enumerate(parts):
@@ -68,10 +99,13 @@ def split_plan(text: str) -> list[str]:
         if index + 1 < len(parts):
             part = part.removesuffix(",").strip()
         reference = request_text(part)
-        if previous and links[index - 1] == "and" and reference in {"open it", "look up"}:
+        if previous and ((links[index - 1] == "and" and reference in {"open it", "look up"})
+                         or previous.action == "open_table" and "axe" in reference):
             # The built-in door approach checks reach before opening. Keep
-            # that check when the request also contains other steps.
-            combined = f"{steps[-1]} and {reference}"
+            # that check when the request also contains other steps. After
+            # resolving "open it", also group a recognized table recipe so
+            # materials are checked before opening the table.
+            combined = f"{steps[-1]} {links[index-1]} {reference}"
             try:
                 joined = parse(combined)
             except ValueError:
@@ -80,15 +114,23 @@ def split_plan(text: str) -> list[str]:
                 steps[-1] = combined
                 previous = joined
                 continue
-        if reference.endswith(" it"):
+        if reference.endswith(" it") or reference == "pick it up":
             part = _resolve(reference, previous)
         command = parse(part)
+        if command.action == "animal":
+            raise ValueError("Animal commands must be given separately")
         if command.action == "stop":
             raise ValueError("Stop cancels the entire sequence")
         if command.action in {"status", "describe"}:
             raise ValueError("Ask questions separately from player actions")
         if previous and (previous.action == "inventory") != (command.action == "close"):
             raise ValueError("Close inventory before continuing")
+        if previous and previous.action == "open_table":
+            if not (command.action in {"tools", "close_table"} or
+                    command.action == "craft" and command.target in {"stick", "planks"}):
+                raise ValueError("Close the crafting table before continuing")
+        elif previous and command.action == "close_table":
+            raise ValueError("The crafting table is not open")
         steps.append(_canonical(request_text(part), command))
         previous = command
     return steps
@@ -106,6 +148,7 @@ def accepted_sequence(result: dict) -> str:
     # A quiet noun or connector must not be hidden by a long high-scoring
     # sentence. The short articles and prepositions carry less information.
     scores = []
+    changes_blocks = False
     for word in result["result"]:
         token, score = word["word"], word["conf"]
         if token in {"a", "the", "that", "to", "at"}:
@@ -114,9 +157,15 @@ def accepted_sequence(result: dict) -> str:
             continue
         # Vosk often divides confidence between "then" and "and", which
         # have the same meaning here. Keep action and target scores strict.
-        minimum = .70 if token in {"then", "and"} else .85
-        if token in {"break", "place", "block"}:
-            minimum = .90
+        if token in {"then", "and"}:
+            changes_blocks = False
+            minimum = .70
+        else:
+            # Keep the single-command threshold for quantities, directions
+            # and targets as well as the verb, up to the next connector.
+            if token in {"break", "place", "mine", "dig", "harvest", "chop", "collect", "gather"}:
+                changes_blocks = True
+            minimum = .90 if changes_blocks or token == "block" else .85
         if score < minimum:
             return ""
         scores.append(score)
@@ -125,6 +174,9 @@ def accepted_sequence(result: dict) -> str:
     # Same extra preposition as the single-command Vosk decoder.
     if text.startswith("look at to "):
         text = text.replace("look at to ", "look at ", 1)
+    # The decoder can hear "and then" as "and and" inside the same
+    # sticks-and-pickaxe recipe supported by the single-command decoder.
+    text = text.replace("make some sticks and and a pickaxe", "make some sticks and then a pickaxe")
     try:
         steps = split_plan(text)
     except ValueError:

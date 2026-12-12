@@ -16,7 +16,8 @@ _HOUSE = r"(?:the|that|this|a) house"
 _APPROACH = (r"(?:(?:walk|go|move) (?:(?:up |over |all the way )?to|towards?|"
              r"(?:forward )?(?:until|till) (?:you|u) (?:reach|get to))|take me to|approach)")
 _STOPS = {"stop", "stop now", "stop walking", "stop moving", "stop jumping", "emergency stop",
-          "stop breaking", "stop crafting", "cancel", "cancel that", "never mind", "nevermind", "halt"}
+          "stop breaking", "stop crafting", "stop mining", "stop digging", "stop collecting",
+          "stop chopping", "cancel", "cancel that", "never mind", "nevermind", "halt"}
 STATUS_QUESTIONS = {
     "check my status": "player", "what am i holding": "held",
     "what is ahead": "ahead", "what is nearby": "nearby",
@@ -30,11 +31,63 @@ for tens, prefix in enumerate("twenty thirty forty fifty sixty seventy eighty ni
     for digit, word in enumerate(NUMBERS[:9], 1):
         NUMBER_WORDS[f"{prefix} {word}"] = 10*tens + digit
 _RECIPES = {
-    "planks": "planks", "wood planks": "planks", "wooden planks": "planks",
-    "sticks": "stick", "a stick": "stick", "stick": "stick",
+    "planks": "planks", "some planks": "planks", "wood planks": "planks", "wooden planks": "planks",
+    "sticks": "stick", "some sticks": "stick", "a stick": "stick", "stick": "stick",
     "a crafting table": "crafting_table", "crafting table": "crafting_table",
     "torches": "torch", "a torch": "torch", "torch": "torch",
 }
+
+_TABLE = r"(?:(?:the|that|this|my) )?crafting table"
+_PICK = r"(?:a )?(?:wooden )?pick ?axe"
+_THEN = r"(?:and then|and|then)"
+_COUNT = r"(?:[1-9]|1[0-6]|[a-z]+)"
+_QUARRY = re.compile(
+    rf"(?:collect|mine|gather) (?:"
+    rf"(?:at ?least )?({_COUNT}) (?:(?:pieces|blocks) of )?cobble ?stone|"
+    rf"cobble ?stone,? (?:at ?least )?({_COUNT})(?: of it)?)")
+
+
+def _survival(text: str) -> Command | None:
+    harvest = re.fullmatch(
+        r"(?:(?:collect|gather|harvest) (?:(?:some|more) )?wood(?: from (?:that|this|the|a) tree)?|"
+        r"chop (?:down )?(?:that|this|the) tree)( with (?:that|this|the|my|a) axe)?", text)
+    if harvest:
+        return Command("harvest", target="tree", after="axe" if harvest[1] else "")
+    if re.fullmatch(r"pick ?up (?:all )?(?:the |that |this )?(?:wood|logs)", text):
+        return Command("pickup", target="wood")
+    table = re.fullmatch(rf"(open|close|place) {_TABLE}", text)
+    if table:
+        return Command(f"{table[1]}_table")
+    if text == "place a crafting table":
+        return Command("place_table")
+    if re.fullmatch(rf"(?:open {_TABLE} {_THEN} )?(?:make|craft) (?:some )?sticks "
+                    rf"{_THEN} (?:(?:make|craft) )?{_PICK}", text):
+        return Command("tools", target="stick,wooden_pickaxe")
+    if re.fullmatch(rf"(?:open {_TABLE} {_THEN} )?(?:make|craft) {_PICK}", text):
+        return Command("tools", target="wooden_pickaxe")
+    if re.fullmatch(rf"(?:make|craft) (?:a )?(?:new )?stone pick ?axe {_THEN} "
+                    r"(?:(?:make|craft) )?(?:a |an )?(?:new )?(?:stone )?axe", text):
+        return Command("tools", target="stone_pickaxe,stone_axe")
+    tool = re.fullmatch(r"(?:make|craft) (?:a )?(?:new )?(stone|wooden) (pick ?axe|axe)", text)
+    if tool:
+        return Command("tools", target=tool[1] + "_" + tool[2].replace(" ", ""))
+    if text in {"mine down", "dig down", "mine a staircase down"}:
+        return Command("mine")
+    quarry = _QUARRY.fullmatch(text)
+    if quarry:
+        word = quarry[1] or quarry[2]
+        count = int(word) if word.isdigit() else NUMBER_WORDS.get(word, 0)
+        if not 1 <= count <= 16:
+            raise ValueError("Choose one to sixteen cobblestone")
+        return Command("quarry", target=str(count))
+    if re.fullmatch(r"(?:get|go|take me|return) (?:back )?to (?:the )?surface", text):
+        return Command("surface")
+    if re.fullmatch(r"this is home,? remember this spot|(?:mark|remember|set) "
+                    r"(?:this spot|here|this) as (?:my )?home|mark home", text):
+        return Command("mark_home")
+    if re.fullmatch(r"(?:take me|go|walk) (?:back )?home|return (?:to )?home", text):
+        return Command("home")
+    return None
 
 
 def request_text(text: str) -> str:
@@ -53,7 +106,10 @@ def _amount(text):
 def parse(text: str) -> Command:
     if len(text) > 180:
         raise ValueError("Command too long")
-    text = request_text(" ".join(text.casefold().split()).rstrip(".?!"))
+    text = " ".join(text.casefold().split())
+    if text.rstrip(".!") == "kill that animal":
+        return Command("animal")
+    text = request_text(text.rstrip(".?!"))
     if text in _STOPS:
         return Command("stop")
     question = text.replace("what's ", "what is ")
@@ -65,6 +121,9 @@ def parse(text: str) -> Command:
               "what am i looking at": "describe"}
     if text in simple:
         return Command(simple[text])
+    survival = _survival(text)
+    if survival:
+        return survival
     if text in {"walk there", "go there", "walk to that spot", "walk where i am looking"}:
         return Command("approach", target="ground")
     if text == "turn around":

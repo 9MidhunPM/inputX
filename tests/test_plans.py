@@ -86,3 +86,40 @@ class Plans(unittest.TestCase):
             value = speech("select slot one then place a block")
             next(w for w in value["result"] if w["word"] == weak)["conf"] = .89
             self.assertFalse(accepted_sequence(value))
+
+    def test_speech_requires_the_whole_block_changing_step_to_be_clear(self):
+        from ix.speech import accepted
+        for phrase, weak in (
+            ("collect twelve cobblestone", "twelve"),
+            ("mine at least six cobble stone", "stone"),
+            ("mine down", "down"),
+            ("dig down", "down"),
+            ("collect more wood with that axe", "axe"),
+            ("chop down that tree", "tree"),
+            ("place the crafting table", "table"),
+        ):
+            for text in (phrase, f"turn left then {phrase} and then turn right"):
+                with self.subTest(text=text, weak=weak):
+                    sample = speech(text)
+                    word = next(w for w in sample["result"] if w["word"] == weak)
+                    word["conf"] = .89
+                    self.assertEqual(accepted(sample), "")
+                    word["conf"] = .90
+                    self.assertTrue(accepted(sample))
+
+    def test_strict_confidence_ends_at_the_next_step(self):
+        sample = speech("mine down then turn left")
+        sample["result"][-1]["conf"] = .87
+        self.assertEqual(accepted_sequence(sample), sample["text"])
+
+    def test_repeated_connector_correction_is_limited_to_the_spoken_recipe(self):
+        for table in ("open it", "open the crafting table"):
+            text = f"place a crafting table and {table} and make some sticks and and a pickaxe"
+            with self.subTest(table=table):
+                with self.assertRaises(ValueError):
+                    split_plan(text)
+                expected = split_plan(text.replace("and and", "and then"))
+                self.assertEqual(split_plan(accepted_sequence(speech(text))), expected)
+        for text in ("jump and and place a crafting table", "craft sticks and and mine down",
+                     "place the crafting table then do not make some sticks and and a pickaxe"):
+            self.assertEqual(accepted_sequence(speech(text)), "")

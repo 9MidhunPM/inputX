@@ -1,0 +1,136 @@
+"""Offline survival language tests. No game controls, microphone or API calls."""
+from contextlib import closing
+import unittest
+
+from ix.commands import Command, NUMBER_WORDS, parse
+from ix.plans import split_plan
+from ix.speech import Decoder, accepted, installed
+from tests.voice_fixture import ROOT as SYNTH, synthesize
+
+
+GOALS = {
+    "collect some wood from that tree": Command("harvest", target="tree"),
+    "pick up all the wood": Command("pickup", target="wood"),
+    "craft a crafting table": Command("craft", target="crafting_table"),
+    "place the crafting table": Command("place_table"),
+    "open the crafting table and make some sticks and then a pickaxe":
+        Command("tools", target="stick,wooden_pickaxe"),
+    "open the crafting table": Command("open_table"),
+    "close the crafting table": Command("close_table"),
+    "make a pickaxe": Command("tools", target="wooden_pickaxe"),
+    "mine down": Command("mine"),
+    "collect cobble stone atleast 12 of it": Command("quarry", target="12"),
+    "get back to surface": Command("surface"),
+    "craft new stone pickaxe and axe": Command("tools", target="stone_pickaxe,stone_axe"),
+    "kill that animal": Command("animal"),
+    "collect more wood with that axe": Command("harvest", target="tree", after="axe"),
+    "this is home remember this spot": Command("mark_home"),
+    "take me back home": Command("home"),
+}
+
+
+def words(text):
+    return dict(text=text, result=[dict(word=w, conf=1.) for w in text.split()])
+
+
+class SurvivalCommands(unittest.TestCase):
+    def test_exact_goals_and_negations(self):
+        for text, goal in GOALS.items():
+            with self.subTest(text=text):
+                self.assertEqual(parse(text.capitalize()), goal)
+                self.assertEqual(split_plan(text), [text])
+                self.assertEqual(parse(accepted(words(text))), goal)
+                for prefix in ("do not ", "don't ", "never ", "say "):
+                    with self.assertRaises(ValueError):
+                        parse(prefix + text)
+                    self.assertEqual(accepted(words(prefix + text)), "")
+
+    def test_variants_and_counts(self):
+        for phrase, expected in (
+            ("please chop down that tree", Command("harvest", target="tree")),
+            ("pick up the logs", Command("pickup", target="wood")),
+            ("craft sticks and a wooden pickaxe", Command("tools", target="stick,wooden_pickaxe")),
+            ("make a stone pick axe and a stone axe", Command("tools", target="stone_pickaxe,stone_axe")),
+            ("make a wooden axe", Command("tools", target="wooden_axe")),
+            ("mine a staircase down", Command("mine")),
+            ("return to the surface", Command("surface")),
+            ("This is home, remember this spot.", Command("mark_home")),
+            ("remember this spot as home", Command("mark_home")),
+            ("go back home", Command("home")),
+            ("stop mining", Command("stop")),
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(parse(phrase), expected)
+        for word, count in NUMBER_WORDS.items():
+            if count > 16:
+                continue
+            expected = Command("quarry", target=str(count))
+            self.assertEqual(parse(f"collect {word} cobblestone"), expected)
+            self.assertEqual(parse(f"mine at least {count} blocks of cobblestone"), expected)
+            self.assertEqual(parse(f"collect cobble stone at least {word} of it"), expected)
+
+    def test_bounded_survival_plans(self):
+        cases = {
+            "walk to that tree then collect some wood from that tree then pick it up":
+                ["approach", "harvest", "pickup"],
+            "craft a crafting table then place it then open it then close it":
+                ["craft", "place_table", "open_table", "close_table"],
+            "open the crafting table then craft sticks": ["open_table", "craft"],
+            "place the crafting table then open the crafting table and make some sticks and then a pickaxe "
+            "then mine down then collect twelve cobblestone then get back to surface":
+                ["place_table", "tools", "mine", "quarry", "surface"],
+            "get back to surface then craft new stone pickaxe and axe then collect more wood with that axe":
+                ["surface", "tools", "harvest"],
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                steps = split_plan(text)
+                self.assertEqual([parse(t).action for t in steps], expected)
+                self.assertEqual(split_plan(accepted(words(text))), steps)
+
+    def test_reject_unsafe_or_incomplete_phrases(self):
+        for phrase in ("kill an animal", "kill that animal?", "please kill that animal", "kill that animal now",
+                       "keep that animal", "kill the animal", "mine straight down", "collect cobblestone",
+                       "collect zero cobblestone", "mine 17 cobblestone", "collect 100 cobblestone",
+                       "collect cobblestone at least seventeen of it", "collect -1 cobblestone",
+                       "collect 1.5 cobblestone", "craft a diamond pickaxe", "make a pickaxe or axe",
+                       "chop down every tree", "collect wood from the house", "delete home"):
+            with self.subTest(phrase=phrase), self.assertRaises(ValueError):
+                parse(phrase)
+            self.assertFalse(accepted(words(phrase)))
+        for text in ("jump then kill that animal", "kill that animal and go home",
+                     "mine down then don't go home", "mine down then stop mining",
+                     "collect wood and run", "open the crafting table then jump",
+                     "jump then close the crafting table", "open inventory then close the crafting table",
+                     "make a pickaxe then collect 17 cobblestone", "jump then place it"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                split_plan(text)
+            self.assertFalse(accepted(words(text)))
+
+    def test_critical_words_must_be_clear(self):
+        for text, index in (("kill that animal", 0), ("kill that animal", 1), ("kill that animal", 2),
+                            ("mine down", 0), ("collect twelve cobblestone", 1), ("place the crafting table", 0)):
+            data = words(text)
+            data["result"][index]["conf"] = .88
+            self.assertFalse(accepted(data))
+
+    @unittest.skipUnless(installed() and SYNTH.exists(), "Optional local speech fixtures unavailable")
+    def test_synthetic_survival_speech(self):
+        negatives = ("do not mine down", "mind down", "my down", "don't kill that animal", "keep that animal", "kill an animal",
+                     "heal that animal", "kill that animal then jump", "don't place the crafting table",
+                     "collect seventeen cobblestone", "don't take me home")
+        with closing(Decoder()) as decoder:
+            for text in (*GOALS, *negatives):
+                with self.subTest(text=text):
+                    # Test both commands and veto phrases at the same deliberate pace.
+                    audio = synthesize(text, speed=145)
+                    decoder.start()
+                    for i in range(0, len(audio), 640):
+                        if decoder.feed(audio[i:i+640]):
+                            break
+                    heard = decoder.finish()
+                    if text in GOALS:
+                        self.assertTrue(heard)
+                        self.assertEqual(parse(heard), GOALS[text])
+                    else:
+                        self.assertFalse(heard)

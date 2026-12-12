@@ -89,8 +89,31 @@ def _angles():
 
 
 ANGLES = frozenset(_angles())
+SURVIVAL_PHRASES = [
+    "collect some wood from that tree", "collect wood from that tree", "collect more wood",
+    "collect some wood", "collect more wood with that axe", "collect wood with the axe",
+    "chop down that tree", "chop that tree", "harvest wood from that tree",
+    "pick up all the wood", "pick up the wood", "pick up wood", "pick up the logs",
+    "place the crafting table", "place a crafting table", "open the crafting table",
+    "close the crafting table", "open crafting table", "close crafting table",
+    "open the crafting table and make some sticks and then a pickaxe",
+    "make some sticks and then a pickaxe", "make sticks and a pickaxe",
+    "make some sticks", "make a pickaxe", "craft a pickaxe",
+    *[f"craft a {material} {tool}" for material in ("stone", "wooden") for tool in ("axe", "pickaxe")],
+    "craft new stone pickaxe and axe", "craft a stone pickaxe and a stone axe",
+    "make a stone pickaxe and axe", "mine down", "dig down", "mine a staircase down",
+    "collect cobblestone at least twelve of it",
+    "collect at least twelve cobblestone", "mine twelve cobblestone",
+    *[f"collect {word} cobblestone" for word,n in NUMBER_WORDS.items() if n <= 16],
+    "get back to surface", "get back to the surface", "go back to the surface",
+    "return to the surface", "take me back to the surface", "kill that animal",
+    "this is home remember this spot", "remember this spot as home", "mark this as home",
+    "mark home", "take me back home", "take me home", "go home", "go back home", "return home",
+    "stop mining", "stop digging", "stop collecting", "stop chopping",
+]
 PHRASES = [
     *STATUS_QUESTIONS,
+    *SURVIVAL_PHRASES,
     "walk there", "go there", "walk to that spot", "walk where i am looking",
     "jump", "walk forward", "move forward", "move backwards", "move backward", "walk backwards",
     "turn left", "turn right", "look up", "look down", "open inventory", "stop",
@@ -127,10 +150,11 @@ PHRASES = [
 
 
 # Include both polite forms and words that can reverse a command's meaning.
-REQUESTS = ["can you", "could you", "would you", "can you please", "could you please", "please go to", "stop please"]
+REQUESTS = ["can you", "could you", "would you", "can you please", "could you please", "please go to",
+            "stop please", "please mine down", "can you mine down", "would you mine down"]
 REJECT = ["do not", "do not jump", "do not walk forward", "don't", "don't walk", "no", "not",
           "can you not", "could you not", "please don't",
-          "never", "wait", "don't jump", "please don't turn", "say the word",
+          "never", "wait", "don't jump", "please don't turn", "say jump", "say the",
           "don't go outside", "do not leave", "don't plant a tree", "do not go inside",
           "don't walk until you reach that house", "do not turn left", "do not turn right",
           "one hundred", "three hundred and sixty", "negative", "minus",
@@ -139,6 +163,19 @@ REJECT = ["do not", "do not jump", "do not walk forward", "don't", "don't walk",
           "select slot zero",
           "select slot ten", "break two blocks", "break all blocks", "drop", "remove",
           "turn on the light", "turn off the light", "why",
+          "don't kill that animal", "do not kill that animal", "never kill that animal",
+          "kill the animal", "kill that enemy", "heal that animal", "feed that animal",
+          "look at that animal", "pet that animal", "kill that animal please", "say kill that animal",
+          "kill an animal", "keep that animal", "help that animal", "feel that animal",
+          "fill that animal", "will that animal", "kill that animals", "can you kill that animal",
+          "kill that animal or not", "do not kill that animal please", "please don't kill that animal",
+          "please kill that animal", "kill that animal now",
+          "kill that animal and", "please never kill that animal", "you should not kill that animal",
+          "do not kill that animal now",
+          "don't mine down", "do not mine down", "mine straight down", "mind down", "my down", "mind down here",
+          "don't collect wood", "don't chop that tree", "don't place the crafting table",
+          "do not go home", "don't take me back home", "don't remember this spot",
+          "collect zero cobblestone", "collect seventeen cobblestone", "collect twenty cobblestone",
           "ignore", "you", "go away", "hello", "open chat", "or", "run", "please"]
 # Vosk learns word-pair frequencies. Listing every full angle phrase here
 # biases "look at" toward "look up". Train numbers separately, and enforce
@@ -155,6 +192,11 @@ ANGLE_EXAMPLES = [
 # Train word pairs across command boundaries, including words that should
 # prevent a plan from running. Only the local parser can accept the result.
 CONNECTORS = [
+    "tree then pick up", "wood then craft", "table then place it", "then open it",
+    "mine down then collect", "cobblestone then get back to the surface", "pick it up",
+    "pick up all the logs", "the wood from that tree", "collect the wood", "walk to that tree",
+    "walk to that tree then look up", "walk to that tree then collect wood",
+    "walk to that tree then turn around", "sticks and then a pickaxe", "and then a pickaxe",
     "then", "and then", "and", "walk to it", "look at it", "open it", "close it",
     "then don't", "and don't", "then do not", "then don't turn right",
     "jump then don't turn right", "then stop", "then cancel",
@@ -230,11 +272,24 @@ def accepted(result):
         return ""
     words = result["result"]
     phrase = request_text(result["text"])
+    if "animal" in phrase.split() or "kill" in phrase.split():
+        if result["text"] != "kill that animal" or min(w["conf"] for w in words) < .95:
+            return ""
     if phrase.startswith("look at to "):
         phrase = phrase.replace("look at to ", "look at ", 1)
+    # Vosk sometimes hears "and then" as "and and" in this recipe. Never
+    # remove repeated connectors from arbitrary sequences.
+    if phrase == "open the crafting table and make some sticks and and a pickaxe":
+        phrase = "open the crafting table and make some sticks and then a pickaxe"
     if phrase not in PHRASES and phrase not in ANGLES:
-        from .plans import accepted_sequence
-        return accepted_sequence(result)
+        try:
+            extra = parse(phrase)
+        except ValueError:
+            from .plans import accepted_sequence
+            return accepted_sequence(result)
+        if extra.action not in {"harvest", "pickup", "place_table", "open_table", "close_table",
+                                "tools", "mine", "quarry", "surface", "mark_home", "home"}:
+            return ""
     for number, word in enumerate(NUMBERS, 1):
         phrase = phrase.replace(f"for {word} ", f"for {number} ")
     action = parse(phrase).action
@@ -242,10 +297,13 @@ def accepted(result):
         return "stop"
     # These articles and short prepositions don't determine the action or
     # target. Keep both the verb and noun mandatory and high confidence.
-    significant = [w["conf"] for w in words if w["word"] not in {"a", "the", "that", "to", "at"}]
+    optional = {"a", "the", "that", "to", "at"}
+    if action == "mark_home":
+        optional.add("is")
+    significant = [w["conf"] for w in words if w["word"] not in optional]
     # Changing a block needs a clear verb and object. Sound-alikes such as
     # "play" and "place" can score well on the rest of the phrase.
-    if action in {"break", "place"} and min(significant) < .90:
+    if action in {"break", "place", "place_table", "mine", "quarry", "harvest"} and min(significant) < .90:
         return ""
     if min(significant) < .60 or sum(significant)/len(significant) < .83:
         return ""
@@ -297,7 +355,7 @@ class Decoder:
         try:
             result = json.loads(self.lib.vosk_recognizer_final_result(self.rec))
             decoded = result.get("text", "")
-            self.veto = _veto(decoded) or bool({"then", "and"} & set(decoded.split()))
+            self.veto = _veto(decoded) or bool({"then", "and", "kill", "animal"} & set(decoded.split()))
             exact = accepted(result)
             self.hint = "" if exact else navigation_hint(result)
             return exact
