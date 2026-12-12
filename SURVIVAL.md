@@ -1,12 +1,30 @@
 # Playing Survival with InputX
 
-Use the [InputX 1.6.0 setup](START.md#setup-on-another-arch-machine) in a private Survival world. Start in first person on dry ground with the HUD visible. Leave several inventory slots free and empty your offhand. These commands work offline with `./inputx --voice`. For [more flexible phrasing through Luna](START.md#using-your-own-words), use `./play`.
+Use the [InputX 1.7.1 setup](START.md#setup-on-another-arch-machine) in a private Survival world. Start in first person on dry ground with the HUD visible. Leave several inventory slots free and empty your offhand. These commands work offline with `./inputx --voice` or `./inputx --pictures`. For [more flexible phrasing through Luna](START.md#using-your-own-words), use `./play`.
 
-Press **Super + Shift + [** to arm, then **Super + Shift + ]** to listen. Give one request at a time, or press **Super + F9** to type. **Ctrl + Shift + F10** releases controls and disarms. Completed changes stay in the world.
+Press **Super + Shift + [** to arm. Use **Super + F9** to type or **Super + Shift + ]** to listen in voice mode. Give one request at a time. **Ctrl + Shift + F10** releases controls and disarms. Completed changes stay in the world.
+
+## Saved goals
+
+Close your inventory and workbench. Tap **Arm InputX** in the dock, then **Actions** → **Goals**. If already armed, **Super + F8** opens the menu. Choose **First pickaxe**, **Collect wood**, **Return home** or **Survival kit**.
+
+| Choice | What happens |
+| --- | --- |
+| **Guide me** | Save the goal and show the next step. You keep control. |
+| **Help me** | Perform one step. This can include walking to and harvesting a tree. |
+| **Do it** | Confirm with **Yes, do it** to attempt up to ten steps. InputX checks each result and harvests at most one tree per request. |
+
+Try typing **make my first pickaxe** for guidance. The shorter **make a pickaxe** immediately tries to use a nearby table. **First pickaxe** counts any pickaxe you already have. **Survival kit** aims for four spare planks, four sticks and a crafting table. **Collect wood** checks for an increase in logs. **Return home** needs a spot you saved with **mark home**.
+
+InputX checks supplies, table placement or arrival against fresh game observations after each action. If a step fails, check your surroundings and inventory. Type **what was I doing?** or open **Goals** → **My progress**. Type **continue my task** or tap **Continue task** to attempt one step.
+
+Progress survives restarts in `.local/goals/`. Selecting a different goal and help level replaces the current goal for that save and dimension. Nothing resumes automatically.
 
 ## From a tree to stone tools
 
 Start with **walk to that tree**. Aim at one visible trunk. You can combine requests, for example **collect some wood from that tree then pick it up** or **craft a crafting table then place it**. Give longer instructions separately if a connecting word is hard to recognize.
+
+For a particular wood type, type **find the nearest birch then walk to it** or choose **Move** → **Trees** → **Birch** in the picture menu. The species filter applies before distance. Oak, dark oak and pale oak are distinct. If the selected tree disappears, choose again.
 
 | Step | Say or type | What to expect |
 | --- | --- | --- |
@@ -27,6 +45,8 @@ If your hotbar fills up, InputX can swap a tool or crafting table into a slot ho
 ## Reading the markers
 
 The lower-left Minecraft panel shows the action and step. Mint brackets mark a selected point when it is on screen. Direction and distance help you follow a point outside the view. On a return trip, the marker can indicate the next waypoint. The desktop overlay shows the microphone state, current command, warnings and result.
+
+The dotted trail previews the next part of a planned route. Mint marks level travel, blue marks height changes and amber briefly signals a new route. An edge arrow points toward an off-screen target. Waypoints update as terrain comes into view. The preview covers only the current local route and disappears when guidance ends.
 
 ## Farm animals
 
