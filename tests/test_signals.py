@@ -48,6 +48,16 @@ def observation(tick=20, **changes):
 
 
 class Measurements(unittest.TestCase):
+    def test_render_distance_applies_to_direction_marker_and_landmarks(self):
+        view = with_landmarks(doorway(z=131, aimZ=131.9))
+        view.update(renderDistance=160, focus=dict(doorway(z=131, aimZ=131.9), visible=True))
+        signals = decode(view)
+        self.assertEqual(signals["goal"]["distance"], 100.5)
+        self.assertEqual(signals["landmarks"][0]["distance"], 100.9)
+        for limit in (32, 513, -1):
+            with self.assertRaises(Fault):
+                decode(dict(view, renderDistance=limit))
+
     def test_goal_tracks_the_real_block_center_through_turns(self):
         view = with_landmarks()
         view["focus"] = dict(doorway(), visible=True)

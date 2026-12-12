@@ -57,13 +57,16 @@ def choose(view, subject, image_size, fov, box=None):
         return width/2 + side*focal/depth, height/2 - up*focal/depth
 
     kind = "door" if subject == "house" else subject
+    distance = view.get("renderDistance", 32)
+    if type(distance) is not int or not 1 <= distance <= 512:
+        return None
     accepted = _DOORS if kind == "door" else {"chest"}
     choices = []
     for item in view.get("landmarks", ()):
         if item["kind"] != kind or item["id"] not in accepted:
             continue
         point = _panel(item)
-        if math.dist(point,(view["x"], view["eye"], view["z"])) > 32:
+        if math.dist(point,(view["x"], view["eye"], view["z"])) > distance:
             continue
         pos = pixel(point)
         if pos is None:

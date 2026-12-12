@@ -31,6 +31,35 @@ def corridor(*heights):
 
 
 class Terrain(unittest.TestCase):
+    def test_spruce_inner_skirt_does_not_require_a_path_under_the_leaves(self):
+        v = scene()
+        for dz in (-1,0,1):
+            for dx in (-1,0,1):
+                cell(v,7+dx,dz,None)
+        v["focus"] = dict(visible=True, id="spruce_log", x=7,y=64,z=0,aim=68.5)
+        path = plan(v,7.5,.5,3.25,target_y=64.)
+        self.assertEqual(path,[Segment(4.5,.5,64.,"walk")])
+        self.assert_valid_route(v,path)
+
+    def test_dry_shore_after_ice_and_multitick_camera_turn(self):
+        from ix.terrain import ice_coast
+        v = scene()
+        v["slippery"] = ["."*10+"i"*11]*21
+        for z in range(-3,4):
+            cell(v,-3,z,65)
+        v.update(x=.79, tick=10)
+        before = dict(v,x=.82,tick=4)
+        self.assertLess(ice_coast(before,v,-1.,0.),.2)
+        self.assertEqual(ice_coast(v,dict(v,x=.16),-1.,0.,.14),math.inf)
+        self.assertIsNone(ice_coast(v,dict(v,x=-.2),-1.,0.,.08))
+
+    def test_small_landing_drift_does_not_trigger_a_reverse_tap(self):
+        v = corridor(64,65,65,65)
+        v["z"] = .362
+        path = plan(v,3.5,.5,0)
+        self.assertEqual(path[0].kind, "jump")
+        self.assert_valid_route(v,path)
+
     def assert_valid_route(self, view, path):
         """Check each generated segment at its proposed takeoff and landing."""
         live = deepcopy(view)
@@ -50,6 +79,38 @@ class Terrain(unittest.TestCase):
         self.assertEqual(route,[Segment(6.5,.5,64.,"walk")])
         self.assert_valid_route(v,route)
         self.assertEqual(plan(v,7.5,4.5,0), [Segment(7.5,4.5,64.,"walk")])
+
+    def test_ice_needs_width_and_disallows_vertical_transitions(self):
+        v = scene()
+        v["slippery"] = ["i"*21]*21
+        self.assertEqual(plan(v,6.5,.5,0),[Segment(6.5,.5,64.,"walk")])
+        self.assertEqual(plan(v,10.5,.5,0),[Segment(9.5,.5,64.,"walk")])
+        for h in (65,63,64.5,63.5):
+            with self.subTest(height=h):
+                cell(v,3,0,h)
+                with self.assertRaises(Fault):
+                    plan(v,3.5,.5,0)
+        narrow = corridor(64,64,64,64,64)
+        narrow["slippery"] = ["."*21]*21
+        narrow["slippery"][10] = "."*10+"i"*5+"."*6
+        with self.assertRaises(Fault):
+            plan(narrow,3.5,.5,0)
+
+    def test_unsafe_ice_landing_and_malformed_friction_maps(self):
+        v = corridor(64,65,65)
+        v["slippery"] = ["."*21]*21
+        v["slippery"][10] = "."*12+"i"+"."*8
+        with self.assertRaises(Fault):
+            plan(v,1.5,.5,0)
+        for invalid in ([],None,["i"*20]*21,["?"*21]*21):
+            with self.assertRaises(Fault):
+                plan(dict(v,slippery=invalid),1.5,.5,0)
+
+    def test_snow_collision_height_is_not_rounded_to_whole_blocks(self):
+        v = corridor(64,64.125,64.25,64.625,64.875)
+        path = plan(v,4.5,.5,.30,target_y=64.875)
+        self.assertEqual([s.kind for s in path], ["walk","walk","step","step"])
+        self.assert_valid_route(v,path)
 
     def test_cannot_claim_arrival_through_wall_or_cut_diagonal_corner(self):
         v = scene()

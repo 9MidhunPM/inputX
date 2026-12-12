@@ -44,6 +44,13 @@ class Landmarks(unittest.TestCase):
         self.assertIsNone(self.pick("chest",chest(id="trapped_chest")))
         self.assertEqual(self.pick("door",door(id="poplar_door")),door(id="poplar_door"))
 
+    def test_render_distance_limits_loaded_landmarks(self):
+        self.view["renderDistance"] = 160
+        self.assertEqual(self.pick("door", door(z=150)), door(z=150))
+        self.assertIsNone(self.pick("chest", chest(z=161)))
+        self.view["renderDistance"] = float("inf")
+        self.assertIsNone(self.pick("door", door()))
+
     def test_house_requires_one_door_matching_the_facade(self):
         self.assertIsNone(self.pick("house",door()))
         self.assertIsNone(self.pick("house",chest(),box=self.box))

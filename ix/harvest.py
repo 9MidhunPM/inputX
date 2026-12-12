@@ -219,7 +219,7 @@ def collect(session, bridge, axe=False):
         raise Fault("Collect logs in Survival with the updated InputX mod")
     if not start["grounded"]:
         raise Fault("Stand on the ground in Survival to collect logs")
-    tree = _select(start)
+    tree = _select(start, session.plan_target, harvesting=True)
     pin = ("tree", _point(tree))
     if session.plan_target and session.plan_target != pin:
         raise Fault("The selected tree changed between steps")

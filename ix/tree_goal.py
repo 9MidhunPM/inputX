@@ -1,4 +1,4 @@
-"""Use visible, ray-tested trunks from the local Minecraft companion."""
+"""Track one visible tree by its base, even when only the crown is visible."""
 import math
 
 from .desktop import Fault
@@ -10,7 +10,12 @@ from .vision import preview
 
 
 def _center(tree):
-    return tree["x"] + .5, tree["aim"], tree["z"] + .5
+    return tree.get("aimX", tree["x"] + .5), tree["aim"], tree.get("aimZ", tree["z"] + .5)
+
+
+def _matches_crown(tree, hit):
+    return (tree.get("crown") is True and hit["id"].endswith("_leaves")
+            and tuple(math.floor(n) for n in _center(tree)) == (hit["x"], hit["y"], hit["z"]))
 
 
 def _camera(view, point):
@@ -29,16 +34,23 @@ def _angle(view, tree):
     return math.degrees(math.atan2(math.hypot(right, up), depth))
 
 
-def _select(view):
-    """Trust a direct hit first. Reject competing trees near the crosshair."""
+def _select(view, pin=None, *, harvesting=False):
+    """Honor an explicit aim or a pinned tree before ranking the treeline."""
     candidates = view["trees"]
+    if pin:
+        for t in candidates:
+            if pin == ("tree", (t["x"], t["y"], t["z"])):
+                return t
+        raise Fault("The selected tree changed between steps")
     if not candidates:
-        raise Fault("I need to see a tree with some trunk showing")
+        raise Fault("I can't see a tree in the loaded view. Aim at its trunk or leaves")
     hit = view.get("hit")
     if hit:
         for t in candidates:
             if (hit["x"] == t["x"] and hit["z"] == t["z"]
                     and t["y"] <= hit["y"] < t["y"] + t["height"]):
+                return t
+            if _matches_crown(t, hit):
                 return t
     elif len(candidates) > 1 and abs(view["pitch"]) < 89:
         # Beyond interaction reach Minecraft returns no hit. A player can
@@ -58,9 +70,21 @@ def _select(view):
             return pointed[0]
     ranked = sorted(candidates, key=lambda t: _angle(view, t))
     first = _angle(view, ranked[0])
-    if len(ranked) > 1 and _angle(view, ranked[1]) - first < max(2, .2*first):
-        raise Fault("Two trees look possible. Aim closer to the one you want")
-    return ranked[0]
+    group = [t for t in ranked if _angle(view, t) - first < max(2, .2*first)]
+    if len(group) == 1:
+        return group[0]
+    # Looking down while walking can put an entire distant treeline just
+    # above the crosshair. Prefer its foreground, preserving precise aim.
+    if not harvesting and view.get("renderDistance"):
+        if first >= 2:
+            group.sort(key=lambda t: _distance(view, t))
+        a, b = group[:2]
+        if (_distance(view, a) + 1 < _distance(view, b)
+                or abs(_angle(view, a) - _angle(view, b)) > .1
+                or (a.get("id") == b.get("id") and a["y"] == b["y"]
+                    and max(abs(a["x"]-b["x"]), abs(a["z"]-b["z"])) <= 1)):
+            return a
+    raise Fault("Two trees look possible. Aim closer to the one you want")
 
 
 def _projection(view, tree, size, fov):
@@ -75,8 +99,8 @@ def _projection(view, tree, size, fov):
                 min(h-1, max(0, h/2 - up*focal/depth)))
 
     x, y, z = _center(tree)
-    bottom = tree["y"]
-    top = min(bottom+tree["height"], y+.35)
+    bottom = y-.5 if tree.get("crown") else tree["y"]
+    top = y+.5 if tree.get("crown") else min(bottom+tree["height"], y+.35)
     xs, ys = zip(*(pixel((x+dx, height, z+dz))
                    for dx in (-.5, .5) for dz in (-.5, .5) for height in (bottom, top)))
     return Target((min(xs), min(ys), max(xs), max(ys)), pixel((x, y, z)), pixel((x, bottom, z)))
@@ -107,8 +131,7 @@ def _check_lane(view, dx, dz):
 
 
 def _distance(view, tree):
-    x, _, z = _center(tree)
-    return math.hypot(x-view["x"], z-view["z"])
+    return math.hypot(tree["x"]+.5-view["x"], tree["z"]+.5-view["z"])
 
 
 def _stride(view, tree, stop, size, fov):
@@ -140,14 +163,11 @@ def perform(session, bridge, cmd, image, debug):
         raise Fault("Unsupported tree command")
     session.progress("Finding the tree", "Scanning")
     view = bridge.read("trees")
-    tree = _select(view)
-    identity = tuple(tree[k] for k in ("x", "y", "z", "height"))
     routed = getattr(bridge, "supports_routes", False) is True
+    tree = _select(view, session.plan_target if routed else None)
+    identity = tuple(tree[k] for k in ("x", "y", "z", "height"))
     if routed:
-        pin = ("tree", identity[:3])
-        if session.plan_target and session.plan_target != pin:
-            raise Fault("The selected tree changed between steps")
-        session.plan_target = pin
+        session.plan_target = ("tree", identity[:3])
     if debug or cmd.action == "find":
         target = _projection(view, tree, image.size, session.profile.fov)
         preview(image, target, "tree")
@@ -182,6 +202,10 @@ def perform(session, bridge, cmd, image, debug):
         # yet land on the leaf after camera rounding. Aim slightly lower
         # and verify the real crosshair before reporting alignment.
         hit = view.get("hit")
+        if tree.get("crown"):
+            if _angle(view, tree) > .8 or hit and not _matches_crown(tree, hit):
+                raise Fault("I couldn't confirm the tree at the crosshair")
+            return
         if hit and hit["id"].endswith("_leaves"):
             lower = max(tree["y"]+.10, tree["aim"]-.18)
             bridge.face(tree["x"]+.5, lower, tree["z"]+.5)
@@ -196,12 +220,12 @@ def perform(session, bridge, cmd, image, debug):
 
     def clearance():
         # Stop outside low foliage before it obscures the trunk.
-        return 5.25 if tree["aim"] - tree["y"] < 1.25 else 3.25
+        return 5.25 if tree.get("crown") or tree["aim"] - tree["y"] < 1.25 else 3.25
 
     if routed and cmd.action == "approach":
         from .travel import approach
         view = approach(session, bridge, tree, "tree", clearance())
-        tree = dict(tree, aim=view["focus"]["aim"])
+        tree = dict(view["focus"], height=tree["height"])
         verify_bark()
         if debug:
             frame = world(session)

@@ -76,6 +76,31 @@ class TreeGoal(unittest.TestCase):
                                dict(trunk(11,15,68.9),y=67)]
         self.assertEqual(_select(scene.view)["x"],0)
 
+    def test_snowy_shore_prefers_foreground_spruce_and_respects_pin(self):
+        fog = dict(x=296, y=64, z=389, height=7, aim=67.5)
+        foreground = dict(x=347, y=68, z=357, height=5, aim=68.5)
+        v = dict(x=415.399, z=289.688, eye=65.62, yaw=53.85, pitch=15.75,
+                 renderDistance=160, trees=[fog,foreground])
+        self.assertEqual(_select(v), foreground)
+        self.assertEqual(_select(v, ("tree", (296,64,389))), fog)
+        with self.assertRaisesRegex(Fault, "changed"):
+            _select(v, ("tree", (296,64,390)))
+        with self.assertRaisesRegex(Fault, "Two trees"):
+            _select(v, harvesting=True)
+
+    def test_crown_aim_tracks_the_visible_leaf_instead_of_the_occluded_trunk(self):
+        tree = dict(trunk(1,4,5.7), crown=True, aimX=2.4, aimZ=3.6)
+        scene = Scene(tree)
+        scene.supports_routes = True
+        self.session.plan_target = None
+        scene.view["hit"] = dict(x=2, y=5, z=3, id="spruce_leaves")
+        self.execute(scene, "look at that tree")
+        self.assertEqual(self.session.plan_target, ("tree", (1,0,4)))
+        self.assertAlmostEqual(scene.view["yaw"], math.degrees(math.atan2(-1.9,3.1)))
+        scene.view["hit"]["x"] = 3
+        with self.assertRaisesRegex(Fault, "crosshair"):
+            self.execute(scene, "look at that tree")
+
     def test_projected_pixels_follow_pitch_and_yaw(self):
         t = trunk(-3, 8)
         scene = Scene(t)

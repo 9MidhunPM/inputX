@@ -246,6 +246,89 @@ class Travel(unittest.TestCase):
         self.assertFalse(m.openings)
 
 
+class IceMotion(Motion):
+    """An observed walk over a dry approach, a frozen lake and a dry shore."""
+    def __init__(self, low=-80, high=80):
+        super().__init__()
+        self.low, self.high = low, high
+        self.decay = .9
+        self.leases = []
+
+    def check(self, op="poll", key=None, ms=None):
+        super().check(op, key, ms)
+        if op in ("hold", "renew"):
+            self.leases.append(ms)
+
+    def read(self, query):
+        self.connection.tick += 1
+        slippery = self.low <= self.z < self.high
+        self.speed *= self.decay
+        self.decay = .9 if slippery else .546
+        if self.held:
+            self.speed += .022 if slippery else .098
+        self.x -= math.sin(math.radians(self.yaw))*self.speed
+        self.z += math.cos(math.radians(self.yaw))*self.speed
+        self.path.append((self.x, self.z))
+        v = scene(cx=math.floor(self.x), cz=math.floor(self.z))
+        v.update(x=self.x,z=self.z,tick=self.connection.tick,yaw=self.yaw,pitch=self.pitch,
+                 eye=65.62, signals=dict(speed=20*self.speed), hit=None, ground=self.ground)
+        v["slippery"] = [("i" if self.low <= z < self.high else ".")*21
+                         for z in range(v["z0"],v["z0"]+21)]
+        return v
+
+
+class IceTravel(unittest.TestCase):
+    def test_visible_target_across_a_frozen_lake_gets_fresh_movement_intervals(self):
+        m = IceMotion(4, 86)
+        m.target = door(z=96)
+        m.approach()
+        self.assertLess(abs(m.z-96.5), 2.65)
+        self.assertGreater([op for op,_ in m.events].count("hold"), 1)
+        self.assertFalse(m.held)
+
+    def test_long_glide_uses_one_hold_and_releases_before_the_target(self):
+        m = IceMotion()
+        m.ground["z"] = 19
+        travel.walk_there(m.session, m)
+        self.assertEqual([op for op,_ in m.events].count("hold"), 1)
+        self.assertLessEqual(max(m.leases),125)
+        released = m.events[-1][1]
+        self.assertLess(m.path[released-2][1], 18.5)
+        self.assertLess(abs(m.z-19.5),.28)
+        self.assertLess(m.speed,.006)
+        self.assertFalse(m.held)
+
+    def test_estimate_changes_on_the_dry_shore(self):
+        for low,high,end in ((-40,5,6),(3,9,6),(4,6,6),(2,20,6),(0,8,19)):
+            with self.subTest(low=low, high=high):
+                m = IceMotion(low,high)
+                m.ground["z"] = end
+                travel.walk_there(m.session,m)
+                self.assertLess(abs(m.z-end-.5),.62)
+                self.assertIn(115,m.leases)
+                self.assertFalse(m.held)
+
+    def test_no_input_without_room_to_stop_or_while_sliding(self):
+        for modify in (lambda v: cell(v,0,3,None), lambda v: cell(v,1,3,63.),
+                       lambda v: v["signals"].update(speed=1.)):
+            m = IceMotion()
+            m.disturb = modify
+            with self.assertRaises(Fault):
+                travel._move(m.session,m,lambda: m.terrain(m.ground),
+                             m.terrain(m.ground),Segment(.5,1.5,64.,"walk"))
+            self.assertFalse(m.events)
+
+    def test_loss_of_ice_map_or_runway_releases_before_renewal(self):
+        for modify in (lambda v: v.pop("slippery"), lambda v: v.update(slippery=["."*21]*21),
+                       lambda v: cell(v,0,4,None), lambda v: v["signals"].update(speed=10.)):
+            m = IceMotion()
+            m.disturb = lambda v: m.held and modify(v)
+            with self.assertRaises(Fault):
+                travel.walk_there(m.session,m)
+            self.assertEqual([op for op,_ in m.events],["hold","up"])
+            self.assertFalse(m.held)
+
+
 class Jump(unittest.TestCase):
     def setUp(self):
         self.m = Motion()

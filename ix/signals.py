@@ -60,14 +60,18 @@ def _goal(view):
         angle = 0
     direction = ("ahead" if abs(angle) <= 8 else "behind" if abs(angle) >= 150
                  else "left" if angle < 0 else "right")
-    return dict(id=_id(focus["id"]), distance=_number(distance, 36), angle=angle, direction=direction)
+    # Terrain rechecks the ray against the live range. The HUD points at
+    # the base, up to five blocks beyond the sampled leaf on the near side.
+    limit = _integer(view["renderDistance"], 512, 1) + 5 if "renderDistance" in view else 36
+    return dict(id=_id(focus["id"]), distance=_number(distance, limit), angle=angle, direction=direction)
 
 
 def _landmarks(view):
     """Bound the visible hints. Only the dedicated, ray-tested query supplies these."""
     from .landmarks import _DOORS
     objects = view["landmarks"]
-    if not isinstance(objects, list) or len(objects) > 64:
+    limit = _integer(view.get("renderDistance", 32), 512, 1)
+    if not isinstance(objects, list) or len(objects) > 160:
         raise ValueError
     visible = []
     for item in objects:
@@ -84,7 +88,7 @@ def _landmarks(view):
             continue
         angle, horizontal = _bearing(view, item["aimX"], item["aimZ"])
         distance = math.hypot(horizontal, item["aim"] - view["eye"])
-        hint = dict(kind=kind, distance=_number(distance, 32), angle=angle)
+        hint = dict(kind=kind, distance=_number(distance, limit), angle=angle)
         if kind == "door":
             hint["open"] = item["open"]
         visible.append(hint)

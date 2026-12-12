@@ -32,6 +32,7 @@ def _safe(view):
 
 def _move(session, bridge, sample, start, seg, onward=None):
     """Renew the owned key each observed tick, then let momentum settle."""
+    from .terrain import ice_coast
     dx, dz = seg.x-start["x"], seg.z-start["z"]
     length = math.hypot(dx,dz)
     if not .04 <= length <= 16:
@@ -43,6 +44,9 @@ def _move(session, bridge, sample, start, seg, onward=None):
     view = sample()
     if not view["grounded"] or math.dist(_at(view),_at(start)) > .08:
         raise Fault("Wait until you are standing still")
+    sliding = ice_coast(start, view, ux, uz) is not None
+    if sliding and seg.kind != "walk":
+        raise Fault("I can't change elevation on ice")
     if not validate(view, start, seg):
         return view
     if abs(_angle(yaw,view["yaw"])) > .8:
@@ -53,8 +57,9 @@ def _move(session, bridge, sample, start, seg, onward=None):
     stalls = 0
     epoch = session.state.epoch
     deadline = time.monotonic() + 11
+    first_tick = view["tick"]
     extend = seg.kind == "walk" and onward and length > 6
-    session.check("hold", key, 165)
+    session.check("hold", key, 115 if sliding else 165)
     try:
         if jump:
             session.check("leap", session.profile.keys["jump"])
@@ -73,11 +78,20 @@ def _move(session, bridge, sample, start, seg, onward=None):
             stalls = stalls + ticks if progress < .009 else 0
             if stalls >= 6:
                 raise Fault("I couldn't move toward the waypoint")
+            speed = max(0., progress/ticks)
+            friction = ice_coast(last, view, ux, uz, speed)
+            if friction is not None:
+                sliding = True
+                if ticks > 2 or seg.kind != "walk":
+                    raise Fault("I can't verify the ice crossing")
             if not validate(view,start,seg):
                 # A mob or a changed surface may have interrupted the route.
                 # Release first. Replanning is allowed only once grounded.
                 break
-            if extend and remaining <= 2 and view["grounded"]:
+            # Always leave enough ticks to finish and brake within this
+            # hold. Longer routes resume on a fresh stationary sample.
+            if (extend and remaining <= 2 and view["grounded"] and time.monotonic() < deadline-5
+                    and view["tick"] - first_tick < 120):
                 # One look ahead per long segment. Keep W down only when
                 # the new stretch is clear on the very same bearing. Turns
                 # and changes of elevation still need a confirmed stop.
@@ -91,8 +105,7 @@ def _move(session, bridge, sample, start, seg, onward=None):
                             and validate(view,view,point)):
                         seg, start, remaining = point, view, ahead
                         extend = ahead > 6
-            speed = max(0., progress/ticks)
-            coast = min(.40, max(.10, speed * 1.65))
+            coast = friction if friction is not None else min(.40, max(.10, speed * 1.65))
             if jump and not view["grounded"]:
                 coast = min(.50, max(.30, speed * 3.0))
             elif seg.kind == "drop":
@@ -102,20 +115,33 @@ def _move(session, bridge, sample, start, seg, onward=None):
             if remaining <= coast:
                 break
             previous = remaining
-            session.check("renew", key, 165)
+            session.check("renew", key, 115 if sliding else 165)
         else:
             raise Fault("Walking interval expired")
     finally:
         session.guard.rpc(epoch, "up")
 
-    for _ in range(18):
+    still = 0
+    for _ in range(48 if sliding else 18):
         last = view
         view = sample()
         if abs(_angle(yaw,view["yaw"])) > 1.25:
             raise Fault("Stopped after a manual camera turn")
         if view["y"] < min(start["y"],seg.y)-.2:
             raise Fault("Lost footing")
-        if view["grounded"] and math.dist(_at(last),_at(view)) < .025:
+        if sliding:
+            ticks = view["tick"] - last["tick"]
+            if not 1 <= ticks <= 3 or not view["grounded"]:
+                raise Fault("Lost the ice landing")
+            speed = math.dist(_pos(view),_pos(last))/ticks
+            ice_coast(last, view, ux, uz, speed, released=True)
+            still = still+1 if speed < .006 else 0
+            if still < 2:
+                continue
+        # At a shoreline, let even the last dry stride settle before
+        # sampling a new heading into ice. Rotation can span several ticks.
+        settled = .009 if "slippery" in view else .025
+        if view["grounded"] and math.dist(_at(last),_at(view)) < settled:
             # Minecraft can still report grounded on the lip for a tick
             # even with the player's center over the lower block.
             if seg.kind == "drop" and abs(view["y"]-seg.y) > .14:
@@ -153,7 +179,7 @@ def approach(session, bridge, target, subject, radius):
 
     def route_from(view):
         nonlocal radius
-        if subject == "tree" and view["focus"]["aim"] - target_y <= 1.25:
+        if subject == "tree" and (view["focus"].get("crown") or view["focus"]["aim"] - target_y <= 1.25):
             radius = max(5.25, radius)
         return plan(view,x,z,radius,target_y=target_y)
 
@@ -190,7 +216,7 @@ def approach(session, bridge, target, subject, radius):
 def walk_there(session, bridge):
     ground = bridge.read("ground").get("ground")
     if not ground:
-        raise Fault("Aim at the top of a clear solid block within 24 blocks")
+        raise Fault("Aim at the top of a clear solid block in render distance")
     approach(session, bridge, dict(ground, kind="ground"), "ground", .62)
     session.report("Reached the selected spot")
 
