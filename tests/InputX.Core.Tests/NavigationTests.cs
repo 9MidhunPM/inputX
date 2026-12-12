@@ -11,6 +11,10 @@ public sealed class NavigationTests : IFrameSource
     private double shift,scale=1;
     private double gain=1.5;
     private int seed=9;
+    private int walked;
+    private bool stuck;
+    private bool drift;
+    private bool blocked;
     private string kind="face";
     private bool cutOnMove;
     private readonly List<GameStep> sent=[];
@@ -35,8 +39,9 @@ public sealed class NavigationTests : IFrameSource
         Assert.Equal(Analysis.Decide,p.Task);
         decisions++;
         var x=Current.Anchor.U;
-        return new(Decision:response?.Invoke() ?? new(.99,x>.55?"right":x<.45?"left":"center",.96,.05,.03,
-            x>.55?"turn_right":x<.45?"turn_left":"advance",.98));
+        bool close=scale>=1.43;
+        return new(Decision:response?.Invoke() ?? new(.99,x>.55?"right":x<.45?"left":"center",.96,close?.94:.05,blocked?.96:.03,
+            close || blocked?"stop":x>.55?"turn_right":x<.45?"turn_left":"advance",.98));
     }
 
     private Task<bool> Move(GameStep step,long observed,CancellationToken token)
@@ -45,6 +50,15 @@ public sealed class NavigationTests : IFrameSource
         Assert.InRange(time.Milliseconds-observed,0,250);
         sent.Add(step);
         if (step.Motion is { } motion) shift-=motion.X*gain;
+        if (step.ActionId is not null)
+        {
+            Assert.Equal("a_first",step.ActionId);
+            Assert.InRange(step.PulseMs,100,240);
+            Assert.InRange(Current.Anchor.U,.45,.55);
+            walked++;
+            if (!stuck) scale*=1.112;
+            if (drift && walked==2) shift+=38;
+        }
         if (cutOnMove) seed++;
         return Task.FromResult(true);
     }
@@ -97,6 +111,50 @@ public sealed class NavigationTests : IFrameSource
             await Run();
             Assert.Empty(sent);
         }
+    }
+
+    [Fact]
+    public async Task BlockedOrMotionlessSceneDoesNotCauseBlindForwardInput()
+    {
+        shift=-93;
+        kind="approach";
+        blocked=true;
+        await Run("Walk to the sign");
+        Assert.Empty(sent);
+        blocked=false;
+        stuck=true;
+        var result=await Run("Walk to the sign");
+        Assert.Single(sent);
+        Assert.Contains("progress",result);
+    }
+
+    [Theory]
+    [InlineData(0,false)]
+    [InlineData(-93,true)]
+    [InlineData(-158,false)]
+    public async Task ApproachFromDifferentStartingAnglesRechecksBeforeStopping(double start,bool introduceDrift)
+    {
+        shift=start;
+        kind="approach";
+        drift=introduceDrift;
+        var result=await Run("Walk to the sign");
+        Assert.Contains("near",result);
+        Assert.InRange(walked,4,5);
+        Assert.InRange(decisions,2,4);
+        Assert.True(frames>sent.Count);
+        if (introduceDrift) Assert.Contains(sent,s=>s.Motion?.X>0);
+        Assert.All(sent,step=>Assert.True(step.Motion!=null || step.ActionId=="a_first"));
+    }
+
+    [Fact]
+    public async Task LosingTheTargetDuringTravelIssuesNoSecondPulse()
+    {
+        shift=-93;
+        kind="approach";
+        cutOnMove=true;
+        var result=await Run("Go towards the sign");
+        Assert.Contains("lost",result);
+        Assert.Single(sent);
     }
 
     [Fact]

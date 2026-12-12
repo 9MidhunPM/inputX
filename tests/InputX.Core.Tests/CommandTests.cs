@@ -57,6 +57,22 @@ public sealed class CommandTests
     }
 
     [Fact]
+    public void TimedMovementMayOnlyShortenApprovedForwardHolds()
+    {
+        var policy=new ApprovalPolicy(new ManualClock());
+        var map=Original with { Actions=[Forward with {Binding=new("R","hold",200)},Jump] };
+        policy.Configure(Window,map,PlayMode.Assist,true);
+        Assert.True(policy.Arm(true,true));
+        var ticket=policy.BeginCommand(policy.Generation)!;
+        Assert.Null(policy.Step(ticket,new(Jump.Id,null,150)));
+        Assert.Null(policy.Step(ticket,new(null,new(2,0),150)));
+        Assert.Null(policy.Step(ticket,new(Forward.Id,null,210)));
+        Assert.Null(policy.Step(ticket,new(Forward.Id,null,50)));
+        var action=policy.Step(ticket,new(Forward.Id,null,120));
+        Assert.Equal(new Binding("R","hold",120),action!.Tile!.Binding);
+    }
+
+    [Fact]
     public void CommandsRequireOptInAnActiveTicketAndFiniteLimits()
     {
         var clock=new ManualClock();

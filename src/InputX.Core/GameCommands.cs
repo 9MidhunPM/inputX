@@ -5,7 +5,7 @@ public readonly record struct CameraMove(int X,int Y)
     public bool Valid => X is >= -48 and <= 48 && Y is >= -48 and <= 48 && (X==0)!=(Y==0);
 }
 
-public sealed record GameStep(string? ActionId, CameraMove? Motion=null);
+public sealed record GameStep(string? ActionId, CameraMove? Motion=null, int PulseMs=0);
 
 /// Only the current policy can mint and recognise this submission. Never serialized or sent to a model.
 public sealed class CommandTicket

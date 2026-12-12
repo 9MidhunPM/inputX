@@ -107,6 +107,7 @@ public sealed partial class PlayVision
             try
             {
                 var firstDecision=await Decide();
+                if (plan.Kind is "approach" or "follow") return await Approach(firstDecision);
                 if (plan.Kind!="face") return $"Located {plan.Target}. No movement.";
                 await Face(firstDecision);
                 await owner.Show("Checking alignment…",view,plan,token);
@@ -119,6 +120,8 @@ public sealed partial class PlayVision
     }
 
     private long Now=>clock.Milliseconds;
+    private Tile? Forward=>profile.Actions.SingleOrDefault(t=>t.Slot=="forward" && t.Verified &&
+        t.Binding is {Mouse:false,Mode:"hold",DurationMs:>=100});
     private Task<bool> Send(GameStep step,long stamp,CancellationToken token)=>send(step,stamp,token);
     private Task Show(string text,Frame frame,VisualPlan plan,CancellationToken token)
     {

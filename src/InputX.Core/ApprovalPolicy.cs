@@ -135,11 +135,17 @@ public sealed class ApprovalPolicy(IClock clock) : IApprovalPolicy
             Tile? tile=null;
             if (step.Motion is { } move)
             {
-                if (!move.Valid || step.ActionId!=null) return null;
+                if (!move.Valid || step.ActionId!=null || step.PulseMs!=0) return null;
             }
             else
             {
                 if (step.ActionId==null || (tile=Resolve(step.ActionId))==null) return null;
+                if (step.PulseMs!=0)
+                {
+                    if (tile.Slot!="forward" || tile.Binding.Mode!="hold" || step.PulseMs is <100 or >250 ||
+                        step.PulseMs>tile.Binding.DurationMs) return null;
+                    tile=tile with {Binding=tile.Binding with {DurationMs=step.PulseMs}};
+                }
                 int ms=tile.Binding.DurationMs;
                 if (ticket.HeldMs+ms>6000 || now-ticket.Started+ms>=CommandTicket.TimeoutMs) return null;
                 ticket.HeldMs+=ms;
