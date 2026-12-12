@@ -4,5 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../InputX.Core/InputX.Core.csproj" />
+    <EmbeddedResource Include="../../contracts/*.schema.json" Exclude="../../contracts/profile.schema.json" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Prompts/*.txt" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
