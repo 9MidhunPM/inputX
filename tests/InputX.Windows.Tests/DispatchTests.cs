@@ -59,6 +59,15 @@ public class DispatchTests
     }
 
     [Fact]
+    public void DoesNotConsumeAStaleScene()
+    {
+        var permit=Permit();
+        rig.Milliseconds=251;
+        Assert.Equal(Delivery.Blocked,executor.Send(permit,0));
+        Assert.Empty(rig.Writes);
+    }
+
+    [Fact]
     public void PairedTapCannotReplay()
     {
         var permit = Permit();

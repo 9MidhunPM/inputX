@@ -65,7 +65,7 @@ internal sealed class SerialExecutor(IApprovalPolicy policy, IOutputPort port, I
     private volatile bool fault;
     public bool Faulted => fault;
     public bool Holding { get { lock (gate) return active != null; } }
-    public Delivery Send(Permit p)
+    public Delivery Send(Permit p,long? observed=null)
     {
         lock (gate)
         {
@@ -81,6 +81,7 @@ internal sealed class SerialExecutor(IApprovalPolicy policy, IOutputPort port, I
                 var start = clock.Milliseconds;
                 if (hold) deadline = timer.Schedule(binding.DurationMs, () => Release(p));
                 if (!port.Eligible(p.Target) || clock.Milliseconds - p.Issued is < 0 or > 500 ||
+                    observed.HasValue && clock.Milliseconds-observed.Value is < 0 or > 250 ||
                     hold && clock.Milliseconds - start >= binding.DurationMs || !policy.Current(p)) return Block();
                 int count = hold ? port.Write(down) : port.Write(down,up);
                 if (count == 1) owned = up;

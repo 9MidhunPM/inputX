@@ -56,12 +56,12 @@ public sealed class LiveSession : IDisposable
     public Request BeginRequest() => policy.BeginRequest();
     public void Cancel() => policy.CancelRequest();
     public bool Preview(Request request,string id) => policy.Preview(request,id);
-    public Delivery Confirm(Request request) => Send(policy.Confirm(request));
+    public Delivery Confirm(Request request,long? observed=null) => Send(policy.Confirm(request),observed);
 
-    private Delivery Send(Permit? permit)
+    private Delivery Send(Permit? permit,long? observed=null)
     {
         if (permit == null) return Delivery.Blocked;
-        var result = executor.Send(permit);
+        var result = executor.Send(permit,observed);
         if (result is Delivery.Blocked or Delivery.Fault)
             Revoke("Blocked. Check focus, held keys and pointer location.",result == Delivery.Fault);
         return result;
