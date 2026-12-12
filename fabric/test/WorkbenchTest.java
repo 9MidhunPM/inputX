@@ -88,6 +88,20 @@ public final class WorkbenchTest {
         for (String product : List.of("planks","stick","stone_pickaxe","stone_axe","wooden_pickaxe","wooden_axe"))
             recipe(supplies,menu.getInputGridSlots(),product);
         check(inv.getItem(14).getCount() == 8);
+        var grid = menu.getInputGridSlots().subList(0,4);
+        String[] expected = {"acacia_planks", "acacia_planks", "acacia_planks", "acacia_planks"};
+        ItemStack result = new ItemStack(Items.CRAFTING_TABLE);
+        for (var slot : grid) slot.set(ItemStack.EMPTY);
+        for (var slot : grid) {
+            check(!Craft.ready(grid, expected, result, "crafting_table", 1));
+            slot.set(new ItemStack(Items.ACACIA_PLANKS));
+        }
+        check(Craft.ready(grid, expected, result, "crafting_table", 1));
+        check(!Craft.ready(grid, expected, ItemStack.EMPTY, "crafting_table", 1));
+        grid.get(2).set(new ItemStack(Items.ACACIA_PLANKS,2));
+        check(!Craft.ready(grid, expected, result, "crafting_table", 1));
+        grid.get(2).set(new ItemStack(Items.OAK_PLANKS));
+        check(!Craft.ready(grid, expected, result, "crafting_table", 1));
         System.out.println("InputX workbench checks passed");
     }
 }

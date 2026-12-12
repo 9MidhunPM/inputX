@@ -2,12 +2,14 @@ package inputx;
 
 import com.google.gson.JsonObject;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.player.StackedItemContents;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.InventoryMenu;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.display.RecipeDisplayId;
 import net.minecraft.world.item.crafting.display.ShapedCraftingRecipeDisplay;
@@ -99,6 +101,16 @@ public final class Craft {
     private static boolean exact(ItemStack stack, String name, int count) {
         if (name == null) return stack.isEmpty();
         return stack.getCount() == count && id(stack).equals(name) && stack.getComponentsPatch().isEmpty();
+    }
+
+    // Recipe book results and their four slot updates can arrive on separate
+    // client ticks. A partial grid never authorizes a click.
+    static boolean ready(List<Slot> slots, String[] grid, ItemStack result, String output, int count) {
+        if (slots.size() != 4 || grid.length != 4 || !exact(result, output, count)) return false;
+        for (int i = 0; i < 4; i++) {
+            if (!exact(slots.get(i).getItem(), grid[i], 1)) return false;
+        }
+        return true;
     }
 
     private static RecipeDisplayId book(Minecraft mc, Plan plan) {
@@ -213,13 +225,13 @@ public final class Craft {
         }
         // Only take the server-confirmed result of the exact one-batch grid.
         // No additional inputs are ever sent to try a failed recipe again.
-        if (!exact(result.getItem(), plan.output, plan.count)) return reply("waiting", "");
-        for (int i = 0; i < 4; i++) {
-            if (!exact(menu.getInputGridSlots().get(i).getItem(), plan.grid[i], 1))
-                return reply("failed", "The recipe changed. Check the inventory grid");
+        if (!ready(menu.getInputGridSlots(), plan.grid, result.getItem(), plan.output, plan.count)
+                || !inventory(menu).equals(plan.expected)) {
+            // Reserve two polls to verify the inventory after pickup.
+            if (plan.polls >= 12) return reply("failed", "The recipe changed. Check the inventory grid");
+            return reply("waiting", "");
         }
-        if (!result.mayPickup(mc.player) || mc.player.getInventory().getFreeSlot() < 0
-                || !inventory(menu).equals(plan.expected))
+        if (!result.mayPickup(mc.player) || mc.player.getInventory().getFreeSlot() < 0)
             return reply("failed", "Inventory changed before crafting");
         plan.taken = plan.polls;
         plan.expected.merge(plan.output, plan.count, Integer::sum);
