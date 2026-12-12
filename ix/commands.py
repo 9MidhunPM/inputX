@@ -14,6 +14,7 @@ class Command:
 
 _HOUSE = r"(?:the|that|this|a) house"
 LIVESTOCK = ("cow", "pig", "sheep", "chicken")
+ANIMAL_COMMANDS = ("kill that animal", "kill a animal", "kill an animal")
 _APPROACH = (r"(?:(?:walk|go|move) (?:(?:up |over |all the way )?to|towards?|"
              r"(?:forward )?(?:until|till) (?:you|u) (?:reach|get to))|take me to|approach)")
 _STOPS = {"stop", "stop now", "stop walking", "stop moving", "stop jumping", "emergency stop",
@@ -112,7 +113,8 @@ def parse(text: str) -> Command:
     if len(text) > 180:
         raise ValueError("Command too long")
     text = " ".join(text.casefold().split())
-    if text.rstrip(".!") == "kill that animal":
+    # Only a standalone instruction, before removing polite prefixes or question marks.
+    if text.rstrip(".!") in ANIMAL_COMMANDS:
         return Command("animal")
     text = request_text(text.rstrip(".?!"))
     if text in _STOPS:

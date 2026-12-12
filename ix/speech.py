@@ -12,7 +12,7 @@ import threading
 import urllib.request
 import zipfile
 
-from .commands import LIVESTOCK, NUMBERS, NUMBER_WORDS, STATUS_QUESTIONS, parse, request_text
+from .commands import ANIMAL_COMMANDS, LIVESTOCK, NUMBERS, NUMBER_WORDS, STATUS_QUESTIONS, parse, request_text
 from .desktop import Fault
 from .profile import ROOT
 
@@ -107,7 +107,7 @@ SURVIVAL_PHRASES = [
     "collect at least twelve cobblestone", "mine twelve cobblestone",
     *[f"collect {word} cobblestone" for word,n in NUMBER_WORDS.items() if n <= 16],
     "get back to surface", "get back to the surface", "go back to the surface",
-    "return to the surface", "take me back to the surface", "kill that animal",
+    "return to the surface", "take me back to the surface", *ANIMAL_COMMANDS,
     "this is home remember this spot", "remember this spot as home", "mark this as home",
     "mark home", "take me back home", "take me home", "go home", "go back home", "return home",
     "stop mining", "stop digging", "stop collecting", "stop chopping",
@@ -165,14 +165,18 @@ REJECT = ["do not", "do not jump", "do not walk forward", "don't", "don't walk",
           "select slot ten", "break two blocks", "break all blocks", "drop", "remove",
           "turn on the light", "turn off the light", "why",
           "don't kill that animal", "do not kill that animal", "never kill that animal",
-          "kill the animal", "kill that enemy", "heal that animal", "feed that animal",
+          "kill the animal", "kill animal", "kill that enemy", "heal that animal", "feed that animal",
           "look at that animal", "pet that animal", "kill that animal please", "say kill that animal",
-          "kill an animal", "keep that animal", "help that animal", "feel that animal",
+          "keep that animal", "help that animal", "feel that animal",
           "fill that animal", "will that animal", "kill that animals", "can you kill that animal",
           "kill that animal or not", "do not kill that animal please", "please don't kill that animal",
           "please kill that animal", "kill that animal now",
           "kill that animal and", "please never kill that animal", "you should not kill that animal",
           "do not kill that animal now",
+          *[f"{verb} {article} animal" for article in ("a", "an")
+            for verb in ("keep", "heal", "feed", "help", "pet", "feel", "fill")],
+          *[f"{prefix} kill {article} animal" for article in ("a", "an")
+            for prefix in ("do not", "don't", "never", "say", "please", "can you")],
           "walk to that animal", "face that animal", "walk to that horse",
           *[f"kill that {species}" for species in LIVESTOCK],
           "don't mine down", "do not mine down", "mine straight down",
@@ -278,9 +282,9 @@ def accepted(result):
         return ""
     words = result["result"]
     phrase = request_text(result["text"])
-    if "animal" in phrase.split() or "kill" in phrase.split():
-        if result["text"] != "kill that animal" or min(w["conf"] for w in words) < .95:
-            return ""
+    if {"animal", "kill"} & set(phrase.split()):
+        # Check the unmodified transcript and require all three words, including the article.
+        return phrase if result["text"] in ANIMAL_COMMANDS and min(w["conf"] for w in words) >= .95 else ""
     if phrase.startswith("look at to "):
         phrase = phrase.replace("look at to ", "look at ", 1)
     # Vosk sometimes hears "and then" as "and and" in this recipe. Never

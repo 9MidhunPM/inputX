@@ -23,6 +23,8 @@ GOALS = {
     "get back to surface": Command("surface"),
     "craft new stone pickaxe and axe": Command("tools", target="stone_pickaxe,stone_axe"),
     "kill that animal": Command("animal"),
+    "kill a animal": Command("animal"),
+    "kill an animal": Command("animal"),
     "collect more wood with that axe": Command("harvest", target="tree", after="axe"),
     "this is home remember this spot": Command("mark_home"),
     "take me back home": Command("home"),
@@ -37,6 +39,29 @@ def words(text):
 
 
 class SurvivalCommands(unittest.TestCase):
+    def test_animal_requires_one_exact_standalone_request(self):
+        for text in ("kill that animal", "kill a animal", "kill an animal"):
+            with self.subTest(text=text):
+                self.assertEqual(parse(text.capitalize() + "!"), Command("animal"))
+                self.assertEqual(split_plan(text), [text])
+                for index in range(3):
+                    sample = words(text)
+                    sample["result"][index]["conf"] = .95
+                    self.assertEqual(accepted(sample), text)
+                    sample["result"][index]["conf"] = .949
+                    self.assertEqual(accepted(sample), "")
+                for modified in (f"don't {text}", f"do not {text}", f"never {text}", f"please {text}",
+                                 f"can you {text}", f"{text} please", f"{text}?", f"{text} now",
+                                 text.replace("kill", "heal"), text.replace("kill", "keep"),
+                                 text.replace("animal", "pig")):
+                    with self.assertRaises(ValueError):
+                        parse(modified)
+                    self.assertFalse(accepted(words(modified)))
+                for chain in (f"jump then {text}", f"{text} and go home"):
+                    with self.assertRaises(ValueError):
+                        split_plan(chain)
+                    self.assertFalse(accepted(words(chain)))
+
     def test_species_are_for_facing_or_walking_only(self):
         for species in ("cow", "pig", "sheep", "chicken"):
             self.assertEqual(parse("go to the " + species), Command("livestock", target=species, after="walk"))
@@ -107,7 +132,7 @@ class SurvivalCommands(unittest.TestCase):
                 self.assertEqual(split_plan(accepted(words(text))), steps)
 
     def test_reject_unsafe_or_incomplete_phrases(self):
-        for phrase in ("kill an animal", "kill that animal?", "please kill that animal", "kill that animal now",
+        for phrase in ("kill animal", "kill animals", "kill any animal", "kill two animals",
                        "keep that animal", "kill the animal", "mine straight down", "collect cobblestone",
                        "collect zero cobblestone", "mine 17 cobblestone", "collect 100 cobblestone",
                        "collect cobblestone at least seventeen of it", "collect -1 cobblestone",
@@ -126,8 +151,7 @@ class SurvivalCommands(unittest.TestCase):
             self.assertFalse(accepted(words(text)))
 
     def test_critical_words_must_be_clear(self):
-        for text, index in (("kill that animal", 0), ("kill that animal", 1), ("kill that animal", 2),
-                            ("mine down", 0), ("collect twelve cobblestone", 1), ("place the crafting table", 0),
+        for text, index in (("mine down", 0), ("collect twelve cobblestone", 1), ("place the crafting table", 0),
                             ("walk to that cow", 0), ("look at that sheep", 3)):
             data = words(text)
             data["result"][index]["conf"] = .88
@@ -135,15 +159,18 @@ class SurvivalCommands(unittest.TestCase):
 
     @unittest.skipUnless(installed() and SYNTH.exists(), "Optional local speech fixtures unavailable")
     def test_synthetic_survival_speech(self):
-        negatives = ("do not mine down", "mind down", "my down", "don't kill that animal", "keep that animal", "kill an animal",
+        negatives = ("do not mine down", "mind down", "my down", "don't kill that animal", "keep that animal",
+                     "kill the animal", "kill animal", "heal an animal", "keep an animal", "feed a animal",
+                     "do not kill a animal", "don't kill an animal", "kill an animal then jump",
                      "heal that animal", "kill that animal then jump", "don't place the crafting table",
                      "collect seventeen cobblestone", "don't take me home", "look at that animal",
                      "walk to that animal", "kill that cow", "don't walk to that cow", "don't look at that sheep")
         with closing(Decoder()) as decoder:
             for text in (*GOALS, *negatives):
                 with self.subTest(text=text):
-                    # Test both commands and veto phrases at the same deliberate pace.
-                    audio = synthesize(text, speed=145)
+                    # Separate adjacent vowels for eSpeak, which otherwise swallows
+                    # the article in "a animal". Apply to veto phrases as well.
+                    audio = synthesize(text.replace(" a animal", " a, animal"), speed=145)
                     decoder.start()
                     for i in range(0, len(audio), 640):
                         if decoder.feed(audio[i:i+640]):

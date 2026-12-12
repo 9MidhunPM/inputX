@@ -32,7 +32,11 @@ The lower-left Minecraft panel shows the action and step. Mint brackets mark a s
 
 Try **look at that sheep** or **walk to that cow**. You can also name a pig or chicken. Aim near a visible adult within twelve blocks. InputX follows the same animal during a short approach and checks that it is within reach. Looking and walking never interact with the animal.
 
-Give **kill that animal** as a standalone command with the crosshair on one isolated adult cow, pig, sheep or chicken within reach. Named, leashed, saddled and baby animals are excluded. InputX follows the same animal for up to seven blocks on clear, level ground. It stops if it loses sight of the animal or the next step would exceed that limit.
+Say **kill an animal** once, or use **kill that animal** or **kill a animal**. Give it as a standalone command. Speak all three words distinctly or use **Super + F9** to type it.
+
+Aim at one isolated adult cow, pig, sheep or chicken within reach. With the 1.4.4 companion, InputX can also approach a single eligible animal visible within twelve blocks. If several are visible, point directly at one within reach. Named, leashed, saddled and baby animals are excluded.
+
+InputX follows the same animal as it moves, rechecks the route and aims again before each hit. It pauses movement if the animal slips out of view and briefly looks for that same animal. It reports success only when Minecraft confirms death. Losing the target, blocked terrain, a changed item or stalled progress can end the command early. Say **stop** or press **Ctrl + Shift + F10** to interrupt.
 
 ## If a command stops
 
