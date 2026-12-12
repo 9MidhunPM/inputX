@@ -14,9 +14,10 @@ public sealed class RailSurface : IDisposable
     private readonly Func<int,int,SurfaceHit?> hitTest;
     private readonly Action<Phase,string?> action;
     private readonly Action<string> halt;
-    private bool registered, subclassed;
+    private readonly SessionNotifications? notifications;
+    private bool subclassed;
     public bool Active => gesture.Active;
-    public bool Ready => registered && subclassed;
+    public bool Ready => notifications?.Ready==true && subclassed;
 
     public RailSurface(nint window, Func<int,int,SurfaceHit?> hitTest, Action<Phase,string?> action, Action<string> halt)
     {
@@ -29,7 +30,7 @@ public sealed class RailSurface : IDisposable
         SetWindowLongPtr(window,-20,style | 0x08000080);
         if ((Native.GetWindowLongPtr(window,-20) & 0x08000000) == 0) return;
         subclassed = SetWindowSubclass(window,procedure,1,0);
-        registered = WTSRegisterSessionNotification(window,0);
+        notifications = new(window);
         if (IsTouchWindow(window,out _)) UnregisterTouchWindow(window);
     }
 
@@ -66,7 +67,7 @@ public sealed class RailSurface : IDisposable
                     break;
 
             }
-            if (msg is 0x2E0 or 0x7E or 0x2B1 || msg == 0x218 && w is 4 or 7 or 18)
+            if (SessionNotifications.Interrupts(msg,w))
             {
                 Reset();
                 halt("Display or session changed. Check the window.");
@@ -95,9 +96,9 @@ public sealed class RailSurface : IDisposable
     public void Dispose()
     {
         Reset();
-        if (registered) WTSUnRegisterSessionNotification(window);
+        notifications?.Dispose();
         if (subclassed) RemoveWindowSubclass(window,procedure,1);
-        registered = subclassed = false;
+        subclassed = false;
     }
 
     private delegate nint Subclass(nint hwnd,uint msg,nint w,nint l,nuint id,nuint data);
@@ -111,6 +112,4 @@ public sealed class RailSurface : IDisposable
     [DllImport("user32")] private static extern bool ReleaseCapture();
     [DllImport("user32")] private static extern bool IsTouchWindow(nint hwnd,out uint flags);
     [DllImport("user32")] private static extern bool UnregisterTouchWindow(nint hwnd);
-    [DllImport("wtsapi32")] private static extern bool WTSRegisterSessionNotification(nint hwnd,uint flags);
-    [DllImport("wtsapi32")] private static extern bool WTSUnRegisterSessionNotification(nint hwnd);
 }

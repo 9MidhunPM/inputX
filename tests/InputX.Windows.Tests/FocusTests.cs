@@ -4,6 +4,19 @@ namespace InputX.Windows.Tests;
 
 public sealed class FocusTests
 {
+    [Theory]
+    [InlineData(0x2B1,7,true)]
+    [InlineData(0x2B1,8,true)]
+    [InlineData(0x218,4,true)]
+    [InlineData(0x218,18,true)]
+    [InlineData(0x218,10,false)]
+    [InlineData(0x2E0,0,true)]
+    [InlineData(0x7E,0,true)]
+    [InlineData(0x11,0,true)]
+    [InlineData(0x200,0,false)]
+    public void LockPowerDisplayAndLogoffRevokeTheSession(int msg,int code,bool expected) =>
+        Assert.Equal(expected,SessionNotifications.Interrupts((uint)msg,code));
+
     [Fact]
     public void OnlyTheTargetIsAllowedWhileMoving()
     {

@@ -22,6 +22,7 @@ internal sealed partial class CommandBar : Window
     private readonly Action<WindowChoice?,Profile?> edit;
     private readonly int[] availableKeys;
     private LiveSession? session;
+    private SessionNotifications? notifications;
     private Profile? profile;
     private CancellationTokenSource? pending;
     private bool collapsed, switching, closing, enterPressed, fault;
@@ -58,7 +59,21 @@ internal sealed partial class CommandBar : Window
             "Enable AI vision for this session. Visual commands use local capture and share your words, action labels and up to 5 game views with OpenAI. Charges may apply." :
             "For visual commands, choose Edit controls → Access → Personal cloud access. Local commands work offline.";
         Deactivated += (_,_) => enterPressed=false;
-        Closing += (_,_) => { closing=true; Release(); };
+        SourceInitialized += (_,_) =>
+        {
+            var hwnd=new WindowInteropHelper(this).Handle;
+            if (HwndSource.FromHwnd(hwnd) is not { } source) return;
+            source.AddHook(WindowMessage);
+            notifications=new(hwnd);
+        };
+        Closing += (_,_) => { closing=true; Release(); notifications?.Dispose(); };
+    }
+
+    private nint WindowMessage(nint hwnd,int msg,nint w,nint l,ref bool handled)
+    {
+        if (!closing && SessionNotifications.Interrupts((uint)msg,w))
+            session?.Stop("Display or session changed. Check the window.");
+        return 0;
     }
 
     private void LoadWindows(WindowChoice? previous)
@@ -262,6 +277,8 @@ internal sealed partial class CommandBar : Window
     private async void ArmClick(object sender,RoutedEventArgs args)
     {
         if (switching || session!=null || fault || pending!=null) return;
+        if (notifications?.Ready!=true)
+        { Status("Windows session monitoring is unavailable. Reopen InputX."); return; }
         if (Games.SelectedItem is not WindowChoice game || !targets.Matches(game.Lease))
         { Status("Refresh the list and choose an open window."); return; }
         if (profile==null || profile.Actions.Length==0) { Status("Choose or teach controls first."); return; }
