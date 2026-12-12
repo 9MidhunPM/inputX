@@ -48,6 +48,7 @@ STEPS = {
     "left": "turn left",
     "left_eight": "turn left eight degrees",
     "down_five": "look down five degrees",
+    "scan": "turn right ninety degrees",
     "right": "turn right",
     "around": "turn around",
     "up": "look up",
@@ -82,6 +83,8 @@ def snapshot(session, label):
                    held=view["items"][view["selected"]], items=dict(items),
                    table=session.table_open, hit=view["hit"])
     print(label, json.dumps(summary, separators=(",", ":")), flush=True)
+    if label.startswith("After") and view.get("signals",{}).get("entities"):
+        print("Visible creatures", view["signals"]["entities"], flush=True)
 
 
 def execute_step(session, step, text, command):
