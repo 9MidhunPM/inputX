@@ -74,6 +74,7 @@ class Memory:
     """Remember a witnessed entry, never a guess based on a nearby door."""
     def __init__(self):
         self.world = self.entry = self.previous = None
+        self.table = self.mine = None
 
     def observe(self, view):
         if self.world != view.get("world"):

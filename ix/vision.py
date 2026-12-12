@@ -44,8 +44,10 @@ def perform(session, cmd, image, debug):
     if (cmd.target == "house" and cmd.action in {"approach", "face"}
             and session.bridge and session.bridge.supports_routes is True):
         from .travel import landmark
+        session.game_cues = True
         if landmark(session, cmd, frame, target.box):
             return
+        session.game_cues = False
         if session.step_label:
             from .desktop import Fault
             raise Fault("Aim at a house with one visible wooden entrance")

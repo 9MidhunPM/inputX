@@ -202,12 +202,21 @@ class Session:
         self.memory = None
         self.bridge = None
         self.inventory_open = False
+        self.table_open = False
+        self.marker = None
+        self.game_cues = False
         self.natural_request = False
         self.verify_destination = False
         self.step_label = ""
         self.plan_target = None
 
+    def waypoint(self, x, y, z):
+        self.marker = (x,y,z)
+
     def progress(self, title, stage="Working"):
+        if self.game_cues and self.bridge and self.bridge.supports_survival is True:
+            from .hud import publish
+            publish(self.bridge, title, self.step_label + stage, self.marker)
         if self.overlay:
             self.overlay.show("busy", title, "Ctrl + Shift + F10 to stop", stage=self.step_label + stage)
 

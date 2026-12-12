@@ -173,6 +173,7 @@ def approach(session, bridge, target, subject, radius):
         stage = {"walk":"Walking", "jump":"Jumping up", "drop":"Going down", "step":"Stepping"}[seg.kind]
         distance = math.hypot(x-view["x"],z-view["z"])
         label = "Selected spot" if ground else subject.capitalize()
+        session.waypoint(*_aim(view["focus"]))
         session.progress(f"{label}   ·   {distance:.1f} blocks away", stage)
         print(f"{stage} • {math.hypot(seg.x-view['x'], seg.z-view['z']):.2f} blocks • {distance:.1f} to goal", flush=True)
         view = _move(session,bridge,sample,view,seg,route_from)

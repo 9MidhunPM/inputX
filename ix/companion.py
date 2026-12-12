@@ -22,8 +22,10 @@ class Connection:
         self.sock = self.world = None
         self.last = 0.
         self.tick = -1
+        self.hud = None
 
     def close(self):
+        self.hud = None
         if self.sock is not None:
             self.sock.close()
             self.sock = None
@@ -39,6 +41,9 @@ class Connection:
 
     def request(self, query):
         try:
+            cue, self.hud = self.hud, None
+            if cue and len(cue) <= 150 and cue.isascii() and cue.isprintable() and "|" not in cue:
+                query += "|" + cue
             now = time.monotonic()
             if now - self.last > .75:
                 self.close()
@@ -52,6 +57,8 @@ class Connection:
                     raise Fault("Minecraft observation expired")
                 data.extend(block)
             obj = json.loads(data)
+            if obj.get("ok") is False and query.partition(" ")[0] in {"dig", "mine"}:
+                raise Fault("Mining interrupted. Check the block, tool and game focus before retrying")
             if (obj.get("ok") is not True or obj["protocol"] != 2 or obj["pid"] != self.pid
                     or type(obj["world"]) is not int or type(obj["tick"]) is not int
                     or obj["tick"] <= self.tick or self.world is not None and obj["world"] != self.world):
@@ -75,11 +82,16 @@ class Bridge:
         self.feed = feed
         self.has_signals = False
         self.supports_routes = False
+        self.supports_survival = False
 
     def _record(self, view):
         self.supports_routes = view.get("terrainVersion") == 1
+        self.supports_survival = view.get("survivalVersion") == 1
         if "signals" in view:
             view["signals"] = decode(view)
+            if self.supports_survival:
+                from .home import observe
+                observe(self.session.memory, view)
             self.has_signals = True
             if self.feed:
                 self.feed.publish(view["signals"], view["tick"])
@@ -90,15 +102,22 @@ class Bridge:
     def observe(self):
         """Reuse the doorway poll for the display. Never poll during an action lease."""
         if time.monotonic() >= self.next_sample:
-            self.session.memory.observe(self._record(self.connection.request("near")))
+            if self.session.table_open is True:
+                if not self.connection.request("table").get("table"):
+                    raise Fault("Crafting table closed unexpectedly")
+            else:
+                self.session.memory.observe(self._record(self.connection.request("near")))
             self.next_sample = time.monotonic() + .22
 
     def read(self, kind="state"):
-        if kind not in {"state", "near", "trees", "plot", "block", "landmarks", "terrain", "ground"}:
+        if kind not in {"state", "near", "trees", "plot", "block", "landmarks", "terrain", "ground",
+                        "tables", "drops", "quarry", "animal", "table"}:
             raise Fault("Unknown observation")
         self.session.check()
         view = self.connection.request(kind)
         self.session.check()
+        if kind == "table" and view.get("table") is not True:
+            raise Fault("The crafting table is no longer open")
         return self._record(view)
 
     def terrain(self, target):
@@ -114,7 +133,8 @@ class Bridge:
     def _action(self, name, args=""):
         self.session.check()
         c = self.connection
-        if c.world is None or name not in {"aim", "pan", "craft", "check", "dig", "mine"}:
+        if c.world is None or name not in {"aim", "pan", "craft", "check", "dig", "mine", "equip",
+                                          "interactanimal", "bench", "benchcheck", "closetable"}:
             raise Fault("Missing a fresh Minecraft observation")
         reply = c.request(f"{name} {c.world} {c.tick} {args}".rstrip())
         self.session.check()
@@ -206,6 +226,62 @@ class Bridge:
         self.session.wait(.07)
         if self.read()["selected"] != index:
             raise Fault("I couldn't equip the requested hotbar slot")
+
+    def equip(self, item):
+        choices = {material+"_"+kind for material in ("wooden","stone","iron","diamond","netherite","golden","copper")
+                   for kind in ("axe","pickaxe")}
+        if item != "crafting_table" and item not in choices:
+            raise Fault("Unsupported equipment")
+        state = self.read()
+        if item not in state["items"]:
+            raise Fault("I need a " + item.replace("_"," "))
+        src = slot = state["items"].index(item)
+        if src >= 9:
+            hotbar = state["items"][:9]
+            old = next((v for v in ("air", "leaf_litter", "dirt", "cobblestone") if v in hotbar), None)
+            if old is None:
+                raise Fault("Free a hotbar slot for the " + item.replace("_"," "))
+            slot = hotbar.index(old)
+            self._action("equip",f"{src} {slot} {item}" + (f" {old}" if old != "air" else ""))
+            self.session.wait(.1)
+            swapped = self.read()["items"]
+            if swapped[slot] != item or swapped[src] != old:
+                raise Fault("I couldn't confirm the hotbar change")
+        self.select(slot)
+        current = self.read()
+        if current["selected"] != slot or current["items"][slot] != item:
+            raise Fault("Your hotbar changed")
+
+    def interact_animal(self, entity):
+        if type(entity) is not int or not 0 <= entity < 2**31:
+            raise Fault("Invalid animal selection")
+        return self._action("interactanimal",str(entity))
+
+    def table_open(self):
+        self.session.check()
+        view = self.connection.request("table")
+        self.session.check()
+        return view.get("table") is True
+
+    def close_table(self):
+        if not self.table_open():
+            raise Fault("The crafting table was closed")
+        self._action("closetable")
+        self.session.wait(.15)
+        self.read()
+
+    def workbench(self, target):
+        from .workbench import RECIPES
+        if target not in RECIPES or not self.session.table_open:
+            raise Fault("Choose a supported recipe at an open table")
+        self.read("table")
+        for turn in range(22):
+            result = self._action("benchcheck" if turn else "bench", target)
+            if result.get("craft") == "done":
+                return result
+            if result.get("craft") != "waiting":
+                raise Fault(result.get("reason") or "Check the crafting table")
+        raise Fault("Crafting took too long. Check your table")
 
     def prepare_sapling(self, state, src, dest):
         if (type(src) is not int or type(dest) is not int or not 9 <= src < 36 or not 0 <= dest < 9

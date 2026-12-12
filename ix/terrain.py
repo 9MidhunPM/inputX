@@ -86,6 +86,16 @@ class _Grid:
             top = min(top, self.ceiling[cell])
         return high-low <= .125 and top-high >= 1.8
 
+    def recenter(self, point):
+        """Retreat from an overhanging toe without stepping off the high cell."""
+        cell = _cell(point)
+        if cell not in self.floor or cell in self.stairs:
+            return False
+        y = self.floor[cell]
+        return all(c in self.floor and c not in self.stairs and
+                   y-1 <= self.floor[c] <= y+.125 and self.ceiling[c] >= y+1.8
+                   for c in _swept(point, _center(cell)))
+
     def edge(self, a, b):
         if a not in self.floor or b not in self.floor:
             return None
@@ -143,13 +153,13 @@ def _segments(grid, start, cells):
             else:
                 # Start very near a corner. Return to this tile's center
                 # before following a path proven clear from there.
-                if current == _center(a) or not grid.flat(current, _center(a)):
+                if current == _center(a) or not grid.recenter(current):
                     raise Fault("I couldn't get clear of the corner")
                 current = _center(a)
                 result.append(Segment(*current, grid.floor[a], "walk"))
             continue
         if math.dist(current, _center(a)) > .10 or (len(cells) == 1 and current != _center(a)):
-            if a not in grid.stairs and not grid.flat(current, _center(a)):
+            if a not in grid.stairs and not grid.recenter(current):
                 raise Fault("Move a little farther from the edge")
             current = _center(a)
             result.append(Segment(*current, grid.floor[a], "walk"))
@@ -277,6 +287,8 @@ def validate(view, start, seg):
     if seg.kind == "walk":
         if a == b and a in grid.stairs:
             return _cell(here) == a and abs(view["y"]-seg.y) <= .5
+        if a == b and dst == _center(a) and _cell(here) == a:
+            return abs(view["y"]-seg.y) <= .125 and grid.recenter(here)
         return abs(view["y"]-seg.y) <= .125 and grid.flat(here,dst)
     if (abs(a[0]-b[0])+abs(a[1]-b[1]) != 1 or math.dist(src,_center(a)) > .13
             or grid.edge(a,b) != seg.kind):

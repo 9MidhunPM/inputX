@@ -164,6 +164,19 @@ class Terrain(unittest.TestCase):
         with self.assertRaises(Fault):
             plan(v,5.5,.5,0)
 
+    def test_recover_from_coast_over_edge_before_descending(self):
+        v = scene()
+        v.update(x=.70,z=.716)
+        for z in range(1, 11):
+            for x in range(-10,11):
+                cell(v,x,z,63)
+        first = plan(v,.5,4.5,.5,target_y=63)[0]
+        self.assertEqual(first, Segment(.5,.5,64,"walk"))
+        self.assertTrue(validate(v,v,first))
+        for bottom in [61,None]:
+            cell(v,0,1,bottom)
+            self.assertFalse(validate(v,v,first))
+
     def test_live_grid_shift_and_new_block_in_footprint(self):
         v = scene()
         walk = plan(v,8.5,3.5,0)[0]
