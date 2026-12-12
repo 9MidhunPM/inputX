@@ -63,7 +63,7 @@ final class Animal {
                         e -> e != mob && e instanceof LivingEntity && e.isAlive()).isEmpty();
     }
 
-    private static JsonObject describe(Mob mob) {
+    static JsonObject describe(Mob mob) {
         var out = new JsonObject();
         var center = mob.getBoundingBox().getCenter();
         out.addProperty("id", BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).getPath());
@@ -80,6 +80,7 @@ final class Animal {
     /** Guidance only. Seeing a mob here never grants permission to interact. */
     static JsonObject visible(Minecraft mc) {
         JsonObject out = Terrain.read(mc, new String[]{"terrain"});
+        Livestock.add(mc, out);
         JsonArray list = new JsonArray();
         out.add("livestock", list);
         var player = mc.player;

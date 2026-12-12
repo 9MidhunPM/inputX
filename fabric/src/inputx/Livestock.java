@@ -1,0 +1,99 @@
+package inputx;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+/** Rendered animals for looking and walking only. Never selects an interaction target. */
+final class Livestock {
+    private Livestock() {}
+
+    private record Candidate(JsonObject data, double distance, double angle) {}
+
+    static void add(Minecraft mc, JsonObject out) {
+        var result = new JsonArray();
+        out.add("visibleLivestock", result);
+        var camera = mc.gameRenderer.mainCamera();
+        if (!camera.isInitialized() || camera.isDetached() || camera.entity() != mc.player) return;
+        var frame = new Visible(mc,out);
+        var from = camera.position();
+        var direction = mc.player.getViewVector(1);
+        int radius = Visible.range(mc);
+        Vec3 end = frame.eye.add(direction.scale(radius));
+        var groups = new ArrayList<ArrayList<Candidate>>();
+        for (int i = 0; i < 4; i++) groups.add(new ArrayList<>());
+        for (var entity : mc.level.entitiesForRendering()) {
+            if (!(entity instanceof Mob mob)) continue;
+            var type = mob.getType();
+            int group = type == EntityTypes.SHEEP ? 0 : type == EntityTypes.COW ? 1
+                      : type == EntityTypes.PIG ? 2 : type == EntityTypes.CHICKEN ? 3 : -1;
+            if (group < 0 || !mob.isAlive() || mob.isRemoved() || mob.isInvisibleTo(mc.player)
+                    || !mob.shouldRender(from.x,from.y,from.z)) continue;
+            AABB body = mob.getBoundingBox();
+            if (!camera.getCullFrustum().isVisible(body)
+                    || body.distanceToSqr(frame.eye) > (double)radius*radius) continue;
+            Vec3 center = body.getCenter();
+            Vec3 aim = null;
+            // Test the torso, head and sides separately. A near ridge can
+            // cover the center even while the top of the sheep is visible.
+            for (int i = 0; i < 7; i++) {
+                Vec3 point = switch (i) {
+                    case 0 -> center;
+                    case 1 -> mob.getEyePosition();
+                    case 2 -> center.add(0,-.28*body.getYsize(),0);
+                    default -> center.add(((i&1)==0 ? .34 : -.34)*body.getXsize(),
+                            .27*body.getYsize(), ((i&2)==0 ? .34 : -.34)*body.getZsize());
+                };
+                if (frame.inFrame(point) && clear(mc,mob,frame.eye,point)
+                        && (frame.eye.equals(from) || clear(mc,mob,from,point))) {
+                    aim = point;
+                    break;
+                }
+            }
+            if (aim == null) continue;
+            JsonObject data = Animal.describe(mob);
+            data.addProperty("aimX",aim.x);
+            data.addProperty("aimY",aim.y);
+            data.addProperty("aimZ",aim.z);
+            boolean hit = mc.hitResult instanceof EntityHitResult ray && ray.getEntity() == mob
+                    && mc.player.isWithinEntityInteractionRange(mob,0);
+            Vec3 projected = body.clip(frame.eye,end).orElse(null);
+            boolean pointed = hit || projected != null && clear(mc,mob,frame.eye,projected);
+            data.addProperty("hit",hit);
+            data.addProperty("pointed",pointed);
+            Vec3 offset = aim.subtract(frame.eye);
+            groups.get(group).add(new Candidate(data,mc.player.distanceToSqr(mob),
+                    hit ? -3 : pointed ? -2 : -direction.dot(offset.normalize())));
+        }
+        // Bound the 64 KiB socket reply *after* checking sight, independently
+        // per species. Preserve both the nearest and best aligned animals.
+        for (var group : groups) {
+            var chosen = new LinkedHashSet<Candidate>();
+            group.sort(Comparator.comparingDouble(Candidate::angle));
+            chosen.addAll(group.subList(0,Math.min(12,group.size())));
+            group.sort(Comparator.comparingDouble(Candidate::distance));
+            chosen.addAll(group.subList(0,Math.min(12,group.size())));
+            for (var item : chosen) result.add(item.data());
+        }
+    }
+
+    private static boolean clear(Minecraft mc, Mob mob, Vec3 eye, Vec3 point) {
+        Vec3 surface = mob.getBoundingBox().clip(eye,point).orElse(point);
+        if (mc.level.clip(new ClipContext(eye,surface,ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE,mc.player)).getType() != HitResult.Type.MISS) return false;
+        return mc.level.getEntities(mc.player, new AABB(eye,surface).inflate(.05),
+                other -> other != mob && other.isPickable()
+                    && (other.getBoundingBox().contains(eye)
+                        || other.getBoundingBox().clip(eye,surface).isPresent())).isEmpty();
+    }
+}

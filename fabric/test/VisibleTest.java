@@ -1,5 +1,7 @@
 package inputx;
 
+import com.google.gson.JsonObject;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +45,26 @@ public final class VisibleTest implements BlockGetter {
 
     private Vec3 aim(BlockPos base) {
         return Visible.treeAim(this,base,eye,context,end -> false);
+    }
+
+    private void crowded() {
+        var forest = new ArrayList<Visible.Match>();
+        var doors = new ArrayList<Visible.Match>();
+        for (int i = 179; i >= 0; i--) {
+            var data = new JsonObject();
+            data.addProperty("index",i);
+            double distance = i == 179 ? 2 : i == 178 ? 2.04 : i == 177 ? 2.06 : 12;
+            forest.add(new Visible.Match(i,100,distance,data));
+            doors.add(new Visible.Match(i,100,Double.POSITIVE_INFINITY,data));
+        }
+        var trees = Visible.results(forest);
+        var landmarks = Visible.results(doors);
+        check(trees.size() == 160 && landmarks.size() == 160,"Bound crowded frames");
+        for (int i = 0; i < 160; i++) {
+            check(trees.get(i).getAsJsonObject().get("index").getAsInt() == (i < 158 ? i : i+20),
+                    "Preserve angle order including nearest and near tie");
+            check(landmarks.get(i).getAsJsonObject().get("index").getAsInt() == i,"Centered doors");
+        }
     }
 
     private void ridge() {
@@ -126,6 +148,7 @@ public final class VisibleTest implements BlockGetter {
         var test = new VisibleTest();
         test.test();
         test.ridge();
+        test.crowded();
         System.out.println("InputX visible tree checks passed (" + test.checks + ")");
     }
 }

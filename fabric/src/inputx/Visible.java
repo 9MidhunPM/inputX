@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 import net.minecraft.client.Camera;
@@ -102,22 +103,38 @@ final class Visible {
                 || e.getBoundingBox().clip(from,surface).isPresent())).isEmpty();
     }
 
-    private record Match(double angle, double distance, JsonObject data) {}
+    record Match(double angle, double distance, double baseDistance, JsonObject data) {}
     private final ArrayList<Match> matches = new ArrayList<>();
 
     void add(JsonObject data, Vec3 target) {
+        add(data,target,Double.POSITIVE_INFINITY);
+    }
+
+    void add(JsonObject data, Vec3 target, double baseDistance) {
         Vec3 offset = target.subtract(camera.position());
         var forward = camera.forwardVector();
         double along = offset.x*forward.x() + offset.y*forward.y() + offset.z*forward.z();
-        matches.add(new Match(-along/offset.length(), offset.lengthSqr(), data));
+        matches.add(new Match(-along/offset.length(), offset.lengthSqr(), baseDistance, data));
     }
 
     JsonArray results() {
-        // Keep the most centered visible candidates instead of truncating by
-        // chunk iteration order, with ample room for the map in the 64 KiB IPC reply.
-        matches.sort(Comparator.comparingDouble(Match::angle).thenComparingDouble(Match::distance));
+        return results(matches);
+    }
+
+    static JsonArray results(List<Match> matches) {
+        var centered = Comparator.comparingDouble(Match::angle).thenComparingDouble(Match::distance);
+        if (matches.size() > 160) {
+            // Reserve room for the nearest trunks and ties before enforcing
+            // the IPC cap. Landmarks have no base distance, so only angle matters.
+            double nearest = matches.stream().mapToDouble(Match::baseDistance).min().orElseThrow();
+            matches.sort(Comparator.comparingDouble((Match m) ->
+                    m.baseDistance <= nearest+.05 ? m.baseDistance : Double.POSITIVE_INFINITY)
+                    .thenComparing(centered));
+            matches = matches.subList(0,160);
+        }
+        matches.sort(centered);
         JsonArray out = new JsonArray();
-        for (int i = 0; i < Math.min(160, matches.size()); i++) out.add(matches.get(i).data);
+        for (var match : matches) out.add(match.data);
         return out;
     }
 

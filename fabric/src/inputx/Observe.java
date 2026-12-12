@@ -211,7 +211,7 @@ public final class Observe {
                 tree.addProperty("aimX",target.x);
                 tree.addProperty("aimZ",target.z);
             }
-            frame.add(tree,target);
+            frame.add(tree,target,player.position().distanceTo(Vec3.atBottomCenterOf(base)));
         });
         out.add("trees",frame.results());
     }
