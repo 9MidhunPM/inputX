@@ -97,9 +97,22 @@ class AnimalInteraction(unittest.TestCase):
             self.assertEqual(self.send.call_args_list,[call(42),call(42)])
             move.reset_mock()
             cell(floor,0,1,None)
-            with self.assertRaises(Fault):
+            with self.assertRaisesRegex(Fault, "No clear short approach"):
                 self.run_views(view(1),view(2),lost,floor)
             move.assert_not_called()
+
+    def test_follow_limit_explains_why_we_stop_even_on_open_ground(self):
+        samples = [view(1), view(2)]
+        for i in range(3):
+            lost = observed(3+2*i, entityHit=False, animal=None,
+                            trackedAnimal=mob(z=5.5,health=4))
+            samples.extend([lost, dict(scene(), **dict(lost,tick=4+2*i))])
+        with patch("ix.animal._move") as move:
+            with self.assertRaisesRegex(Fault, "pig ran too far.*7 blocks"):
+                self.run_views(*samples)
+            self.assertEqual(move.call_count, 2)
+        self.send.assert_called_once_with(42)
+        self.session.report.assert_not_called()
 
 
 class Herd(Motion):

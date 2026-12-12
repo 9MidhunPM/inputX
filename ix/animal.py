@@ -239,7 +239,9 @@ def perform(session, bridge):
                         walked += length
                         seg = Segment(start["x"]+length*dx/distance, start["z"]+length*dz/distance,
                                       start["y"], "walk")
-                        if walked > 7 or not validate(start,start,seg):
+                        if walked > 7:
+                            raise Fault(f"The {name} ran too far to follow within 7 blocks")
+                        if not validate(start,start,seg):
                             raise Fault(f"No clear short approach to the {name}")
                         session.progress(f"Following the selected {name}", "Walking")
                         _move(session,bridge,terrain,start,seg)
