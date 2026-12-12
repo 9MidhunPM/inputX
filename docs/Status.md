@@ -2,6 +2,15 @@
 
 **Private prototype** — The original handoff contained specifications and an independent receiver. Results below distinguish automated checks, direct observations, operator reports and checks that still need a device. Keep each trial tied to the actual binary.
 
+## Immediate gameplay builds
+
+| Build | Local launch from the repository | Observed | Open |
+|---|---|---|---|
+| Floating bar 27813c5 | `& .\artifacts\command-bar\win-x64\InputX.App.exe` | Inspected the disarmed WPF picker and profile summary. Application DLL SHA-256 `0C267FC144982F2B20FD2E49210E4535AC1DED1AE529F61C1641DC7DC7EC4544`. | Superseded by timed commands. |
+| Text actions 44525e2 | `& .\artifacts\text-actions\win-x64\InputX.App.exe` | Release build, 120 tests passed, one opt-in skipped. Inspected the five-action summary with session-only 200 ms and 240 ms presses. Application DLL SHA-256 `57DA2DA1C310D1F2B0115C5F4D14C2ED9A379C5BDBC7B72AA5E826F14107F4D3`. | Real typed gameplay pending. |
+
+Use `--access` for the existing rail setup or `--practice` for isolated recording. These preview builds were published with `dotnet publish src/InputX.App -c Release -r win-x64 --self-contained true -p:DebugType=None -p:DebugSymbols=false -o artifacts/<name>/win-x64`. Restore the solution again after publishing.
+
 ## Milestones
 
 | Milestone | Status | Evidence / next check |
