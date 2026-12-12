@@ -6,16 +6,26 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from ix.desktop import hypr_json
 from ix.companion import Connection
+snapshot=Path(__file__).resolve().parents[1]/".local"/"sample.json"
+if "--snapshot" in sys.argv:
+    snapshot.unlink(missing_ok=True)
 w=hypr_json("activewindow")
 if w.get("class")!="com.mojang.minecraft" or not w["title"].endswith(" - Singleplayer"):
     raise SystemExit("Select the single-player window")
 c=Connection(w["pid"])
 state=c.request("trees")
+if "--terrain" in sys.argv:
+    state=c.request("terrain")
+elif "--landmarks" in sys.argv:
+    state=c.request("landmarks")
+elif "--ground" in sys.argv:
+    state=c.request("ground")
 if "--snapshot" in sys.argv:
     import os
     os.umask(0o077)
-    (Path(__file__).resolve().parents[1]/".local"/"sample.json").write_text(json.dumps(state))
-print({k:v for k,v in state.items() if k not in {"terrain","heights","steps"}})
-print(*state["terrain"],sep="\n")
+    snapshot.parent.mkdir(mode=0o700, exist_ok=True)
+    snapshot.write_text(json.dumps(state))
+print({k:v for k,v in state.items() if k not in {"terrain","heights","steps","ceiling"}})
+print(*state.get("terrain",[]),sep="\n")
 print("plantable", sum(p["clear"] for p in c.request("plot")["plots"]))
 c.close()

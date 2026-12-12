@@ -16,7 +16,14 @@ from ix.profile import ROOT
 from ix.pointer import WaylandPointer, _pack, _uint
 from tests.game_capture import Recording
 
-PHRASES = {"jump": "jump", "stop-walk": "walk forward for 2 seconds", "stop-typed": "stop",
+SHARED_CASES = {
+    "combo": "jump then turn left", "trek": "look at that tree then walk to it",
+    "here": "walk there", "journey": "walk to that house then go inside",
+    "craft-table": "craft planks then make a crafting table", "status": "check my status",
+    "doorway": "walk to the door and open it",
+}
+SHARED_VISUAL = {"trek", "journey", "doorway"}
+PHRASES = {**SHARED_CASES, "jump": "jump", "stop-walk": "walk forward for 2 seconds", "stop-typed": "stop",
            "plant": "plant a tree", "enter": "enter the house", "exit":"take me back outside",
            "inventory": "open inventory", "forward": "walk forward for 2 seconds",
            "face": "look at that tree", "approach": "walk to that tree", "describe": "what am i looking at",
@@ -24,7 +31,7 @@ PHRASES = {"jump": "jump", "stop-walk": "walk forward for 2 seconds", "stop-type
            "door":"walk to the door and open it", "house":"walk towards that house", "path":"follow the visible path",
            "water":"look towards the water", "around":"turn around", "slot":"select slot nine",
            "build":"place a block", "break":"break that block", "craft":"craft planks"}
-VISUAL = {"plant","enter","exit", "face", "approach", "describe", "tree-up", "chest", "door", "house", "path", "water"}
+VISUAL = SHARED_VISUAL | {"plant","enter","exit", "face", "approach", "describe", "tree-up", "chest", "door", "house", "path", "water"}
 
 
 class ShortcutKeyboard:
@@ -186,7 +193,7 @@ def main():
                     if state.startswith("idle/") or state == "absent":
                         raise Fault("Command stopped before completion " + state)
                     return state.startswith("armed/")
-                wait_for(finished, "command completion", 60 if args.case in VISUAL else 8)
+                wait_for(finished, "command completion", 95 if args.case in VISUAL else 25)
                 if recording and args.overlay:
                     time.sleep(.6)
         started = time.monotonic()

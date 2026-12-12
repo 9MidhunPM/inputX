@@ -16,14 +16,16 @@ import time
 from unittest.mock import patch
 
 from ix.commands import parse
+from ix.plans import split_plan
 from ix.desktop import BINDINGS, VOICE_BIND, Fault, binding_map, repl, run
 from ix.voice import microphone
 from ix.speech import Decoder, RATE
 from tests.voice_fixture import synthesize
-from tests.live_bar import ShortcutKeyboard, wait_for
+from tests.live_bar import SHARED_CASES, SHARED_VISUAL, ShortcutKeyboard, wait_for
 from tests.game_capture import Recording
 
 PHRASES = {
+    **SHARED_CASES,
     "jump": "jump", "face": "face that tree", "approach": "walk to that tree",
     "house": "walk until you reach that house", "describe": "what am i looking at",
     "path": "follow the visible path", "plant": "plant a tree", "craft": "craft planks",
@@ -35,7 +37,11 @@ SEQUENCES = {
     "inventory": ("open inventory", "close inventory", "jump"),
     "build": ("place a block", "break that block"),
 }
-VISUAL = {"face", "approach", "describe", "path", "house"}
+VISUAL = SHARED_VISUAL | {"face", "approach", "describe", "path", "house"}
+
+
+def actions(text):
+    return tuple(parse(step) for step in split_plan(text))
 
 
 def phrases(case):
@@ -129,7 +135,7 @@ def child(args):
         text = listen(*params, **kwargs)
         if args.case == "cancel" or (args.case == "negative" and text):
             raise Fault("Unexpected command from negative or cancelled utterance")
-        if args.case != "negative" and (not text or parse(text) != parse(PHRASES[args.case])):
+        if args.case != "negative" and (not text or actions(text) != actions(PHRASES[args.case])):
             raise Fault("Unexpected transcription. Test command blocked.")
         os.write(args.report, b"ok")
         return text
@@ -144,11 +150,12 @@ def hands_free_child(args):
     from ix.handsfree import Listener
 
     expected = phrases(args.case)
+    plans = [actions(text) for text in expected]
     clips = [speech(text) for text in expected]
     listen, execute = Listener.listen, ix.__main__.execute
     index = 0
     stream = placed = None
-    completed = False
+    completed = 0
 
     @contextmanager
     def source(*, continuous):
@@ -166,7 +173,9 @@ def hands_free_child(args):
 
     def observed(session, cmd, image, options):
         nonlocal completed, placed
-        if not index or cmd != parse(expected[index-1]) or completed:
+        if (not index or not 0 <= completed < len(plans[index-1])
+                or cmd != plans[index-1][completed]):
+            completed = -1
             raise Fault("Unexpected action during voice test")
         if args.case == "build":
             if not session.bridge:
@@ -180,26 +189,26 @@ def hands_free_child(args):
             elif placed != (view["world"], hit["x"], hit["y"], hit["z"], hit["id"]):
                 raise Fault("Crosshair moved away from the test block. Break blocked.")
         execute(session, cmd, image, options)
-        completed = True
+        completed += 1
 
     def checked(listener):
         nonlocal index, completed
         if index:
-            if not completed:
+            if completed != len(plans[index-1]):
                 raise Fault("Command skipped before returning to listening")
-            if args.case == "roundtrip" and (listener.session.memory.entry is not None) != (index == 1):
+            if args.case in {"roundtrip", "journey"} and (listener.session.memory.entry is not None) != (index == 1):
                 raise Fault("Doorway memory didn't reflect the verified crossing")
             if args.case == "inventory" and listener.session.inventory_open != (index == 1):
                 raise Fault("Unexpected inventory state after voice command")
             os.write(args.report, b"D")
-            completed = False
+            completed = 0
         if index < len(clips):
             delay = 3 if not index else 1
             pos = os.lseek(stream, 0, os.SEEK_CUR) + 2 * RATE * delay
             if os.pwrite(stream, clips[index], pos) != len(clips[index]):
                 raise Fault("Incomplete synthetic speech")
         text, frame = listen(listener)
-        if (index >= len(expected) or not text or parse(text) != parse(expected[index])
+        if (index >= len(expected) or not text or actions(text) != plans[index]
                 or args.case == "house" and text != expected[index]):
             raise Fault(f"Unexpected hands-free result {text!r}. Command blocked.")
         index += 1
@@ -236,7 +245,7 @@ def hands_free_test(args, reader, status, shown, focused, press):
     else:
         for phrase in phrases(args.case):
             expect(b"J", 15)
-            task = parse(phrase).action
+            task = actions(phrase)[0].action
             def held():
                 state = status()
                 if state.startswith("idle/") or state == "absent":
@@ -315,7 +324,7 @@ def test(args):
                     observed.add(key)
                 return state.startswith("armed/") and shown() and focused()
             wait_for(complete, "completion", 80)
-            if args.case == "jump" and not observed:
+            if args.case in {"jump", "combo"} and not observed:
                 raise Fault("No jump key observed")
             if args.case == "negative" and observed:
                 raise Fault("Unexpected control during negative test")
