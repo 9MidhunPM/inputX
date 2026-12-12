@@ -17,6 +17,11 @@ _APPROACH = (r"(?:(?:walk|go|move) (?:(?:up |over |all the way )?to|towards?|"
              r"(?:forward )?(?:until|till) (?:you|u) (?:reach|get to))|take me to|approach)")
 _STOPS = {"stop", "stop now", "stop walking", "stop moving", "stop jumping", "emergency stop",
           "stop breaking", "stop crafting", "cancel", "cancel that", "never mind", "nevermind", "halt"}
+STATUS_QUESTIONS = {
+    "check my status": "player", "what am i holding": "held",
+    "what is ahead": "ahead", "what is nearby": "nearby",
+    "what is that block": "focus", "what is my status": "player",
+}
 NUMBERS = "one two three four five six seven eight nine ten".split()
 _WORDS = NUMBERS + "eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
 NUMBER_WORDS = {word: i for i,word in enumerate(_WORDS,1)}
@@ -51,12 +56,17 @@ def parse(text: str) -> Command:
     text = request_text(" ".join(text.casefold().split()).rstrip(".?!"))
     if text in _STOPS:
         return Command("stop")
+    question = text.replace("what's ", "what is ")
+    if question in STATUS_QUESTIONS:
+        return Command("status", target=STATUS_QUESTIONS[question])
     simple = {"jump": "jump",
               "turn left": "left", "turn right": "right",
               "look up": "up", "look down": "down",
               "what am i looking at": "describe"}
     if text in simple:
         return Command(simple[text])
+    if text in {"walk there", "go there", "walk to that spot", "walk where i am looking"}:
+        return Command("approach", target="ground")
     if text == "turn around":
         return Command("right", degrees=180)
     if re.fullmatch(r"open (?:the |my )?inventory", text):

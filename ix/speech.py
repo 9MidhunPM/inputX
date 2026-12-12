@@ -12,7 +12,7 @@ import threading
 import urllib.request
 import zipfile
 
-from .commands import NUMBERS, NUMBER_WORDS, parse, request_text
+from .commands import NUMBERS, NUMBER_WORDS, STATUS_QUESTIONS, parse, request_text
 from .desktop import Fault
 from .profile import ROOT
 
@@ -90,6 +90,8 @@ def _angles():
 
 ANGLES = frozenset(_angles())
 PHRASES = [
+    *STATUS_QUESTIONS,
+    "walk there", "go there", "walk to that spot", "walk where i am looking",
     "jump", "walk forward", "move forward", "move backwards", "move backward", "walk backwards",
     "turn left", "turn right", "look up", "look down", "open inventory", "stop",
     "what am i looking at", "find a tree", "find the tree", "look at that tree", "face that tree",
@@ -150,7 +152,28 @@ ANGLE_EXAMPLES = [
     "turn twenty degrees right", "one degree",
     *[f"{word} degrees" for word,n in NUMBER_WORDS.items() if 1 < n <= 90],
 ]
-GRAMMAR = json.dumps(PHRASES + REQUESTS + REJECT + ["[unk]"] + ANGLE_EXAMPLES).encode("ascii")
+# Train word pairs across command boundaries, including words that should
+# prevent a plan from running. Only the local parser can accept the result.
+CONNECTORS = [
+    "then", "and then", "and", "walk to it", "look at it", "open it", "close it",
+    "then don't", "and don't", "then do not", "then don't turn right",
+    "jump then don't turn right", "then stop", "then cancel",
+    "tree then walk to it", "tree then walk forward", "tree then walk to that house",
+    "tree then walk to the door", "tree then look up", "house then go inside",
+    "house then go inside that house", "house then go inside the house",
+    "house then go to the door", "house then go outside", "planks then make a crafting table",
+    "planks then make sticks", "planks then make torches", "planks then make a torch",
+    "planks then craft sticks", "planks then craft a crafting table", "nine then place a block",
+    "inventory then close it", "inventory then close inventory", "left then turn right",
+    "left then turn around", "left then turn left", "right then turn left", "degrees then jump",
+    "jump then turn right", "jump then turn left", "jump then jump", "jump then look up",
+    "up then look down", "down then look up", "then don't jump", "then don't place a block",
+    "then don't break that block", "and then turn", "and then walk", "and then jump", "then maybe",
+    *[f"look at that {noun}" for noun in ("tree", "door", "house", "chest", "water", "block", "sapling")],
+    "then walk to it", "then go inside", "then make a crafting table", "and then look up",
+    "and then turn right", "then make wooden planks", "then make a stick", "then make a torch",
+]
+GRAMMAR = json.dumps(PHRASES + REQUESTS + REJECT + CONNECTORS + ["[unk]"] + ANGLE_EXAMPLES).encode("ascii")
 
 
 def _valid_words(result):
@@ -210,7 +233,8 @@ def accepted(result):
     if phrase.startswith("look at to "):
         phrase = phrase.replace("look at to ", "look at ", 1)
     if phrase not in PHRASES and phrase not in ANGLES:
-        return ""
+        from .plans import accepted_sequence
+        return accepted_sequence(result)
     for number, word in enumerate(NUMBERS, 1):
         phrase = phrase.replace(f"for {word} ", f"for {number} ")
     action = parse(phrase).action
@@ -272,7 +296,8 @@ class Decoder:
     def finish(self):
         try:
             result = json.loads(self.lib.vosk_recognizer_final_result(self.rec))
-            self.veto = _veto(result.get("text", ""))
+            decoded = result.get("text", "")
+            self.veto = _veto(decoded) or bool({"then", "and"} & set(decoded.split()))
             exact = accepted(result)
             self.hint = "" if exact else navigation_hint(result)
             return exact

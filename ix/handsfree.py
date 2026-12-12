@@ -297,7 +297,7 @@ class Listener:
                             finally:
                                 self.session.poll_stop = None
                         self._check()
-                        if inventory and (not text or parse(text).action != "close"):
+                        if inventory and text not in {"close inventory", "close my inventory", "close the inventory"}:
                             self.overlay.show("error", "Inventory is still open", detail, stage=label)
                             return "", None
                         if not text:
