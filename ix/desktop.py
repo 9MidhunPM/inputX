@@ -1,0 +1,289 @@
+"""Desktop IPC. Never interpolate player text or model output into a dispatcher."""
+from dataclasses import dataclass
+import json
+import html
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+
+from .profile import ROOT, KEY
+
+GUARD = ROOT / "ix" / "guard.lua"
+BINDINGS = {(65, "BRACKETLEFT"): "InputX arm", (64, "F9"): "InputX bar", (5, "F10"): "InputX stop"}
+VOICE_BIND = {(65, "BRACKETRIGHT"): "InputX voice"}
+
+
+class Fault(RuntimeError):
+    pass
+
+
+class Cancelled(Fault):
+    pass
+
+
+def run(argv, timeout=1.0, binary=False):
+    try:
+        proc = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Fault(f"{argv[0]} unavailable or timed out") from e
+    if proc.returncode:
+        msg = (proc.stderr or proc.stdout).decode(errors="replace")[:240].strip()
+        raise Fault(f"{argv[0]} failed ({proc.returncode}) {msg}")
+    return proc.stdout if binary else proc.stdout.decode().strip()
+
+
+def notify(message):
+    print(message, flush=True)
+    if shutil.which("notify-send") and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        try:
+            subprocess.run(["notify-send", "-a", "InputX", "-t", "2800", "--", "InputX", html.escape(message)],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=0.45)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
+def hypr_json(query):
+    return json.loads(run(["hyprctl", "-j", query]))
+
+
+def game_geometry(state):
+    """Get the foreground game rectangle in logical units relative to its output."""
+    w = hypr_json("activewindow")
+    if (state.foreground == "-" or w.get("stableId") != state.foreground or
+            state.phase != "idle" and (state.foreground != state.window or w.get("pid") != state.pid)):
+        raise Fault("Game selection changed")
+    output = next((m for m in hypr_json("monitors") if m["id"] == w["monitor"]), None)
+    if not output:
+        raise Fault("Selected monitor unavailable")
+    return (output["name"], w["at"][0] - output["x"], w["at"][1] - output["y"], *w["size"])
+
+
+def bar_placement(state):
+    # rofi's default anchor is relative to the entire output, even in a tile.
+    monitor, x, y, width, height = game_geometry(state)
+    bar_width = min(500, width - 28)
+    if bar_width < 280:
+        raise Fault("Make Minecraft a little wider for typed commands")
+    left = max(0, x + (width - bar_width)//2)
+    top = max(0, y + (height - 100)//2)
+    style = (f"window {{ location: northwest; anchor: northwest; width: {bar_width}px; "
+             f"x-offset: {left}px; y-offset: {top}px; }}")
+    return ["-monitor", monitor, "-theme-str", style]
+
+
+def binding_map(voice=False):
+    binds = {}
+    expected = BINDINGS | VOICE_BIND if voice else BINDINGS
+    for b in hypr_json("binds"):
+        combo = (int(b["modmask"]), b["key"].upper())
+        if combo in expected:
+            binds.setdefault(combo, []).append(b.get("description", ""))
+    return binds
+
+
+def repl(lua):
+    out = run(["hyprctl", "repl", lua])
+    if out.startswith("error:"):
+        raise Fault(out[:350])
+    return out
+
+
+@dataclass(frozen=True)
+class State:
+    epoch: int
+    phase: str
+    window: str
+    pid: int
+    reason: str
+    key: str
+    focused: bool
+    live: bool
+    foreground: str
+
+    @classmethod
+    def decode(cls, raw):
+        fields = raw.split("|")
+        if len(fields) != 10 or fields[0] != "IX" or fields[8] not in {"on", "off"}:
+            raise Fault("InputX guard unavailable. Restart InputX. " + raw[:180])
+        if any(i != "-" and not re.fullmatch("[a-fA-F0-9]+", i) for i in (fields[3], fields[9])):
+            raise Fault("Invalid capture identifier")
+        return cls(int(fields[1]), fields[2], fields[3], int(fields[4]),
+                   fields[5], fields[6], fields[7] == "yes", fields[8] == "on", fields[9])
+
+
+class Guard:
+    def __init__(self, voice=False, live=False, hands_free=False):
+        self.voice = voice
+        self.live = live
+        self.hands_free = hands_free
+        self.owner = secrets.token_hex(16)
+        self.installed = False
+
+    def __enter__(self):
+        if os.geteuid() == 0:
+            raise Fault("Run InputX as your regular desktop user")
+        if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or not os.environ.get("WAYLAND_DISPLAY"):
+            raise Fault("Launch ./inputx in your Hyprland session (Wayland and Hyprland IPC required)")
+        run(["luac", "-p", str(GUARD)])
+        if binding_map(self.voice):
+            raise Fault("InputX already running or conflicting shortcut (Super+Shift+[, Super+Shift+], Super+F9, Ctrl+Shift+F10)")
+        self.installed = True
+        try:
+            source = GUARD.read_text().replace("INPUTX_SESSION_TOKEN", self.owner)
+            if self.voice:
+                source = source.replace("false -- INPUTX_VOICE", "true -- INPUTX_VOICE")
+            if self.hands_free:
+                source = source.replace("false -- INPUTX_HANDS_FREE", "true -- INPUTX_HANDS_FREE")
+            result = repl("do\n" + source + "\nend")
+            if result != "installed":
+                raise Fault("Could not install temporary bindings. " + result[:300])
+            actual = binding_map(self.voice)
+            expected = BINDINGS | VOICE_BIND if self.voice else BINDINGS
+            if any(actual.get(combo) != [label] for combo, label in expected.items()):
+                raise Fault(f"Stop/arm shortcut registration failed. Seen {actual}")
+            self.rpc()
+            return self
+        except BaseException:
+            self.close()
+            raise
+
+    def __exit__(self, *_):
+        self.close()
+
+    def select(self, stable_id):
+        if not re.fullmatch("[0-9a-f]+", stable_id):
+            raise Fault("Select the exact single-player window ID from ./inputx --check")
+        if repl(f'if __inputx and __inputx.owner == "{self.owner}" then return __inputx.select("{stable_id}") end') != "arming":
+            raise Fault("Selected single-player Minecraft window must already have focus")
+
+    def close(self):
+        if self.installed:
+            self.installed = False
+            try:
+                repl(f'if __inputx and __inputx.owner == "{self.owner}" then return __inputx.remove() end')
+            except Fault as e:
+                print(f"Guard lost. Watchdog cleanup requested. {e}", file=sys.stderr)
+
+    def rpc(self, epoch=-1, op="poll", key="", ms=0):
+        if op not in {"poll", "arm", "open", "stop", "cancel", "bar", "owner", "submit", "finish",
+                      "resume", "down", "hold", "renew", "up", "use", "listen", "heard", "local", "again"}:
+            raise ValueError("Invalid guard operation")
+        if key and key != "Escape" and not KEY.fullmatch(key):
+            raise ValueError("Invalid key")
+        code = (f'if __inputx and __inputx.owner == "{self.owner}" then '
+                f'return __inputx.rpc({int(epoch)}, "{op}", "{key}", {int(ms)}) end')
+        state = State.decode(repl(code))
+        if op == "again":
+            if state.epoch != epoch+1 or state.phase != "voice" or state.reason != "listening":
+                raise Cancelled(state.reason)
+        elif epoch >= 0 and state.epoch != epoch and op not in {"cancel", "stop", "open"}:
+            raise Cancelled(state.reason)
+        return state
+
+
+class Session:
+    """One command and one selected target. Stale tokens cannot issue input."""
+    def __init__(self, guard, state, overlay=None):
+        self.guard, self.state = guard, state
+        self.deadline = time.monotonic() + 90
+        self.profile = None
+        self.evidence = None
+        self.overlay = overlay
+        self.result = ""
+        self.poll_stop = None
+        self.memory = None
+        self.bridge = None
+        self.inventory_open = False
+        self.natural_request = False
+        self.verify_destination = False
+
+    def progress(self, title, stage="Working"):
+        if self.overlay:
+            self.overlay.show("busy", title, "Ctrl + Shift + F10 to stop", stage=stage)
+
+    def report(self, message):
+        self.result = message
+        if self.overlay:
+            print(message, flush=True)
+        else:
+            notify(message)
+
+    def check(self, op="poll", key="", ms=0, phase="running"):
+        if time.monotonic() >= self.deadline:
+            raise Fault("Command expired")
+        # The compositor guards the microphone layer. A typed command with
+        # the HUD enabled must also stop if Quickshell exits mid-command.
+        if self.overlay and self.overlay.proc.poll() is not None:
+            raise Cancelled("Voice overlay disconnected")
+        if self.poll_stop and self.poll_stop():
+            self.guard.rpc(self.state.epoch, "stop")
+            raise Cancelled("Spoken stop")
+        st = self.guard.rpc(self.state.epoch, op, key, ms)
+        if st.phase != phase or (phase != "bar" and not st.focused):
+            raise Cancelled("Minecraft lost focus or the command expired")
+        if (st.pid, st.window) != (self.state.pid, self.state.window):
+            raise Cancelled("Selected Minecraft window changed")
+        if self.bridge and not self.inventory_open and phase == "voice" and op == "poll":
+            self.bridge.observe()
+        return st
+
+    def wait(self, seconds, phase="running"):
+        end = time.monotonic() + seconds
+        while (remaining := end - time.monotonic()) > 0:
+            time.sleep(min(0.04, remaining))
+            self.check(phase=phase)
+
+    def press(self, key, seconds, *, travel=False):
+        if not 0.02 <= seconds <= 10:
+            raise ValueError("Invalid key duration")
+        if seconds > .55 and not travel:
+            raise ValueError("Only travel keys can be held for long intervals")
+        end = time.monotonic() + seconds
+        self.check("hold" if travel else "down", key, min(700, int(seconds * 1000) + 130))
+        try:
+            while (remaining := end - time.monotonic()) > .55:
+                self.wait(.36)
+                self.check("renew", key, min(700, int((end-time.monotonic())*1000) + 130))
+            self.wait(max(0, remaining))
+        finally:
+            # Even an expired Python command can release its own key. The
+            # guard checks the epoch and cannot release a later session's input.
+            self.guard.rpc(self.state.epoch, "up")
+
+
+def command_bar(session):
+    placement = bar_placement(session.state)
+    session.check("bar", phase="bar")
+    args = ["rofi", "-no-config", "-theme", str(ROOT / "ix" / "bar.rasi"), "-dmenu",
+            "-p", "InputX", "-format", "f", "-no-show-icons", "-no-sort", "-disable-history", *placement]
+    with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        try:
+            session.check("owner", ms=proc.pid, phase="bar")
+            while proc.poll() is None:
+                session.wait(.06, phase="bar")
+            output, errors = proc.communicate()
+            if proc.returncode not in (0, 1):
+                raise Fault("rofi failed. " + errors.decode(errors="replace")[:250])
+            if proc.returncode == 1 and errors:
+                print(errors.decode(errors="replace")[:200], file=sys.stderr)
+            text = output.decode().strip() if proc.returncode == 0 else ""
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    if text.casefold() == "stop":
+        session.guard.rpc(op="stop")
+        raise Cancelled("stopped")
+    # rofi is a Wayland layer. Its destruction must return keyboard focus to
+    # the original client. Never steal focus back from an unrelated window.
+    for _ in range(20):
+        if session.check(phase="bar").focused:
+            session.check("submit")
+            session.wait(.08)
+            return text
+        time.sleep(.025)
+    raise Fault("Minecraft did not regain focus")

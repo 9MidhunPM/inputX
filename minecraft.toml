@@ -1,0 +1,15 @@
+# Read keys from this MultiMC instance each time you arm.
+options = "~/.local/share/multimc/instances/InputX/.minecraft/options.txt"
+
+# Uncomment to override individual mappings. Use the actual in-game controls.
+[bindings]
+# jump = "space"
+# forward = "w"
+# back = "s"
+# inventory = "e"
+# use = "key.mouse.right"
+
+[camera]
+backend = "wayland" # or "uinput" if you already have permission to use it
+turn_degrees = 28
+look_degrees = 15
