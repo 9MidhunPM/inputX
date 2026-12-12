@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "properties": {
+    "kind": {"type":"string","enum":["locate","face","approach","follow","act","stop","clarify","unsupported"]},
+    "target": {"type":"string"},
+    "evidence": {"type":"string"},
+    "confidence": {"type":"number"},
+    "box": {
+      "type":"object",
+      "properties":{"left":{"type":"number"},"top":{"type":"number"},"right":{"type":"number"},"bottom":{"type":"number"}},
+      "required":["left","top","right","bottom"],"additionalProperties":false
+    },
+    "anchor": {
+      "type":"object",
+      "properties":{"u":{"type":"number"},"v":{"type":"number"}},
+      "required":["u","v"],"additionalProperties":false
+    },
+    "action_id":{"type":"string"},
+    "after":{"type":"string","enum":["none","look_up","interact","enter"]}
+  },
+  "required":["kind","target","evidence","confidence","box","anchor","action_id","after"],
+  "additionalProperties":false
+}

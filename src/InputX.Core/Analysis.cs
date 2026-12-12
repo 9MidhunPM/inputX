@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace InputX.Core;
 
-public enum Analysis { Discover, Arrange, Explain, Suggest }
+public enum Analysis { Discover, Arrange, Explain, Suggest, Navigate, Decide }
 public enum Problem { None, Access, Consent, Limit, Busy, Cancelled, Timeout, Invalid, Offline }
 public sealed record RowDraft(string Label,string BindingText,string Evidence,string Status)
 {
@@ -16,8 +16,14 @@ public sealed record Discovery(ImmutableArray<RowDraft> Rows,string PageNote);
 public sealed record ProposedTile(string ActionId,string Slot);
 public sealed record ProposedBoard(ImmutableArray<ProposedTile> Tiles);
 public sealed record Advice(string Kind,string ActionId,string Message,string Evidence);
-public sealed record Answer(Problem Problem=Problem.None,Discovery? Discovery=null,ProposedBoard? Board=null,Advice? Advice=null);
+public sealed record Answer(Problem Problem=Problem.None,Discovery? Discovery=null,ProposedBoard? Board=null,
+    Advice? Advice=null,VisualPlan? Plan=null,VisualDecision? Decision=null);
 public sealed record Mark(double U,double V);
+public sealed record NormalBox(double Left,double Top,double Right,double Bottom);
+public sealed record VisualPlan(string Kind,string Target,string Evidence,double Confidence,NormalBox Box,
+    Mark Anchor,string ActionId,string After);
+public sealed record VisualDecision(double Visible,string Side,double SideConfidence,double Near,double Blocked,
+    string Next,double NextConfidence);
 
 /// Only these exact fields can be reviewed for a single request. The local catalogue is projected, never serialized.
 public sealed class Payload
@@ -44,8 +50,11 @@ public sealed class Payload
             SafeJson.Require(!png.IsEmpty && point==null && actions.Length==0,"Approve a controls crop.");
         if (task==Analysis.Arrange)
             SafeJson.Require(png.IsEmpty && actions.Length>0,"Review controls before arranging.");
-        if (task is Analysis.Suggest or Analysis.Arrange) fields["actions"]=actions;
-        if (task is Analysis.Suggest or Analysis.Explain)
+        if (task is Analysis.Navigate or Analysis.Decide)
+            SafeJson.Require(!png.IsEmpty && SafeJson.Text(request,300) && (task==Analysis.Navigate ?
+                point==null : point!=null && actions.Length==0),"Check the command and its picture.");
+        if (task is Analysis.Suggest or Analysis.Arrange or Analysis.Navigate) fields["actions"]=actions;
+        if (task is Analysis.Suggest or Analysis.Explain or Analysis.Navigate or Analysis.Decide)
         {
             if (request.Length>0) fields["request"]=request;
             if (goal.Length>0) fields["goal"]=goal;

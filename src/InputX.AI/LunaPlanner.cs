@@ -26,10 +26,11 @@ public sealed class LunaPlanner(HttpClient client,IClock clock,Func<string?> cre
 
     private static object Body(Payload p)
     {
-        var schemaName=p.Task switch { Analysis.Discover=>"discovery",Analysis.Arrange=>"board",_=>"suggestion" };
-        using var schema=JsonDocument.Parse(Resource(schemaName+".schema.json"));
         var parts=new List<object> { new { type="input_text",text=p.Text } };
         if (!p.Png.IsEmpty) parts.Add(new { type="input_image",image_url="data:image/png;base64,"+Convert.ToBase64String(p.Png.AsSpan()) });
+        if (p.Task==Analysis.Decide) return Decisions.Body([..parts]);
+        var schemaName=p.Task switch { Analysis.Discover=>"discovery",Analysis.Arrange=>"board",Analysis.Navigate=>"navigation",_=>"suggestion" };
+        using var schema=JsonDocument.Parse(Resource(schemaName+".schema.json"));
         return new
         {
             model="gpt-6-luna",store=false,
@@ -52,8 +53,10 @@ public sealed class LunaPlanner(HttpClient client,IClock clock,Func<string?> cre
             while (calls.TryPeek(out var first) && now-first>=60000) calls.Dequeue();
             if (calls.Count>=10 || total>=40) return new(Problem.Limit);
             using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);
-            deadline.CancelAfter(TimeSpan.FromSeconds(reviewed.Task==Analysis.Discover ? 25 : 12));
-            using var message=new HttpRequestMessage(HttpMethod.Post,"https://api.openai.com/v1/responses");
+            deadline.CancelAfter(TimeSpan.FromSeconds(reviewed.Task switch
+            { Analysis.Discover=>25, Analysis.Navigate=>16, Analysis.Decide=>6, _=>12 }));
+            using var message=new HttpRequestMessage(HttpMethod.Post,reviewed.Task==Analysis.Decide ?
+                "https://api.openai.com/v1/decisions" : "https://api.openai.com/v1/responses");
             message.Headers.Authorization=new AuthenticationHeaderValue("Bearer",key);
             message.Content=JsonContent.Create(Body(reviewed));
             deadline.Token.ThrowIfCancellationRequested();
@@ -91,6 +94,10 @@ public sealed class LunaPlanner(HttpClient client,IClock clock,Func<string?> cre
     {
         using var doc=JsonDocument.Parse(data,new JsonDocumentOptions { AllowDuplicateProperties=false,MaxDepth=18 });
         var root=doc.RootElement;
+        if (root.TryGetProperty("usage",out var usage) && usage.ValueKind==JsonValueKind.Object &&
+            usage.TryGetProperty("total_tokens",out var count) && count.TryGetInt32(out var used) && used>=0)
+            Interlocked.Add(ref tokens,used);
+        if (p.Task==Analysis.Decide) return new(Decision:Decisions.Parse(root));
         if (root.GetProperty("status").GetString()!="completed" ||
             root.TryGetProperty("error",out var error) && error.ValueKind!=JsonValueKind.Null) return new(Problem.Invalid);
         string? text=null;
@@ -106,11 +113,9 @@ public sealed class LunaPlanner(HttpClient client,IClock clock,Func<string?> cre
             if (string.IsNullOrWhiteSpace(text)) return new(Problem.Invalid);
         }
         if (text==null) return new(Problem.Invalid);
-        if (root.TryGetProperty("usage",out var usage) && usage.ValueKind==JsonValueKind.Object &&
-            usage.TryGetProperty("total_tokens",out var count) && count.TryGetInt32(out var used) && used>=0)
-            Interlocked.Add(ref tokens,used);
         return p.Task switch
         {
+            Analysis.Navigate=>new(Plan:Drafts.Navigate(text,p.Ids)),
             Analysis.Discover=>new(Discovery:Drafts.Discover(text)),
             Analysis.Arrange=>new(Board:Drafts.Arrange(text,p.Ids)),
             _=>new(Advice:Drafts.Suggest(text,p.Ids,p.Task==Analysis.Explain))
