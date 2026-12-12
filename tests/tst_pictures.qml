@@ -40,6 +40,22 @@ Item {
             compare(spy.count,1)
             compare(spy.signalArguments[0][0],0)
         }
+        function test_voice_available_only_in_speech_sessions() {
+            const button = findChild(board, "startVoice")
+            verify(!button.visible)
+            for (const width of [878, 375]) {
+                board.width = width
+                board.reset({actions: {title: "Actions", cards:[jump, move], voiceIndex: 12},
+                             move: {title:"Move", cards:[jump]}})
+                wait(35)
+                spy.clear()
+                tap(button)
+                compare(spy.count, 1)
+                compare(spy.signalArguments[0][0], 12)
+                board.go("move")
+                verify(!button.visible)
+            }
+        }
         function test_touch_navigation() {
             tap(findChild(board, "choice1"))
             compare(board.page,"move")

@@ -544,6 +544,12 @@ def run(args):
                         overlay.place(st)
                         if not text and choice is None:
                             overlay.show("idle")
+                if choice and choice.voice:
+                    # The board has closed and resume() has verified the game.
+                    # Start listening through the same guard as the shortcut.
+                    session.check("finish", phase="armed")
+                    guard.rpc(session.state.epoch, "voice-on")
+                    continue
                 if text or choice:
                     act(session, text, image, args, goal=choice.goal if choice else None)
                 session.check("finish", phase="armed")

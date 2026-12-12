@@ -151,10 +151,19 @@ Rectangle {
                 LabelText {
                     id: heading
                     width: parent.width - (backButton.visible ? 115 : 0)
+                           - (voiceButton.visible ? voiceButton.width + 15 : 0)
                     anchors.verticalCenter: parent.verticalCenter
                     font.pixelSize: board.narrow ? 22 : 27; font.weight: Font.Bold
-                    text: board.page === "actions" && board.pages.goals ? "What would you like to do?"
+                    text: board.page === "actions" && board.pages.goals && !board.narrow ? "What would you like to do?"
                         : board.page === "goals" ? "Choose a goal" : board.dataPage.title ?? ""
+                }
+                VoiceButton {
+                    id: voiceButton
+                    objectName: "startVoice"
+                    visible: board.page === "actions" && Number.isInteger(board.dataPage.voiceIndex)
+                    height: 51
+                    narrow: board.narrow
+                    onClicked: board.picked(board.dataPage.voiceIndex)
                 }
             }
             Rectangle {

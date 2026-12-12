@@ -175,6 +175,7 @@ class Guard:
 
     def rpc(self, epoch=-1, op="poll", key="", ms=0):
         if op not in {"poll", "arm", "open", "stop", "cancel", "bar", "owner", "submit", "finish", "pictures", "picturebar",
+                      "voice-on", "voice-off",
                       "resume", "down", "hold", "renew", "up", "use", "listen", "heard", "local", "again", "leap", "next"}:
             raise ValueError("Invalid guard operation")
         if key and key != "Escape" and not KEY.fullmatch(key):
@@ -188,7 +189,7 @@ class Guard:
         elif op == "again":
             if state.epoch != epoch+1 or state.phase != "voice" or state.reason != "listening":
                 raise Cancelled(state.reason)
-        elif epoch >= 0 and state.epoch != epoch and op not in {"cancel", "stop", "open", "pictures"}:
+        elif epoch >= 0 and state.epoch != epoch and op not in {"cancel", "stop", "open", "pictures", "voice-on", "voice-off"}:
             raise Cancelled(state.reason)
         return state
 

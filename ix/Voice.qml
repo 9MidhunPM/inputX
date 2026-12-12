@@ -9,6 +9,8 @@ ShellRoot {
     property var dock: ({})
     property string token: ""
     readonly property bool playing: !!dock.monitor && panel.notice.mode !== "off" && channel.connected
+    // Leave the centre of a tiled game window clear for Minecraft's hotbar.
+    readonly property bool smallDock: (dock.width ?? 900) < (dock.voice ? 1320 : 450)
     function send(event, index = -1) {
         channel.write(JSON.stringify({event, index, token: event === "pick" ? token : dock.token}) + "\n")
         channel.flush()
@@ -57,19 +59,28 @@ ShellRoot {
         implicitWidth: buttons.implicitWidth
         Row {
             id: buttons
-            spacing: 9
+            spacing: root.smallDock ? 5 : 9
             PictureButton {
                 enabled: panel.notice.mode !== "busy"
                 opacity: enabled ? 1 : .45
                 text: panel.armed ? "Actions" : "Arm InputX"
-                width: 164; height: 66
-                iconId: "grid"; iconSize: 38
+                width: root.smallDock ? 96 : 164; height: 66
+                iconId: root.smallDock ? "" : "grid"; iconSize: 38
                 fill: "#122839"
                 onClicked: root.send(panel.armed ? "open" : "arm")
             }
+            VoiceButton {
+                visible: root.dock.voice === true
+                narrow: (root.dock.width ?? 900) < 360
+                mic: panel.mic
+                enabled: panel.armed && !panel.working &&
+                         (mic ? root.dock.phase === "voice" : root.dock.phase === "armed")
+                opacity: enabled ? 1 : .65
+                onClicked: root.send(mic ? "voice-off" : "voice-on")
+            }
             PictureButton {
                 visible: panel.armed
-                text: "■ Stop"; height: 66; width: 99
+                text: root.smallDock ? "Stop" : "■ Stop"; height: 66; width: root.smallDock ? 70 : 99
                 fill: "#ff918c"; ink: "#361822"
                 onClicked: root.send("stop")
             }

@@ -186,6 +186,46 @@ class PictureEvents(unittest.TestCase):
             self.menu.sync(self.state)
             self.assertIsNone(self.menu.dock)
 
+    @patch("ix.pictures.game_geometry", return_value=("eDP-1", 0, 0, 1125, 674))
+    def test_voice_requires_explicit_armed_focused_and_current_tap(self, _):
+        self.guard.voice = True
+        self.menu.sync(self.state)
+        dock = self.overlay._send.call_args.args[0]
+        self.assertIs(dock["voice"], True)
+        start = dict(event="voice-on", token=dock["token"])
+        self.menu._receive(dict(start, token="stale"))
+        self.guard.rpc.assert_not_called()
+        for phase in ("idle", "arming", "running", "voice", "bar"):
+            self.state.phase = phase
+            self.menu._receive(start)
+        self.state.phase, self.state.focused = "armed", False
+        self.menu._receive(start)
+        self.assertNotIn(call(3, "voice-on"), self.guard.rpc.call_args_list)
+        self.state.focused = True
+        self.menu._receive(start)
+        self.guard.rpc.assert_called_with(3, "voice-on")
+        self.state.phase, self.state.epoch = "voice", 4
+        self.menu.sync(self.state)
+        mute = dict(event="voice-off", token=self.overlay._send.call_args.args[0]["token"])
+        self.menu._receive(mute)
+        self.guard.rpc.assert_called_with(4, "voice-off")
+        self.guard.rpc.reset_mock()
+        self.menu._receive(start)
+        self.guard.rpc.assert_not_called()
+
+    def test_menu_voice_choice_is_local_and_opt_in(self):
+        self.state.phase = "running"
+        for enabled in (False, True):
+            self.guard.voice = enabled
+            def pick(event):
+                if event["mode"] == "pictures":
+                    page = event["pages"]["actions"]
+                    self.assertEqual("voiceIndex" in page, enabled)
+                    self.menu._receive(dict(event="pick", token=event["token"],
+                                            index=page.get("voiceIndex", -1)))
+            self.overlay._send.side_effect = pick
+            self.assertEqual(self.menu.choose(self.session), Choice(voice=True) if enabled else None)
+
     def test_fragmented_frames_reject_bad_indices_text_and_old_tokens(self):
         self.menu.token = "current"
         self.peer.sendall(b'bad json\n[]\n{"event":"pick","token":"old","index":6}\n')

@@ -222,6 +222,9 @@ function s.rpc(epoch, op, arg, ms)
         elseif op == "arm" and s.phase == "arming" then s.phase = "armed"
         elseif op == "open" and s.phase == "armed" then open()
         elseif op == "pictures" and pictures_enabled then open(true)
+        -- Explicit directions keep a delayed Mute tap from starting a new mic session.
+        elseif op == "voice-on" and voice_enabled and s.phase == "armed" and valid() then voice()
+        elseif op == "voice-off" and voice_enabled and s.phase == "voice" and valid() then voice()
         elseif op == "picturebar" and s.phase == "requested" and s.reason == "pictures" and ms > 0 then
             s.phase, s.bar = "bar", ms
         elseif op == "bar" and s.phase == "requested" and s.reason ~= "pictures" then s.phase = "bar"

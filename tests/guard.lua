@@ -195,6 +195,13 @@ s.remove()
 local picture_source = source:gsub("false %-%- INPUTX_PICTURES", "true -- INPUTX_PICTURES", 1)
 assert(assert(load(picture_source))()=="installed")
 s=__inputx
+-- Picture-only launches cannot open a microphone.
+w,exclusive=game,nil
+binds["SUPER + SHIFT + bracketleft"]()
+s.rpc(s.epoch,"arm")
+s.rpc(s.epoch,"voice-on")
+assert(s.phase=="armed")
+s.rpc(s.epoch,"stop")
 local function pictures()
     w,exclusive=game,nil
     binds["SUPER + SHIFT + bracketleft"]()
@@ -224,5 +231,27 @@ local abandoned=s.epoch
 binds["CTRL + SHIFT + F10"]()
 s.rpc(abandoned,"submit")
 assert(s.phase=="idle" and not s.key)
+s.remove()
+local hands = enabled:gsub("false %-%- INPUTX_HANDS_FREE", "true -- INPUTX_HANDS_FREE")
+assert(assert(load(hands))()=="installed")
+s=__inputx
+w,exclusive=game,nil
+binds["SUPER + SHIFT + bracketleft"]()
+s.rpc(s.epoch,"arm")
+local armed = s.epoch
+s.rpc(armed,"voice-on")
+assert(s.phase=="voice" and s.epoch==armed+1)
+s.rpc(s.epoch,"voice-on")
+assert(s.phase=="voice" and s.epoch==armed+1)
+exclusive={mapped=true,keyboard_interactivity=0,namespace="inputx-voice",pid=77}
+s.rpc(s.epoch,"listen","",77)
+s.rpc(s.epoch,"voice-off")
+assert(s.phase=="armed" and not s.overlay)
+s.rpc(s.epoch,"voice-off")
+s.rpc(armed,"voice-on")
+assert(s.phase=="armed")
+binds["CTRL + SHIFT + F10"]()
+s.rpc(s.epoch,"voice-on")
+assert(s.phase=="idle")
 s.remove()
 print("Guard simulation passed")

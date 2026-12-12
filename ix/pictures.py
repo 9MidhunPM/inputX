@@ -17,6 +17,7 @@ class Choice:
     pin: tuple | None = None
     signature: tuple | None = None
     goal: tuple | None = None
+    voice: bool = False
 
 
 def catalog(view, trees=None, animals=None, *, close="", goals=None):
@@ -200,15 +201,22 @@ class Pictures:
         elif event == "pick" and self.token and packet.get("token") == self.token:
             if type(packet.get("index")) is int:
                 self.responses.put_nowait(packet["index"])
-        elif event in ("arm", "open") and self.dock and packet.get("token") == self.dock[0]:
-            _, epoch, window = self.dock
+        elif event in ("arm", "open", "voice-on", "voice-off"):
+            dock = self.dock
+            if not dock or packet.get("token") != dock[0]:
+                return
+            _, epoch, window = dock
             state = self.guard.rpc()
-            if state.foreground != window or state.epoch != epoch:
+            if self.dock != dock or state.foreground != window or state.epoch != epoch:
                 return
             if state.phase == "idle" and event == "arm":
                 self.guard.select(window)
             elif state.phase in ("armed", "voice") and event == "open":
                 self.guard.rpc(epoch, "pictures")
+            elif self.guard.voice is True and state.focused and (
+                    (event == "voice-on" and state.phase == "armed")
+                    or (event == "voice-off" and state.phase == "voice")):
+                self.guard.rpc(epoch, event)
 
     def sync(self, state):
         if self.closed.is_set():
@@ -227,7 +235,7 @@ class Pictures:
         self.dock = (secrets.token_hex(8), state.epoch, state.foreground)
         monitor, x, y, w, h = geometry
         self.overlay._send(dict(mode="dock", token=self.dock[0], monitor=monitor, left=x, top=y,
-                                width=w, height=h, phase=state.phase))
+                                width=w, height=h, phase=state.phase, voice=self.guard.voice is True))
 
     def choose(self, session):
         from . import goals
@@ -247,6 +255,9 @@ class Pictures:
             if bridge.supports_livestock:
                 animals = observe("livestock")
         pages, choices = catalog(view, trees, animals, close=close, goals=goals)
+        if self.guard.voice is True:
+            pages["actions"]["voiceIndex"] = len(choices)
+            choices.append(Choice(voice=True))
         session.check("picturebar", ms=self.overlay.proc.pid, phase="bar")
         while not self.responses.empty():
             self.responses.get_nowait()
