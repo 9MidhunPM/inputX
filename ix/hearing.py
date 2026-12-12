@@ -4,7 +4,7 @@ import re
 
 from .commands import DIRECTIONS, FOLLOW_UPS, LIVESTOCK, NUMBER_WORDS, everyday, parse, request_text
 from .intent_match import task
-from .speech import _UNSAFE_RETRY, _veto
+from .speech import _UNSAFE_RETRY, _needs_break_confirmation, _veto
 
 
 @dataclass(frozen=True)
@@ -163,6 +163,11 @@ def choose(heard, local, spoken, *, direct=False, confidence=0., mining_match=Fa
     a, b = set(heard.split()), set(spoken.split())
     if (a | b) & _QUOTES or _conflict(heard, spoken):
         return _CONFLICT
+    # A missing table name must never turn into permission to break any block.
+    if _needs_break_confirmation(heard) or _needs_break_confirmation(spoken):
+        if local and _same_plan(heard, local) and _same_plan(local, spoken):
+            return Heard(local)
+        return _CONFIRM
     if not direct and _bare(spoken) and not local:
         return _UNCLEAR
     reference = request_text(spoken)

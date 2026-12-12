@@ -184,6 +184,8 @@ PHRASES = [
     "open my inventory", "open the inventory", "close the inventory", "stop breaking", "stop crafting",
     "equip the sapling", "equip a sapling", "break that block", "break the block", "place a block",
     "break this block", "mine that block", "mine the block", "mine this block", "dig that block",
+    "break this", "break that", "break this crafting table", "break that crafting table",
+    "mine the crafting table", "remove my crafting table", "break the workbench", "remove that workbench",
     "mine", "mine this", "mine that", "mine dirt", "mine the dirt", "mine the dirt block",
     "mine the dirt blocks", "mine dirt blocks", "dig the dirt", "dig dirt", "dig a staircase down",
     "dig the dirt blocks", "break the dirt block", "break the dirt blocks",
@@ -253,6 +255,7 @@ REJECT = ["do not", "do not jump", "do not walk forward", "don't", "don't walk",
           "don't walk until you reach that house", "do not turn left", "do not turn right",
           "one hundred", "three hundred and sixty", "negative", "minus",
           "don't break that block", "do not place a block", "don't craft", "don't make",
+          "don't break this crafting table", "do not remove the workbench", "break it",
           "don't mine that tree", "do not mine that block", "do not mine the closest tree",
           "can you not mine that tree", "could you not mine the nearest tree", "can you not mine that block",
           "can you not break that tree", "could you not break that block", "can you not chop that tree down",
@@ -392,6 +395,17 @@ def _veto(phrase):
                or w.endswith("n't") for w in phrase.lower().split())
 
 
+def _needs_break_confirmation(text):
+    # Require the independent transcript even inside a multi-step request.
+    for clause in re.split(r"\b(?:then|and)\b", text):
+        if request_text(clause.strip()) in {"break this", "break that"}:
+            return True
+        words = set(clause.split())
+        if words & {"break", "mine", "remove"} and words & {"crafting", "table", "workbench"}:
+            return True
+    return False
+
+
 _RESOURCE_WORDS = {"diamond", "diamonds", "digging", "mining", "tunnel", "tunneling", "tunnelling",
                    "excavate", "excavating"}
 _UNSAFE_RETRY = _RESOURCE_WORDS | {
@@ -470,7 +484,8 @@ def accepted(result):
     action = command.action
     if action == "display" and command.target in {"focus_off", "focus_on"}:
         return ""
-    if phrase not in PHRASES and phrase not in ANGLES:
+    if (phrase not in PHRASES and phrase not in ANGLES
+            and not (action == "break" and command.target == "crafting_table")):
         # Vosk can form more valid direction/duration combinations than the
         # example phrases used to train the decoder. Require a full parse.
         if action not in {"forward", "back", "strafe_left", "strafe_right", "status", "select", "display", "orient",
@@ -490,6 +505,8 @@ def accepted(result):
     # These articles and short prepositions don't determine the action or
     # target. Keep both the verb and noun mandatory and high confidence.
     optional = {"a", "the", "that", "to", "at"}
+    if phrase == "break that":
+        optional.remove("that")
     if action in {"diamonds", "quarry", "mine"}:
         # Polite prefixes compete with each other. The resource, quantity,
         # direction and action still need the full .90 confidence below.
@@ -583,6 +600,8 @@ class Decoder:
             self.veto = _veto(decoded) or bool(_UNSAFE_RETRY.intersection(decoded.split()))
             self.compound = bool({"and", "then"}.intersection(decoded.split()))
             exact = accepted(result)
+            if exact and not self.enhanced and _needs_break_confirmation(exact):
+                exact = ""
             self.mining_match = False
             if not exact and self.heard in _SHORT and getattr(self, "_clip", None):
                 # Never supply a new verb or change a direction. The complete
