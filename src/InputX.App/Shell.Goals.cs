@@ -41,6 +41,12 @@ internal sealed partial class Shell
             Btn("Less help",()=>{ notes.Less(); UpdateHint(); },"undo"),Btn("Hide hints",()=>{notes.Hide();UpdateHint();},"close"));
         var review = Row(Btn("Continue",()=>{notes.Continue(); ShowPage(ControlsTitle);},"go",Tone.Primary),
             Btn("Correct",GoalEditor,"edit"),Btn("Forget",ForgetCard,"close"));
+        if (planner!=null && planner.Available)
+        {
+            help.Children.Add(Btn("Ask Luna",()=>CloudReview(new(Analysis.Explain,[],"One clue without the answer.",notes.Goal,[]),
+                answer=>Explain(answer.Advice!),()=>{ CancelMedia(); Goals(); }),"help"));
+            if (selected!=null) help.Children.Add(Btn("Hint from a picture",()=>StartCapture(Analysis.Explain),"picture"));
+        }
         var step = Row();
         if (notes.Next.Length != 0)
             step.Children.Add(Btn("I finished this step",()=>TryLocal(()=>{ notes.Verify(true); KeepNotes(); Goals(); }),"check",Tone.Soft));

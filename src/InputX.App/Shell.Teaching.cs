@@ -29,8 +29,15 @@ internal sealed partial class Shell
     private void ControlsPage()
     {
         back = null;
-        Page(Map.Name, "Choose a picture and teach the key you checked. Rehearse each button here before approval.",
-            Row(Btn("Teach a button", () => EditTile(), "add", Tone.Primary), Btn("Profiles", ProfilesPage,"controls")));
+        CancelMedia();
+        Page(Map.Name, selected==null ? "Choose a window to read controls or teach a button here." :
+            "Show the control settings in your window, then read the labels.");
+        var options = Row();
+        if (selected != null) options.Children.Add(Btn("Read controls",()=>StartCapture(Analysis.Discover),"inspect",Tone.Primary));
+        else if (!practiceOnly) options.Children.Add(Btn("Choose a window",()=>ShowPage(WindowsTitle),"window",Tone.Primary));
+        options.Children.Add(Btn("Teach a button",()=>EditTile(),"add"));
+        options.Children.Add(Btn("Profiles",ProfilesPage,"controls"));
+        body.Children.Add(options);
         if (selected != null)
         {
             body.Children.Add(Text("Selected  ·  "+selected.Caption,16,Muted));
@@ -38,6 +45,8 @@ internal sealed partial class Shell
         }
         if (Map.Actions.Length > 0)
         {
+            if (teaching.Reviewed) body.Children.Add(Row(Btn("Arrange for me",Arrange,"controls",Tone.Soft),
+                Btn("Edit panel",()=>PreviewBoard(Board.Build(Map,null,prefs.Order)),"edit")));
             var tiles = Columns(2);
             foreach (var a in Map.Actions)
             {

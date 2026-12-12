@@ -8,7 +8,7 @@ namespace InputX.App;
 
 internal sealed partial class Shell
 {
-    private readonly Targets targets = new();
+    private readonly Targets targets;
     private readonly HashSet<string> worked = [];
     private WindowChoice? selected;
     private Rail? rail;
@@ -32,9 +32,8 @@ internal sealed partial class Shell
             selected = item;
             worked.Clear();
             teaching = new(Map);
-            Tell("Window selected. Rehearse and approve each control.");
+            Tell("Window selected  ·  Disarmed");
             ShowPage(ControlsTitle);
-            if (Map.Actions.IsEmpty) EditTile();
         }
         box.Children.Add(Row(Btn("Choose window",Choose,"check",Tone.Primary), Btn("Refresh", ChooseWindow,"refresh")));
         Page("Choose a window", "Input and capture stay off. Exclude chat, purchases, protected sessions and online play. Use windowed mode.",Card(box));

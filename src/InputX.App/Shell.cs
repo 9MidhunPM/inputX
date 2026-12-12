@@ -5,6 +5,8 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using InputX.Core;
+using InputX.AI;
+using InputX.Windows;
 using static InputX.App.Ui;
 
 namespace InputX.App;
@@ -23,11 +25,15 @@ internal sealed partial class Shell : Window
     private long gesture;
     private Action? back;
 
-    public Shell(bool practiceOnly, RecordingSink recorder, IClock clock)
+    public Shell(bool practiceOnly, RecordingSink recorder, IClock clock, Targets targets, IFrameSource frames, LunaPlanner? planner)
     {
         this.practiceOnly = practiceOnly;
         this.recorder = recorder;
         this.clock = clock;
+        this.targets = targets;
+        this.frames = frames;
+        this.planner = planner;
+        Closing += (_,_) => CancelMedia();
         Title = practiceOnly ? "InputX  •  Local practice" : "InputX";
         FontFamily = new("Segoe UI Variable Text, Segoe UI");
         Width = Math.Min(1060, SystemParameters.WorkArea.Width);
@@ -88,6 +94,7 @@ internal sealed partial class Shell : Window
 
     private void ShowPage(string page)
     {
+        CancelMedia();
         current = page;
         back = null;
         menu.Children.Clear();
@@ -117,6 +124,7 @@ internal sealed partial class Shell : Window
 
     private void Stop(string reason)
     {
+        if (media != null || picture != null) ShowPage("Practice");
         rail?.Close();
         Tell(reason);
     }
