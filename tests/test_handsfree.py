@@ -187,6 +187,8 @@ class Gate(unittest.TestCase):
 @unittest.skipUnless(VAD and installed() and SYNTH.exists(), "Optional audio fixtures unavailable")
 class Turns(unittest.TestCase):
     def setUp(self):
+        # Synthetic voices must never read or depend on the player's real profile.
+        self.enterContext(patch("ix.speaker.load", return_value=None))
         self.decoder = Decoder()
         self.addCleanup(self.decoder.close)
         self.session = Mock(poll_stop=None, inventory_open=False)

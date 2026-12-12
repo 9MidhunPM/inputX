@@ -18,7 +18,7 @@ def response(*steps, state="ready", score=.98, message=""):
 class Fallback(unittest.TestCase):
     def setUp(self):
         self.image = object()
-        self.session = Mock(natural_request=False, verify_destination=False, table_open=False,
+        self.session = Mock(natural_request=False, verify_destination=False, table_open=False, deadline=90.,
                             inventory_open=False, result="", profile=app.Profile.read())
         self.session.bridge.supports_routes = True
         self.session.bridge.supports_livestock = True
@@ -39,7 +39,7 @@ class Fallback(unittest.TestCase):
             ("could you bring me right up beside that fluffy sheep over there", "walk to that sheep"),
             ("get me some timber from whichever tree is closest to me", "mine the nearest tree"),
             ("would you bust the block in front of me", "break that block"),
-            ("head straight ahead for three seconds please", "walk forward for 3 seconds"),
+            ("keep walking straight for three seconds please", "walk forward for 3 seconds"),
             ("is there a sheep near me", "find that sheep"),
             ("can you tell me if there's a sheep nearby", "find the nearest sheep"),
             ("point the camera at the woolly one", "look at that sheep"),
@@ -123,14 +123,47 @@ class Fallback(unittest.TestCase):
             ("mine that tree then mine it again", ["mine that tree", "mine the nearest tree"]),
             ("look that way", ["look up", "jump"]),
             ("use the second slot", ["select slot 3"]),
+            ("could you pan the camera left", ["turn right"]),
+            ("step sideways to my left", ["turn left"]),
+            ("turn the camera to my right", ["strafe right"]),
+            ("move backward for three seconds", ["walk forward for 3 seconds"]),
+            ("show me that house", ["find that chest"]),
+            ("look towards the nearest cow", ["walk to the nearest cow"]),
+            ("please walk nearer to that sheep", ["look at that sheep"]),
+            ("please go next to the door", ["walk to the door and open it"]),
+            ("mine the dirt blocks", ["break that block"]),
+            ("turn left then hop", ["jump", "turn left"]),
+            ("check my health", ["craft sticks"]),
         ):
             with self.subTest(text=phrase), self.assertRaises(ValueError):
                 language._validate(phrase, actions)
 
     def test_known_commands_stay_local(self):
-        for phrase in ("jump", "move forward for 3 seconds", "mine the cloest tree",
+        for phrase in ("jump", "move forward for 3 seconds", "head straight ahead for three seconds please", "mine the cloest tree",
                        "mine that tree", "break the block", "find a sheep", "walk to the closest sheep"):
             with self.subTest(text=phrase):
                 self.assertEqual(self.run_command(phrase), [parse(phrase)])
                 self.ask.assert_not_called()
         self.assertEqual(parse("mine the cloest tree").selector, "nearest")
+
+    def test_everyday_player_requests_do_not_need_a_network(self):
+        for phrase, expected in (
+            ("Hey Luna, can you please turn to my left?", "turn left"),
+            ("would you mind looking down", "look down"),
+            ("pan my camera right", "turn right"),
+            ("turn right a little", "turn right 10 degrees"),
+            ("take one step back", "move back for 0.35 seconds"),
+            ("go straight for two seconds", "walk forward for 2 seconds"),
+            ("switch to the third hotbar slot", "select slot 3"),
+            ("get me next to the nearest pig", "walk to the nearest pig"),
+            ("find me a chicken", "find that chicken"),
+            ("what's in my hand?", "what am i holding"),
+            ("please tell me what is nearby", "what is nearby"),
+            ("check my health", "check my status"),
+            ("mine", "mine that block"),
+            ("dig down", "mine a staircase down"),
+            ("mine the dirt blocks for me", "mine the dirt blocks"),
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(self.run_command(phrase), [parse(expected)])
+                self.ask.assert_not_called()

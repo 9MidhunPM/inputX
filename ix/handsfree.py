@@ -169,13 +169,19 @@ class Listener:
             self.overlay.place(self.session.state)
             self.overlay.show("busy", "Preparing hands-free voice", "Super + Shift + ] to mute", stage="Voice")
             from .endpoint import detector
+            from .speaker import load
+            self.decoder.prepare()
+            self.player = None if self.overlay.focus_paused is True else load()
+            self.overlay.focus_voice = self.player is not None
+            stack.callback(setattr, self.overlay, "filtering", False)
             self.gate = stack.enter_context(closing(detector()))
             self.session.wait(.10, phase="voice")
             self.session.check("listen", ms=self.overlay.proc.pid, phase="voice")
             stack.callback(self.decoder.reset)
             stack.callback(setattr, self.overlay, "mic", False)
             self.overlay.mic = True
-            self.overlay.show("ready", "Listening on this device", "Super + Shift + ] to mute", stage="Hands-free")
+            self.overlay.show("ready", "Listening for your voice" if self.player else "Listening on this device",
+                              "Super + Shift + ] to mute", stage="Hands-free")
             self._check()
             self.fd = stack.enter_context(voice.microphone(continuous=True))
             self.last_audio = time.monotonic()
@@ -219,7 +225,7 @@ class Listener:
     def _stop(self, kind, audio):
         if kind == "start":
             self.stop_only = True
-            self.decoder.start()
+            self.decoder.start(stop_only=True)
         if kind == "long":
             self.stop_only = False
             self.decoder.reset()
@@ -323,6 +329,8 @@ class Listener:
                                           "Pause, then try one command under seven seconds", stage=label)
                         return "", None
                     if kind == "start":
+                        self.overlay.filtering = bool(getattr(self.gate, "noisy", False) or
+                                                      getattr(self.gate, "filtering", False))
                         self.session.deadline = time.monotonic() + voice.MAX_SECONDS + 6
                         self._check()
                         self.decoder.start()
@@ -342,30 +350,36 @@ class Listener:
                         text = self.decoder.finish()
                         if text == "stop":
                             return "stop", None
-                        hint = getattr(self.decoder, "hint", "")
-                        if not text and not inventory and not table and isinstance(hint, str) and hint:
-                            self.session.natural_request = self.session.verify_destination = True
-                            text = hint
-                        if not text and not inventory and not table:
-                            self.session.poll_stop = self.poll_stop
-                            try:
-                                text = voice.navigation_request(self.decoder, pcm, self._check, self.overlay)
-                                self.session.natural_request = bool(text)
-                            finally:
-                                self.session.poll_stop = None
+                        if self.player and not voice.matches_player(self.player, pcm, self._check):
+                            reason = {"quiet": "Your mic signal was too quiet",
+                                      "mixed": "I heard overlapping voices"}.get(
+                                          self.player.reason, "I couldn't match your voice")
+                            self.overlay.show("ready", reason, "Hold [ and ] to speak once, or use Standard mic",
+                                              stage="Voice focus")
+                            return "", None
+                        self.session.poll_stop = self.poll_stop
+                        try:
+                            result = voice.resolve_turn(self.decoder, pcm, text, self._check, self.overlay,
+                                                        direct=self.player is not None, menu=inventory or table)
+                            text = result.text
+                            self.session.natural_request = result.natural
+                            self.session.verify_destination = result.verify
+                        finally:
+                            self.session.poll_stop = None
                         self._check()
                         if inventory and text not in {"close inventory", "close my inventory", "close the inventory"}:
                             self.overlay.show("error", "Inventory is still open", detail, stage=label)
                             return "", None
                         if not text:
-                            self.overlay.show("error", "I didn’t catch a clear command",
+                            self.overlay.show("error", result.reason or "I didn’t catch a clear command",
                                               "Try “jump” or “walk to that tree”   ·   Still listening", stage=label)
                             return "", None
                         self.session.deadline = time.monotonic() + 90
                         return text, image
                     if time.monotonic() - last_update > .07:
                         partial = self.decoder.partial()
-                        title = partial if "[unk]" not in partial else ""
+                        # Don't show other people's speech before matching the speaker.
+                        title = partial if not self.player and "[unk]" not in partial else ""
                         self.overlay.show("listen", title or "Listening…", detail, voice._level(audio), stage=label)
                         last_update = time.monotonic()
         finally:

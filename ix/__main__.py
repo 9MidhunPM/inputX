@@ -6,7 +6,7 @@ import sys
 import time
 
 from .commands import Unrecognized, parse
-from .plans import split_plan
+from .plans import remember_target, resolve_follow_up, split_plan
 from .desktop import Guard, Session, Fault, Cancelled, notify, command_bar
 from .profile import Profile, ROOT
 from .screen import world, resume, capture
@@ -16,7 +16,7 @@ from .signals import Feed
 
 
 SURVIVAL = {"harvest", "pickup", "place_table", "open_table", "close_table", "tools",
-            "mine", "quarry", "surface", "animal", "livestock", "mark_home", "home"}
+            "mine", "diamonds", "ore_view", "quarry", "surface", "animal", "livestock", "mark_home", "home"}
 
 
 def _survival(session, cmd):
@@ -28,10 +28,19 @@ def _survival(session, cmd):
     if cmd.action in {"mark_home", "home"}:
         from .home import mark, go_home
         (mark if cmd.action == "mark_home" else go_home)(session, bridge)
+    elif cmd.action in {"diamonds", "ore_view"}:
+        from .resource_goals import run
+        run(session, cmd)
     elif cmd.action in {"mine", "quarry", "surface"}:
         from .mining import mine, surface
         if cmd.action == "surface":
             surface(session, bridge)
+        elif cmd.action == "mine" and cmd.target in {"continue", "resume"}:
+            if cmd.target == "resume":
+                from .mining import current_route
+                if not current_route(session, bridge.read("state")):
+                    raise Fault("I couldn't find an active staircase. Which way should I dig?")
+            mine(session, bridge, continuous=True)
         else:
             mine(session, bridge, int(cmd.target) if cmd.action == "quarry" else None)
     elif cmd.action in {"harvest", "pickup"}:
@@ -68,6 +77,26 @@ def execute(session, cmd, image, args):
     p = session.profile
     if cmd.species and not session.bridge:
         raise Fault("Tree species need the InputX companion")
+    if cmd.action == "display":
+        if cmd.target == "help":
+            session.report("Try “jump”, “back up”, “find a sheep”, “check my supplies” or “show details”.")
+        elif not session.overlay:
+            session.report("Use ./inputx --voice or ./play to show the game overlay.")
+        elif cmd.target in {"focus_off", "focus_on"}:
+            if session.overlay.mic:
+                raise ValueError("Change voice focus in Game details or with Super + F9")
+            if cmd.target == "focus_on":
+                from .speaker import load
+                if load() is None:
+                    raise ValueError("Run ./inputx --enroll-voice to set up voice focus")
+            session.overlay.focus_paused = cmd.target == "focus_off"
+            session.report("Standard mic   ·   Voice profile kept" if session.overlay.focus_paused
+                           else "Voice focus on   ·   Ready to listen")
+        else:
+            session.overlay.expanded = cmd.target == "expanded"
+            session.report("Details on   ·   Say “hide details” to collapse" if session.overlay.expanded
+                           else "Compact display   ·   Say “show details” to expand")
+        return
     if args.evidence:
         directory = ROOT / ".local" / "evidence"
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -116,6 +145,11 @@ def execute(session, cmd, image, args):
         dx = {"left": -1, "right": 1}.get(cmd.action, 0) * (cmd.degrees or p.turn)
         dy = {"up": -1, "down": 1}.get(cmd.action, 0) * (cmd.degrees or p.look)
         session.bridge.rotate(v["yaw"] + dx, max(-89.9, min(89.9, v["pitch"] + dy)))
+    elif cmd.action == "orient":
+        if not session.bridge:
+            raise Fault("Use the InputX companion for precise camera alignment")
+        view = session.bridge.read()
+        session.bridge.rotate(view["yaw"], {"up": -89.9, "level": 0., "down": 89.9}[cmd.target])
     elif cmd.action in {"left", "right", "up", "down"}:
         from .pointer import turn
         turn(session, cmd.action, cmd.degrees)
@@ -243,9 +277,23 @@ def act(session, text, image, args, *, goal=None):
     from . import goals
     translated = False
     try:
+        text = resolve_follow_up(session, text)
         request = goal or goals.match(text)
         if request and session.verify_destination is not True:
-            return _goal(session, request, image, args)
+            if not goal and request in {("", "status"), ("", "continue")}:
+                from .resource_goals import current
+                pending = current(session)
+                if pending:
+                    if request[1] == "status":
+                        session.report(pending["text"])
+                        if session.overlay:
+                            session.overlay.show("done", pending["text"], "Say continue my task", stage="Goal")
+                        return
+                    text = f"get {pending['count']} diamonds"
+                    session.natural_request = False
+                    request = None
+            if request:
+                return _goal(session, request, image, args)
         try:
             parts = split_plan(text)
             commands = ([interpret(session, text, image, args.vision)] if len(parts) == 1
@@ -263,6 +311,8 @@ def act(session, text, image, args, *, goal=None):
             parts = translate(session, image, text)
             commands = [parse(part) for part in parts]
         if len(parts) > 1:
+            if any(c.action in {"ore_view", "diamonds"} for c in commands):
+                raise ValueError("Ask for the diamond goal separately so I can verify the pickup.")
             if (session.natural_request and not translated) or session.verify_destination:
                 raise ValueError("Repeat the steps as separate commands")
             if not session.bridge or not session.bridge.supports_routes:
@@ -280,6 +330,8 @@ def act(session, text, image, args, *, goal=None):
                 raise ValueError("Install the InputX 1.4.3 mod to approach farm animals")
             if any(c.action in {"mine", "quarry"} for c in commands):
                 session.deadline += 60
+            if any(c.action == "surface" for c in commands):
+                session.deadline += 20*60
     except ValueError as error:
         if session.overlay:
             session.overlay.show("error", str(error), "Ready for another command",
@@ -317,8 +369,8 @@ def act(session, text, image, args, *, goal=None):
             session.result = ""
             if session.profile != Profile.read():
                 raise Fault("Controls changed. Arm again.")
-            session.progress(part.capitalize(), "Executing")
-            if session.bridge and not session.inventory_open and not session.table_open and cmd.action != "status":
+            session.progress(part.capitalize(), "Luna" if translated else "Executing")
+            if session.bridge and not session.inventory_open and not session.table_open and cmd.action not in {"status","display"}:
                 state = session.bridge.read()
                 if cmd.action == "craft" and (not i or commands[i-1].action != "craft"):
                     from .blocks import craft_plan
@@ -332,6 +384,8 @@ def act(session, text, image, args, *, goal=None):
             print("Command", cmd.action, flush=True)
             execute(session, cmd, image, args)
             session.check()
+            if i == count-1:
+                remember_target(session, cmd)
             print("Input completed", cmd.action, flush=True)
     finally:
         session.game_cues = False
@@ -594,8 +648,12 @@ def main():
     voice = parser.add_mutually_exclusive_group()
     voice.add_argument("--voice", action="store_true", help="Super+Shift+] toggles hands-free speech with a Wayland overlay")
     voice.add_argument("--pictures", action="store_true", help="touch and Super+F8 actions without loading speech")
+    voice.add_argument("--enroll-voice", action="store_true", help="learn your voice locally from four prompted phrases")
+    voice.add_argument("--forget-voice", action="store_true", help="delete the local player voice profile")
+    voice.add_argument("--voice-status", action="store_true", help="check player voice focus without opening the mic")
+    voice.add_argument("--test-voice", action="store_true", help="try voice commands locally without controlling Minecraft")
     parser.add_argument("--single", action="store_true", help="Limit voice to one utterance per shortcut")
-    parser.add_argument("--setup-voice", action="store_true", help="download and verify the local English speech engine and model")
+    voice.add_argument("--setup-voice", action="store_true", help="download and verify local speech and speaker models")
     parser.add_argument("--vision", action="store_true", help="allow sending selected game images, scene signals and unfamiliar command text to OpenAI")
     parser.add_argument("--debug", action="store_true", help="save the latest target preview locally")
     parser.add_argument("--arm", metavar="ID", help="explicitly arm the focused Minecraft window for one rofi command and exit")
@@ -604,16 +662,42 @@ def main():
     parser.add_argument("--probe", action="store_true", help="test local single-player window capture and pointer setup without moving")
     parser.epilog = "First run ./inputx --setup-voice for local speech."
     args = parser.parse_args()
+    if args.enroll_voice or args.forget_voice or args.voice_status or args.test_voice:
+        from . import speaker
+        try:
+            if args.forget_voice:
+                speaker.PROFILE.unlink(missing_ok=True)
+                print("Local voice profile removed. Restart listening to switch off voice focus.")
+            elif args.enroll_voice:
+                speaker.enroll()
+            elif args.test_voice:
+                from .voice_check import run as test_voice
+                test_voice()
+            else:
+                from .parakeet import prepare
+                print("Local speech • Parakeet + Vosk" if prepare() else
+                      "Local speech • ./inputx --setup-voice adds Parakeet")
+                print("Voice focus on" if speaker.load() else "Voice focus off • ./inputx --enroll-voice")
+            return 0
+        except (KeyboardInterrupt, EOFError):
+            print("\nVoice test ended." if args.test_voice else "\nEnrollment cancelled. Your profile is unchanged.")
+            return 1
+        except (Fault, OSError, ValueError, ImportError) as error:
+            print(f"Voice focus unavailable • {error}", file=sys.stderr)
+            return 1
     if args.setup_voice:
         from .speech import install, Decoder
-        from .dictation import install as install_dictation
+        from .parakeet import install as install_transcriber
+        from .speaker import install as install_speaker
         try:
             install()
-            install_dictation()
+            install_transcriber()
+            install_speaker()
             decoder = Decoder()
+            decoder.prepare()
             decoder.start()
             decoder.close()
-            print("Local decoder passed initialization")
+            print("Parakeet + Vosk ready • ./inputx --enroll-voice to focus on your voice")
             return 0
         except (Fault, OSError, ValueError) as e:
             print("Speech setup failed", e, file=sys.stderr)

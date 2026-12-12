@@ -71,6 +71,34 @@ class Questions(unittest.TestCase):
 
 
 class Readout(unittest.TestCase):
+    def test_local_inventory_summary_and_clock(self):
+        from ix.signals import decode
+        from tests.test_signals import observation
+        view = observation(dayTime=6500, weather="rain")
+        view["items"][:10] = ["oak_log", "birch_log", "stripped_oak_log", "stick", "torch",
+                              "cherry_planks", "cobblestone", "cobbled_deepslate", "dirt", "stone"]
+        view["counts"][:10] = [2, 4, 2, 11, 17, 6, 15, 27, 3, 5]
+        sample = decode(view)
+        self.assertEqual(sample["supplies"], dict(logs=6, planks=6, sticks=11, torches=17,
+                                                  cobblestone=15, freeSlots=26))
+        self.assertEqual(describe(sample, parse("what time is it").target), "Overworld time 12:30 · Raining")
+        self.assertEqual(describe(sample, parse("how many torches do I have?").target), "Torches · 17")
+        self.assertIn("Free slots 26", describe(sample, "supplies"))
+        self.assertIn("Facing NE", describe(sample, parse("which direction am I facing?").target))
+        view["counts"][-1] = -1
+        with self.assertRaises(Fault):
+            decode(view)
+
+    def test_explicit_camera_alignment_preserves_heading(self):
+        session = Mock(inventory_open=False, table_open=False)
+        session.profile.keys = {}
+        session.bridge.read.return_value = dict(yaw=122., pitch=66.)
+        for phrase, expected in (("look straight ahead", 0), ("look straight down", 89.9),
+                                 ("look all the way up", -89.9)):
+            execute(session, parse(phrase), None, Mock(evidence=False))
+            session.bridge.rotate.assert_called_with(122., expected)
+        session.press.assert_not_called()
+
     def test_player_prioritizes_danger_and_air(self):
         sample = dict(health=6.5, maxHealth=20, armor=4, food=12, air=-3, maxAir=300,
                       bearing="NE", inWater=True, inLava=False, onFire=False)

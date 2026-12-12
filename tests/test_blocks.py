@@ -51,6 +51,100 @@ class Interactions(unittest.TestCase):
         self.bridge.inspect.assert_called_with(0,64,2)
         self.session.report.assert_called_once_with("Placed one stone")
 
+    def test_mine_alone_breaks_exactly_one_verified_block(self):
+        self.bridge.inspect.return_value = "air"
+        self.act("mine")
+        self.bridge.break_block.assert_called_once_with(self.state["hit"])
+        self.bridge.face.assert_not_called()
+
+    def test_only_aimed_dirt_or_grass_is_eligible(self):
+        self.bridge.inspect.return_value = "air"
+        for block in ("stone", "oak_log", "sand", "short_grass", "air"):
+            self.state["hit"]["id"] = block
+            for phrase in ("mine dirt", "mine the dirt block", "mine the dirt blocks", "dig the dirt"):
+                with self.subTest(block=block, phrase=phrase), self.assertRaisesRegex(Fault, "Aim at dirt"):
+                    self.act(phrase)
+        self.bridge.break_block.assert_not_called()
+        self.state["hit"]["id"] = "grass_block"
+        self.act("mine the dirt block")
+        self.bridge.break_block.assert_called_once_with(self.state["hit"])
+
+    def test_dirt_row_checks_every_ray_stays_put_and_restores_aim(self):
+        self.state.update(yaw=13., pitch=38.)
+        self.bridge.inspect.return_value = "air"
+        def face(x, y, z):
+            self.state["hit"] = dict(x=int(x-.5), y=63, z=2, id="dirt", face="up")
+        self.bridge.face.side_effect = face
+        self.act("mine the dirt blocks")
+        self.assertEqual([c.args[0]["x"] for c in self.bridge.break_block.call_args_list], [0, -1, 1])
+        self.bridge.rotate.assert_called_once_with(13., 38.)
+        self.session.press.assert_not_called()
+        self.session.report.assert_called_once_with("Mined 3 dirt blocks within reach")
+
+    def test_empty_hand_can_receive_dirt_but_not_a_new_tool_mid_row(self):
+        for pickup in ("dirt", "iron_pickaxe"):
+            self.bridge.reset_mock()
+            self.state = view()
+            self.state.update(yaw=0., pitch=34.)
+            self.state["items"][1] = "air"
+            self.bridge.inspect.return_value = "air"
+            def aim(x, y, z):
+                self.state["items"][1] = pickup
+                self.state["hit"] = dict(view()["hit"], x=int(x-.5))
+            self.bridge.face.side_effect = aim
+            if pickup == "dirt":
+                self.act("mine the dirt blocks")
+                self.assertEqual(self.bridge.break_block.call_count, 3)
+            else:
+                with self.assertRaisesRegex(Fault, "held item changed"):
+                    self.act("mine the dirt blocks")
+                self.assertEqual(self.bridge.break_block.call_count, 1)
+
+    def test_dirt_row_skips_wrong_or_unverified_neighbors(self):
+        self.state.update(yaw=0., pitch=40.)
+        self.bridge.inspect.return_value = "air"
+        for change in (dict(x=0), dict(z=3), dict(face="south"), dict(id="stone")):
+            self.bridge.reset_mock()
+            self.state["hit"] = view()["hit"]
+            def face(x, y, z):
+                self.state["hit"] = dict(view()["hit"], x=int(x-.5)) | change
+            self.bridge.face.side_effect = face
+            self.act("mine the dirt blocks")
+            self.bridge.break_block.assert_called_once_with(view()["hit"])
+
+    def test_cancelled_dirt_row_never_aims_again(self):
+        self.state.update(yaw=0., pitch=40.)
+        self.bridge.inspect.return_value = "air"
+        self.session.check.side_effect = [None, Cancelled("stop")]
+        with self.assertRaises(Cancelled):
+            self.act("mine the dirt blocks")
+        self.bridge.break_block.assert_called_once()
+        self.bridge.face.assert_not_called()
+        self.bridge.rotate.assert_not_called()
+
+    def test_picture_mining_rechecks_the_chosen_block_and_face(self):
+        from ix.pictures import catalog
+        pages, choices = catalog(self.state)
+        self.assertIn("mining", pages)
+        self.assertIn("details", pages)
+        cards = pages["mining"]["cards"]
+        self.assertEqual([choices[c["index"]].text for c in cards], ["mine", "mine the dirt blocks"])
+        for card in cards:
+            self.assertTrue(card["confirm"])
+            self.assertNotIn("pin", card)
+            target = choices[card["index"]]
+            self.session.plan_target = target.pin
+            for delta in ({"z":3}, {"id":"stone"}, {"face":"east"}):
+                self.state["hit"] = view()["hit"] | delta
+                with self.assertRaisesRegex(Fault, "crosshair moved"):
+                    self.act(target.text)
+        self.bridge.break_block.assert_not_called()
+        self.state["safeBreak"] = False
+        self.assertNotIn("mining", catalog(self.state)[0])
+        self.state["safeBreak"] = True
+        self.state["hit"] = view()["hit"] | {"id":"stone"}
+        self.assertEqual(len(catalog(self.state)[0]["mining"]["cards"]), 1)
+
     def test_no_repeat_on_unconfirmed_changes_or_rollback(self):
         for observed in (["air"]*6, ["stone","air"], ["oak_log"]):
             self.bridge.reset_mock()

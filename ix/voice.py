@@ -1,4 +1,4 @@
-"""Local speech only. Only the visible voice layer can open a capture."""
+"""Local microphone capture for the visible game overlay and prompted terminal tools."""
 from array import array
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import ExitStack, contextmanager
@@ -98,34 +98,79 @@ def _level(block):
     return min(1, math.sqrt(sum(s*s for s in samples)/len(samples))/3700)
 
 
-def navigation_request(decoder, pcm, guard, overlay):
-    """Recover a complete, high-confidence game request using local speech."""
-    if getattr(decoder, "veto", False) is True or not RATE * 2 <= len(pcm) <= RATE * 2 * MAX_SECONDS:
-        return ""
-    from .intents import candidate
-    from .language import eligible
-    compound = getattr(decoder, "compound", False) is True
+def _infer(worker, pcm, guard, timeout=4):
+    """No callbacks. Only the guard thread can consume a complete, current result."""
     guard()
-    overlay.show("busy", "Checking your request", "Recognizing speech on this device", stage="Voice")
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="InputX-local")
     try:
-        job = pool.submit(decoder.transcribe, bytes(pcm))
-        deadline = time.monotonic() + 4
+        job = pool.submit(worker, bytes(pcm))
+        deadline = time.monotonic() + timeout
         while not wait([job], timeout=.04).done:
             guard()
             if time.monotonic() > deadline:
                 raise Fault("Local speech took too long. Please try again.")
         guard()
-        text = job.result()
-        if not text or len(text.split()) < 3:
-            return ""
-        if compound and not {"and", "then"}.intersection(text.split()):
-            return ""  # Never act on a fragment of the primary utterance.
-        return text if candidate(text) or eligible(text, speech=True) else ""
+        return job.result()
     finally:
-        # No result callback and no input or network access in the worker.
-        # On cancellation the recognizer holds its own model reference.
         pool.shutdown(wait=False, cancel_futures=True)
+
+
+def matches_player(profile, pcm, guard):
+    return _infer(profile.matches, pcm, guard, timeout=2) is True
+
+
+def navigation_request(decoder, pcm, guard, overlay):
+    """Compatibility fallback for existing Vosk/Whisper installations."""
+    if getattr(decoder, "veto", False) is True or not RATE * 2 <= len(pcm) <= RATE * 2 * MAX_SECONDS:
+        return ""
+    from .intents import candidate
+    from .language import eligible
+    compound = getattr(decoder, "compound", False) is True
+    if overlay:
+        overlay.show("busy", "Checking your request", "Recognizing speech on this device", stage="Voice")
+    text = _infer(decoder.transcribe, pcm, guard)
+    if not text or len(text.split()) < 3:
+        return ""
+    if compound and not {"and", "then"}.intersection(text.split()):
+        return ""  # Never act on a fragment of the primary utterance.
+    return text if candidate(text) or eligible(text, speech=True) else ""
+
+
+def resolve_turn(decoder, pcm, local, guard, overlay, *, direct=False, menu=False, diagnostic=None):
+    """Use the same whole-turn checks in hands-free and one-shot mode."""
+    from .hearing import Heard, choose
+    from .speech import _veto
+    if local == "stop":
+        return Heard(local)
+    # Stop-only polling may reuse the streaming decoder during inference.
+    # Snapshot all of the original final result before yielding to the guard.
+    heard = getattr(decoder, "heard", "")
+    confidence = getattr(decoder, "weakest", 0.)
+    mining_match = getattr(decoder, "mining_match", False) is True
+    hint = getattr(decoder, "hint", "")
+    if decoder.enhanced is not True:
+        if local or menu:
+            return Heard(local)
+        if isinstance(hint, str) and hint:
+            return Heard(hint, natural=True, verify=True)
+        text = navigation_request(decoder, pcm, guard, overlay)
+        return Heard(text, natural=bool(text))
+    if _veto(heard) and not local:
+        return Heard(reason="I heard a cancellation")
+    if not RATE <= len(pcm) <= RATE * 2 * (MAX_SECONDS + 1):
+        return Heard()
+    from .parakeet import recognize
+    if overlay:
+        overlay.show("busy", "Checking command", "Recognizing speech on this device", stage="Voice")
+    spoken = _infer(recognize if local else decoder.transcribe, pcm, guard)
+    if diagnostic:
+        diagnostic(spoken)
+    result = choose(heard, local, spoken, direct=direct, confidence=confidence, mining_match=mining_match)
+    if menu and result.natural:
+        return Heard()
+    if hint and result.text == hint:
+        return Heard(hint, natural=True, verify=True)
+    return result
 
 
 def listen(session, decoder, overlay, live=False):
@@ -133,12 +178,17 @@ def listen(session, decoder, overlay, live=False):
     if live:
         raise Fault("Speech is local. Start InputX without --live.")
     session.natural_request = False
+    session.verify_destination = False
     def guard():
         session.check(phase="voice")
 
     overlay.place(session.state)
+    from .speaker import load
+    player = None if overlay.focus_paused is True else load()
+    overlay.focus_voice = player is not None
     overlay.show("busy", "Preparing microphone",
                  "Super + Shift + ] to cancel", stage="Voice")
+    decoder.prepare()
     session.wait(.12, phase="voice")
     session.check("listen", ms=overlay.proc.pid, phase="voice")
     with ExitStack() as resources:
@@ -179,7 +229,7 @@ def listen(session, decoder, overlay, live=False):
                     break
                 if time.monotonic() - last_update >= .055:
                     partial = decoder.partial()
-                    title = partial if "[unk]" not in partial else ""
+                    title = partial if not player and "[unk]" not in partial else ""
                     overlay.show("listen", title or "Listening…", detail, _level(block), stage=label)
                     last_update = time.monotonic()
         guard()
@@ -189,9 +239,11 @@ def listen(session, decoder, overlay, live=False):
             return "stop"
         if not endpoint:
             return ""
-        result = local
-        if not result and getattr(session, "inventory_open", False) is not True:
-            result = navigation_request(decoder, pcm, guard, overlay)
+        if player and not matches_player(player, pcm, guard):
+            return ""
+        menu = getattr(session, "inventory_open", False) is True or getattr(session, "table_open", False) is True
+        result = resolve_turn(decoder, pcm, local, guard, overlay, direct=True, menu=menu)
         guard()
-        session.natural_request = bool(result and not local)
-        return result
+        session.natural_request = result.natural
+        session.verify_destination = result.verify
+        return result.text

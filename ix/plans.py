@@ -1,12 +1,62 @@
 """Validate a whole instruction before any of its steps can run."""
+from dataclasses import dataclass
 import re
+import time
 
-from .commands import Command, LIVESTOCK, parse, request_text
+from .commands import Command, FOLLOW_UPS, LIVESTOCK, parse, request_text
 
 
 _JOIN = re.compile(r"\b(?:and then|then|and)\b")
 _REFERENCE = re.compile(r"(?:walk to|go to|move to|approach|look at|face|open|enter) it")
 _MAX_STEPS = 5
+
+
+@dataclass(frozen=True)
+class LastTarget:
+    expires: float
+    world: int
+    pin: tuple
+    tree_signature: tuple | None
+
+
+def remember_target(session, command):
+    """A successful local observation can name the next turn's subject."""
+    pin = getattr(session, "plan_target", None)
+    memory = getattr(session, "memory", None)
+    if (not session.bridge or memory is None or not isinstance(pin, tuple) or len(pin) != 2
+            or pin[0] != command.target):
+        return
+    signature = None
+    if command.target == "tree" and command.action in {"find", "face", "approach"}:
+        signature = getattr(session, "tree_signature", None)
+        if not isinstance(signature, tuple):
+            return
+    elif command.target not in LIVESTOCK or command.action != "livestock":
+        return
+    world = session.bridge.connection.world
+    if type(world) is int:
+        memory.last_target = LastTarget(time.monotonic()+20, world, pin, signature)
+
+
+def resolve_follow_up(session, text):
+    """Consume the last reference even on a failed or unrelated new request."""
+    memory = getattr(session, "memory", None)
+    last = getattr(memory, "last_target", None)
+    if isinstance(last, LastTarget):
+        memory.last_target = None
+    phrase = request_text(" ".join(text.casefold().split()).rstrip(".?!"))
+    verb = FOLLOW_UPS.get(phrase)
+    if not verb:
+        return text
+    if (not isinstance(last, LastTarget) or time.monotonic() >= last.expires
+            or not session.bridge or session.bridge.connection.world != last.world
+            or session.natural_request is True or session.verify_destination is True):
+        raise ValueError("Name the tree or animal first, then say look at it or walk to it.")
+    # The ordinary action must still find this exact entity or trunk in a
+    # fresh observation. Never repeat the nearest-target search.
+    session.plan_target = last.pin
+    session.tree_signature = last.tree_signature
+    return f"{verb} that {last.pin[0]}"
 
 
 def _resolve(phrase: str, previous: Command | None) -> str:
@@ -135,7 +185,7 @@ def split_plan(text: str) -> list[str]:
             raise ValueError("Animal commands must be given separately")
         if command.action == "stop":
             raise ValueError("Stop cancels the entire sequence")
-        if command.action in {"status", "describe"}:
+        if command.action in {"status", "describe", "display"}:
             raise ValueError("Ask questions separately from player actions")
         if previous and (previous.action == "inventory") != (command.action == "close"):
             raise ValueError("Close inventory before continuing")

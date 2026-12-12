@@ -143,7 +143,8 @@ def child(args):
             raise Fault("Unexpected transcription. Test command blocked.")
         os.write(args.report, b"ok")
         return text
-    with patch("ix.voice.microphone", source), patch("ix.voice.listen", checked):
+    with patch("ix.voice.microphone", source), patch("ix.voice.listen", checked), \
+            patch("ix.speaker.load", return_value=None):
         sys.argv = app_args(args)
         return ix.__main__.main()
 
@@ -226,6 +227,7 @@ def hands_free_child(args):
         return text, frame
 
     with patch("ix.voice.microphone", source), patch.object(Listener, "listen", checked), \
+            patch("ix.speaker.load", return_value=None), \
             patch.object(ix.__main__, "execute", observed):
         sys.argv = app_args(args)
         return ix.__main__.main()

@@ -34,6 +34,57 @@ STATUS_QUESTIONS = {
     "check my status": "player", "what am i holding": "held",
     "what is ahead": "ahead", "what is nearby": "nearby",
     "what is that block": "focus", "what is my status": "player",
+    "what time is it": "world", "what is the weather": "world",
+    "which way am i facing": "direction", "check my supplies": "supplies",
+}
+_MATERIALS = {"logs": "logs", "wood": "logs", "planks": "planks", "sticks": "sticks",
+              "cobblestone": "cobblestone", "torches": "torches", "free slots": "freeSlots"}
+_ORDINALS = "first second third fourth fifth sixth seventh eighth ninth".split()
+
+# Short direction words are useful at the command bar. In speech they need
+# an address ("Luna, left") to avoid moving on conversational interjections.
+DIRECTIONS = {"left": "turn left", "right": "turn right", "up": "look up", "down": "look down",
+              "forward": "walk forward", "back": "move backwards", "backward": "move backwards"}
+SHORTCUTS = {
+    "hop": "jump", "jump once": "jump", "turn me around": "turn around",
+    "jump up": "jump", "do a jump": "jump", "spin around": "turn around",
+    "face backwards": "turn around", "look back": "turn around",
+    "go ahead": "walk forward", "move straight": "walk forward", "move front": "walk forward",
+    "go to the front": "walk forward", "move to the front": "walk forward",
+    "take a step forward": "move forward for 0.35 seconds", "take a step back": "move back for 0.35 seconds",
+    "look behind me": "turn around", "look left": "turn left", "look right": "turn right",
+    "look to the left": "turn left", "look to the right": "turn right",
+    "inventory": "open inventory", "show my inventory": "open inventory",
+    "show me my inventory": "open inventory", "show inventory": "open inventory",
+    "close the bag": "close inventory", "open the bag": "open inventory",
+    "open my backpack": "open inventory", "close my backpack": "close inventory",
+    "open my bag": "open inventory", "close my bag": "close inventory",
+    "take me home": "go home", "bring me home": "go home", "head home": "go home",
+    "how much health do i have": "check my status", "how many hearts do i have": "check my status",
+    "am i hungry": "check my status", "check my health": "check my status",
+    "how is my health": "check my status", "status": "check my status",
+    "how hungry am i": "check my status", "how many hearts are left": "check my status",
+    "what is my health": "check my status", "show my health": "check my status",
+    "how much health do i have left": "check my status", "check my hunger": "check my status",
+    "what is my food level": "check my status", "how much food do i have": "check my status",
+    "what is in my inventory": "check my supplies", "show my supplies": "check my supplies",
+    "which direction am i facing": "which way am i facing", "which way am i looking": "which way am i facing",
+    "what is in my hand": "what am i holding", "what am i carrying": "check my supplies",
+    "what is in front of me": "what is ahead", "what is around me": "what is nearby",
+    "what can you see": "what am i looking at", "what do you see": "what am i looking at",
+    "describe the scene": "what am i looking at", "where am i": "which way am i facing",
+    "is it raining": "what is the weather", "is it night": "what time is it",
+    "what is the time": "what time is it", "what is the time in minecraft": "what time is it",
+    "show stats": "show details", "show more details": "show details",
+    "show less": "hide details", "hide stats": "hide details",
+    "help": "show commands", "what can i say": "show commands",
+}
+DISPLAY = {"show details": "expanded", "hide details": "compact", "show commands": "help"}
+FOLLOW_UPS = {
+    "look at it": "look at", "face it": "look at", "turn towards it": "look at",
+    "go to it": "walk to", "walk to it": "walk to", "move to it": "walk to",
+    "approach it": "walk to", "take me to it": "walk to",
+    "find it": "find", "where is it": "find", "where's it": "find",
 }
 NUMBERS = "one two three four five six seven eight nine ten".split()
 _WORDS = NUMBERS + "eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
@@ -122,7 +173,7 @@ def _tree_command(text):
 
 def _survival(text: str) -> Command | None:
     animal = re.fullmatch(rf"(?:(?P<walk>{_APPROACH})|look at|look towards?|turn towards?|face|"
-                          r"(?P<find>find|locate|where is|where's|do you see|can you see|is there)) "
+                          r"(?P<find>find(?: me)?|show me|locate|where is|where's|do you see|see|can you see|is there)) "
                           r"(?:(?:a|this|that|the) )?(?P<near>nearest |closest )?(?P<species>[a-z]+)", text)
     if animal and animal["species"] in LIVESTOCK:
         return Command("livestock", target=animal["species"],
@@ -152,7 +203,9 @@ def _survival(text: str) -> Command | None:
     tool = re.fullmatch(r"(?:make|craft) (?:a )?(?:new )?(stone|wooden) (pick ?axe|axe)", text)
     if tool:
         return Command("tools", target=tool[1] + "_" + tool[2].replace(" ", ""))
-    if text in {"mine down", "dig down", "mine a staircase down"}:
+    if re.fullmatch(r"(?:make|craft) (?:an? )?iron pick ?axe", text):
+        return Command("tools", target="iron_pickaxe")
+    if text in {"mine down", "dig down", "mine a staircase down", "dig a staircase down"}:
         return Command("mine")
     quarry = _QUARRY.fullmatch(text)
     if quarry:
@@ -174,9 +227,60 @@ def _survival(text: str) -> Command | None:
 def request_text(text: str) -> str:
     # Keep the entire request after removing a few polite forms. A prefix
     # match would accidentally accept layered or negated instructions.
-    text = re.sub(r"^(?:(?:hey )?input ?x[, ]+)?(?:(?:can|could|would|will) (?:you|u) |"
-                  r"i (?:want|need) you to |(?:help me|please help me) )?(?:please[, ]+)?", "", text)
+    text = re.sub(r"^(?:hey |okay |ok )?(?:input ?x|luna)[, ]+", "", text)
+    text = re.sub(r"^(?:would|do) you mind (turn|look|walk|jump|open|switch)ing\b", r"\1", text)
+    text = re.sub(r"^(?:(?:can|could|would|will) (?:you|u) |i (?:want|need) you to |"
+                  r"(?:help me|please help me) )?(?:please[, ]+)?(?:just )?", "", text)
     return re.sub(r"[, ]+please$", "", text)
+
+
+def everyday(text):
+    """Normalize whole phrases only. The normal parser still owns all numeric limits."""
+    text = text.replace("’", "'").replace("what's ", "what is ").replace("how's ", "how is ")
+    if text.startswith("tell me "):
+        question = text.removeprefix("tell me ")
+        if SHORTCUTS.get(question, question) in STATUS_QUESTIONS:
+            text = question
+    if text in SHORTCUTS:
+        return SHORTCUTS[text]
+    if text in DIRECTIONS:
+        return DIRECTIONS[text]
+    turn = re.fullmatch(r"(?:turn|look|rotate|pan|face)(?: me| the camera| my camera)? (?:to (?:the )?|to my |my )?"
+                        r"(left|right|up|down)(?: (?:by )?([a-z\d -]+) degrees?)?", text)
+    if turn:
+        verb = "turn" if turn[1] in {"left", "right"} else "look"
+        return f"{verb} {turn[1]}" + (f" {turn[2]} degrees" if turn[2] else "")
+    walk = re.fullmatch(r"(?:walk|move|go) (?:for )?([\d.]+|[a-z]+) (?:seconds?|secs?)", text)
+    if walk:
+        return f"walk forward for {walk[1]} seconds"
+    slot = re.fullmatch(r"(?:(?:switch to|use|select|choose) (?:the )?)?(?:hotbar )?slot (\w+)", text)
+    if slot:
+        return "select slot " + slot[1]
+    ordinal = re.fullmatch(r"(?:switch to|use|select|choose) (?:my |the )?(\w+) (?:hotbar )?slot", text)
+    if ordinal and ordinal[1] in _ORDINALS:
+        return f"select slot {_ORDINALS.index(ordinal[1])+1}"
+    small = re.fullmatch(r"(?:turn|look) (?:a little |a bit |slightly )?(?:to the )?"
+                         r"(left|right|up|down)(?: a (?:little|bit)| slightly)?", text)
+    if small:
+        verb = "turn" if small[1] in {"left","right"} else "look"
+        amount = " ten degrees" if re.search(r"\b(little|bit|slightly)\b", text) else ""
+        return f"{verb} {small[1]}{amount}"
+    travel = re.fullmatch(r"(?:(?:go|walk|move|head) (?:straight(?: ahead)?|ahead)|back up|"
+                          r"forward|backwards?)( (?:for )?(?:[\d.]+|[a-z]+) ?(?:s|secs?|seconds?))?", text)
+    if travel:
+        return ("move backwards" if text.startswith("back") else "walk forward") + (travel[1] or "")
+    nudge = re.fullmatch(r"(?:(?:take |move )?(?:a |one )?step (forward|back|backward)|"
+                         r"(?:move|walk|go) (forward|back|backward|backwards|left|right) (?:a bit|a little))", text)
+    if nudge:
+        return f"move {nudge[1] or nudge[2]} for 0.35 seconds"
+    # Keep the requested action distinct from locating a target or just looking.
+    goal = re.fullmatch(r"(?:head (?:over )?to|bring me to|take me (?:over |up )?to|"
+                        r"get me (?:close to|next to|beside)|walk me to) "
+                        r"((?:(?:a|the|this|that) )?(?:(?:nearest|closest) )?"
+                        r"(?:tree|cow|pig|sheep|chicken|house|door|chest|block))(?: over there)?", text)
+    if goal:
+        return "walk to " + goal[1]
+    return text
 
 
 def _amount(text):
@@ -192,21 +296,43 @@ def parse(text: str) -> Command:
     # Only a standalone instruction, before removing polite prefixes or question marks.
     if text.rstrip(".!") in ANIMAL_COMMANDS:
         return Command("animal")
-    text = request_text(text.rstrip(".?!"))
+    text = everyday(request_text(text.rstrip(".?!")))
     # Correct only target words, never guess a verb, a quantity or a negation.
     text = re.sub(r"\b(?:cloest|closeest|closet|closeset|clostest) tree\b", "closest tree", text)
     text = re.sub(r"\b(?:neerest|neareast|neareset) tree\b", "nearest tree", text)
     if text in _STOPS:
         return Command("stop")
-    question = text.replace("what's ", "what is ")
-    if question in STATUS_QUESTIONS:
-        return Command("status", target=STATUS_QUESTIONS[question])
+    if text in DISPLAY:
+        return Command("display", target=DISPLAY[text])
+    if text in {"voice focus off", "standard mic", "voice focus on", "use my voice"}:
+        return Command("display", target="focus_off" if text in {"voice focus off", "standard mic"} else "focus_on")
+    if text in STATUS_QUESTIONS:
+        return Command("status", target=STATUS_QUESTIONS[text])
+    if text in {"look straight ahead", "look forward", "level the camera", "center the camera",
+                "reset my view", "look straight"}:
+        return Command("orient", target="level")
+    vertical = re.fullmatch(r"look (?:straight |all the way )(up|down)", text)
+    if vertical:
+        return Command("orient", target=vertical[1])
+    if text in {"mine", "mine this", "mine that"}:
+        return Command("break", target="block")
+    dirt = re.fullmatch(r"(?:mine|dig|break|remove) (?:the |a |this |that |these |those |some )?"
+                        r"dirt(?: (blocks?))?(?: (?:right )?in front of me| for me)?", text)
+    if dirt:
+        return Command("break", target="dirt_blocks" if dirt[1] == "blocks" else "dirt")
+    stock = re.fullmatch(r"how (?:many|much) (.+?) (?:do i have|have i got|are left)", text)
+    if stock and stock[1] in _MATERIALS:
+        return Command("status", target=_MATERIALS[stock[1]])
     simple = {"jump": "jump",
               "turn left": "left", "turn right": "right",
               "look up": "up", "look down": "down",
               "what am i looking at": "describe"}
     if text in simple:
         return Command(simple[text])
+    from .intent_match import offline
+    resource = offline(text)
+    if resource:
+        return resource
     survival = _survival(text)
     if survival:
         return survival

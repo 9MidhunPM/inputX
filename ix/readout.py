@@ -12,6 +12,22 @@ def _distance(blocks):
 
 
 def describe(signals, target):
+    if target == "world":
+        minutes = (360 + signals["dayTime"] * 60 // 1000) % 1440
+        weather = {"clear":"Clear skies", "rain":"Raining", "thunder":"Thunderstorm"}[signals["weather"]]
+        return f"Overworld time {minutes//60:02}:{minutes%60:02} · {weather}"
+    if target == "direction":
+        state = ("Flying" if signals["flying"] else "In water" if signals["inWater"] else
+                 "Crouching" if signals["crouching"] else "Sprinting" if signals["sprinting"] else
+                 "Moving" if signals["speed"] > .05 else "Still")
+        return f"{_name(signals['dimension'])} · Facing {signals['bearing']} · {state}"
+    supplies = signals.get("supplies", {})
+    if target == "supplies":
+        return " · ".join(f"{'Free slots' if k == 'freeSlots' else _name(k)} {v}"
+                          for k, v in supplies.items())
+    if target in supplies:
+        label = "Free inventory slots" if target == "freeSlots" else _name(target)
+        return f"{label} · {supplies[target]}"
     if target == "player":
         parts = []
         if signals["inLava"]:

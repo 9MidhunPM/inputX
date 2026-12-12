@@ -125,8 +125,26 @@ def catalog(view, trees=None, animals=None, *, close="", goals=None):
         suggested.insert(0, tile("door", "Open door", "open the door"))
     if view.get("hit"):
         suggested.append(tile("block", "What is this?", "what is that block"))
+    if view.get("safeBreak") is True and view.get("hit") and type(world) is int:
+        from .blocks import SOIL, block_pin
+        hit = view["hit"]
+        pin = block_pin(view)
+        name = hit["id"].replace("_", " ").capitalize()
+        cards = [tile("pickaxe", "Mine one block", "mine", caption=name, confirm=True, pin=pin)]
+        if hit["id"] in SOIL:
+            cards.append(tile("block", "Mine dirt row", "mine the dirt blocks", caption="Up to 3 blocks",
+                              confirm=True, pin=pin))
+        section("mining", "Under the crosshair", cards)
+        suggested.insert(0, tile("pickaxe", "Mine a block", page="mining"))
+    section("details", "Game details", [
+        tile("status", "My health", "check my status"), supplies,
+        tile("map", "Time & weather", "what time is it"), tile("look", "Nearby", "what is nearby"),
+        tile("mic", "Standard mic", "voice focus off", caption="Pause voice matching"),
+        tile("mic", "Voice focus", "voice focus on", caption="Use my saved voice")],
+        [tile("grid", "Show details", "show details"), tile("around", "Which way?", "which way am i facing"),
+         tile("grid", "Hide details", "hide details")], "On-screen display")
     suggested.extend([tile("status", "My health", "check my status"), supplies,
-                      tile("map", "What's ahead?", "what is ahead")])
+                      tile("map", "What's ahead?", "what is ahead"), tile("grid", "Game details", page="details")])
     if len(suggested) > 3:
         section("nearby", "More suggestions", suggested[2:])
         suggested = [*suggested[:2], tile("grid", "More", page="nearby")]
@@ -251,6 +269,10 @@ class Pictures:
                 session.check(phase="requested")
                 return bridge._record(state)
             view = observe("tables" if bridge.supports_survival else "state")
+            if view.get("hit"):
+                block = observe("block")
+                if block["world"] == view["world"] and block["hit"] == view["hit"]:
+                    view = dict(view, safeBreak=block.get("safeBreak") is True)
             trees = observe("trees")
             if bridge.supports_livestock:
                 animals = observe("livestock")

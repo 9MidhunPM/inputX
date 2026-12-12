@@ -125,11 +125,30 @@ class Mining(TestCase):
         self.assertFalse(self.h.moves)
         self.h.pick = False
         with self.assertRaisesRegex(Fault,"pickaxe"):
-            mine(self.s,self.h)
+            mine(self.s,self.h,13)
         for value in (0,-1,17,True,3.5,"12"):
             with self.assertRaises(Fault):
                 mine(self.s,self.h,value)
         self.assertFalse(self.h.broken)
+
+    def test_hand_digging_stops_at_rock_and_preserves_the_way_back(self):
+        self.h.pick = False
+        mine(self.s, self.h)
+        self.assertEqual((self.h.y, self.h.z), (62, 4))
+        self.assertTrue(self.h.broken)
+        with self.assertRaisesRegex(Fault, "pickaxe"):
+            mine(self.s, self.h)
+        self.assertTrue(all(y >= 62 for x,y,z in self.h.broken))
+        surface(self.s, self.h)
+        self.assertEqual((self.h.y, self.h.z), (64, 0))
+
+    def test_rock_at_the_start_is_left_alone_without_a_pickaxe(self):
+        self.h.pick = False
+        self.h.blocks[0,63,1] = "stone"
+        with self.assertRaisesRegex(Fault, "pickaxe"):
+            mine(self.s, self.h)
+        self.assertFalse(self.h.broken)
+        self.assertFalse(self.h.moves)
 
     def test_pickup_must_be_observed_not_inferred_from_blocks(self):
         self.h.pickup = False
@@ -207,7 +226,7 @@ class Mining(TestCase):
             if query == "quarry":
                 view["quarry"] = []
         self.h.disturb = obstruct
-        with self.assertRaisesRegex(Fault,"No safe room"):
+        with self.assertRaisesRegex(Fault,"opening changed"):
             _cut(self.s,self.h,stair,target)
         self.assertEqual(len(self.h.aims),2)
         self.assertFalse(self.h.broken)

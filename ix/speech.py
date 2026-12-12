@@ -1,4 +1,4 @@
-"""Offline Vosk decoder. The optional setup downloads two pinned public files."""
+"""Local streaming command recognition and complete-turn transcription."""
 import ctypes as ct
 import hashlib
 import json
@@ -12,8 +12,8 @@ import threading
 import urllib.request
 import zipfile
 
-from .commands import (ANIMAL_COMMANDS, LIVESTOCK, NUMBERS, NUMBER_WORDS, POINTED_COMMANDS,
-                       STATUS_QUESTIONS, parse, request_text)
+from .commands import (ANIMAL_COMMANDS, DIRECTIONS, DISPLAY, FOLLOW_UPS, LIVESTOCK, NUMBERS, NUMBER_WORDS,
+                       POINTED_COMMANDS, SHORTCUTS, STATUS_QUESTIONS, everyday, parse, request_text)
 from .desktop import Fault
 from .profile import ROOT
 
@@ -69,7 +69,16 @@ def install():
                     model.extract(entry, bundle)
         if not (bundle/MODEL/"am"/"final.mdl").is_file():
             raise Fault("Incomplete offline model")
-        bundle.rename(DATA)
+        if not DATA.exists():
+            bundle.rename(DATA)
+        else:
+            # Enrollment or a previous interrupted setup can leave this
+            # directory populated. Only replace verified Vosk files.
+            for source in bundle.rglob("*"):
+                if source.is_file():
+                    target = DATA / source.relative_to(bundle)
+                    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    source.replace(target)
     print("Verified both SHA-256 digests. Local speech is ready.", flush=True)
 
 
@@ -132,7 +141,19 @@ SURVIVAL_PHRASES = [
     "mark home", "take me back home", "take me home", "go home", "go back home", "return home",
     "stop mining", "stop digging", "stop collecting", "stop chopping",
 ]
+EVERYDAY = [
+    *DISPLAY, *SHORTCUTS, "go straight", "walk straight ahead", "move ahead", "back up",
+    "step forward", "step back", "take a step back", "move left a little", "move right a little",
+    "turn a little left", "turn a little right", "look up a bit", "look down a bit",
+    "turn slightly left", "turn slightly right", "back up for two seconds",
+    "what is in my hand", "what is around me", "how many free slots do i have",
+    *[f"how many {item} do i have" for item in ("logs", "planks", "sticks", "torches")],
+    "how much cobblestone do i have", "how much wood do i have",
+    *[f"switch to slot {n}" for n in NUMBERS[:9]],
+    "use the first slot", "select the second slot", "choose the third slot",
+]
 PHRASES = [
+    *EVERYDAY,
     *STATUS_QUESTIONS,
     *POINTED_COMMANDS,
     *TREE_PHRASES,
@@ -163,6 +184,10 @@ PHRASES = [
     "open my inventory", "open the inventory", "close the inventory", "stop breaking", "stop crafting",
     "equip the sapling", "equip a sapling", "break that block", "break the block", "place a block",
     "break this block", "mine that block", "mine the block", "mine this block", "dig that block",
+    "mine", "mine this", "mine that", "mine dirt", "mine the dirt", "mine the dirt block",
+    "mine the dirt blocks", "mine dirt blocks", "dig the dirt", "dig dirt", "dig a staircase down",
+    "dig the dirt blocks", "break the dirt block", "break the dirt blocks",
+    "craft some sticks", "find me a chicken", "tell me what is nearby",
     "sidestep left", "sidestep right", "strafe left", "strafe right",
     *[f"select slot {word}" for word in NUMBERS[:9]],
     *[f"{verb} {item}" for verb in ("craft", "make")
@@ -175,7 +200,24 @@ PHRASES = [
 
 # Include both polite forms and words that can reverse a command's meaning.
 GOAL_REQUESTS = ("what was i doing", "continue my task", "guide me", "help me", "do it")
+TASK_REQUESTS = [
+    *[f"{verb} {action} down" for verb in ("keep", "continue", "resume")
+      for action in ("digging", "mining")],
+    "keep digging deeper", "dig a little deeper", "continue the staircase",
+    "carry on digging down", "please carry on mining down", "keep going deeper",
+    "get diamonds", "get me diamonds", "get a diamond", "get me some diamonds",
+    "go get some diamonds", "i need diamonds", "mine diamonds", "collect diamonds",
+    "get two diamonds", "get three diamonds", "get me three diamonds", "collect some cobblestone",
+    "could you get me three diamonds", "i need three diamonds", "i need some diamonds",
+    "where are the diamonds", "do you see any diamonds", "show me the diamond ore",
+    "get me some timber from whichever tree is closest to me",
+    "make some sticks and then a pickaxe please", "please make a pickaxe",
+    "find the nearest tree then point my camera at it",
+    "walk over to that tree then look up", "bring me closer to that sheep",
+]
 REQUESTS = [*GOAL_REQUESTS, "can you", "could you", "would you", "can you please", "could you please", "please go to",
+            "hey luna", "luna please", "luna jump", "luna stop", "luna turn left", "luna turn right",
+            *[f"luna {direction}" for direction in DIRECTIONS],
             "could you tell me", "can you tell me", "please tell me", "tell me whether",
             "show me the nearest", "bring me right up beside", "get me some timber",
             "please mine the closest tree", "please mine the nearest tree", "please mine that tree",
@@ -186,9 +228,24 @@ REQUESTS = [*GOAL_REQUESTS, "can you", "could you", "would you", "can you please
             "look at that tree please", "would you look at that tree",
             "walk there please", "please walk there", "can you walk there", "could you walk there",
             "go there please", "can you go there",
-            "stop please", "please mine down", "can you mine down", "would you mine down"]
+            "stop please", "please mine down", "can you mine down", "would you mine down",
+            "mine down please", "can you dig down", "please dig down", "please help me",
+            "mine down", "dig down please", "turn to the left", "turn to the right",
+            "look down a little", "what is ahead", "what is ahead of me"]
 REJECT = ["do not", "do not jump", "do not walk forward", "don't", "don't walk", "no", "not",
           "don't move forward", "do not move", "never move", "do not go forward",
+          "don't go straight", "do not hop", "don't back up", "do not step forward",
+          "do not step back", "do not look right", "don't look left", "do not show my inventory",
+          "right now", "all right", "up to you", "going back", "i will be back", "that's right",
+          "open the window", "open the windows", "do not do it", "don't do it", "don't continue",
+          "don't mine", "do not mine", "that's mine", "this is mine", "mind", "my", "time",
+          "don't dig down", "do not dig down", "never dig down", "sit down", "take down",
+          *[f"don't {verb} {action} down" for verb in ("keep", "continue")
+            for action in ("digging", "mining")],
+          "keep looking down", "keep digging straight down", "stop digging down", "stop mining down",
+          "don't get diamonds", "do not get diamonds", "don't mine diamonds", "never get a diamond",
+          "how many diamonds do i have", "a diamond pickaxe",
+          "don't mine the dirt blocks", "mind the dirt blocks", "mine the dark blocks",
           "for zero seconds", "for eleven seconds", "for three minutes", "for minus three seconds",
           "can you not", "could you not", "please don't",
           "never", "wait", "don't jump", "please don't turn", "say jump", "say the",
@@ -280,13 +337,41 @@ CONNECTORS = [
     "inventory then close it", "inventory then close inventory", "left then turn right",
     "left then turn around", "left then turn left", "right then turn left", "degrees then jump",
     "jump then turn right", "jump then turn left", "jump then jump", "jump then look up",
-    "up then look down", "down then look up", "then don't jump", "then don't place a block",
+    "up then look down", "down then look up", "down and mine", "down then mine the dirt blocks",
+    "then don't jump", "then don't place a block",
     "then don't break that block", "and then turn", "and then walk", "and then jump", "then maybe",
     *[f"look at that {noun}" for noun in ("tree", "door", "house", "chest", "water", "block", "sapling")],
     "then walk to it", "then go inside", "then make a crafting table", "and then look up",
     "and then turn right", "then make wooden planks", "then make a stick", "then make a torch",
 ]
-GRAMMAR = json.dumps(PHRASES + REQUESTS + REJECT + CONNECTORS + ["[unk]"] + ANGLE_EXAMPLES + QUESTIONS).encode("ascii")
+# "mine" and its short forms are already represented by "mine that block"
+# and "mine this block". Extra end-of-phrase counts compete with "mine down".
+_EXAMPLES = [p for p in PHRASES if p not in {"mine", "mine this", "mine that"}]
+GRAMMAR = json.dumps(_EXAMPLES + REQUESTS + REJECT + CONNECTORS + ["[unk]"] + ANGLE_EXAMPLES
+                     + QUESTIONS + TASK_REQUESTS).encode("ascii")
+
+# A compact contrast set for final consonants. In the larger grammar "now"
+# competes strongly with "down", especially in two-word commands.
+_SHORT = ("turn left", "turn right", "look up", "look down", "dig down", "mine down")
+_SHORT_GRAMMAR = json.dumps([
+    *_SHORT, "mine", "mind", "my down", "mind down", "line down", "lie down",
+    "sit down", "take down", "never mind", "do not", "not", "never", "no", "don't",
+    "stop", "jump", "[unk]",
+]).encode("ascii")
+
+# Put near-homophones in direct competition instead of autocorrecting the
+# transcript. In particular, "mine" must win against ordinary single words.
+_MINING_GRAMMAR = json.dumps([
+    "mine", "mind", "time", "fine", "find", "mile", "miles", "my", "mine now", "nine",
+    "might", "man", "line", "light", "bye", "mind the gap", "no", "don't", "don't mine",
+    "never", "stop", "cancel", "this is mine", "that's mine", "mine down", "dig down",
+    "mine the dirt blocks", "mine dirt blocks", "mine dirt", "mine that block", "mine that tree",
+    "mine this block", "mine that", "mine the block", "mine the dirt block", "dig the dirt blocks",
+    "dig the dirt", "find that block", "find the dirt blocks", "mind the dirt blocks",
+    "mind that tree", "mind that block", "mine the dark blocks", "think", "dig", "the", "this",
+    "break that block", "walk to that block", "dirt box", "my net", "my block", "dig now",
+    "my down", "mind down", "mine the dirt box", "[unk]",
+]).encode("ascii")
 
 def _valid_words(result):
     if not isinstance(result, dict):
@@ -307,7 +392,9 @@ def _veto(phrase):
                or w.endswith("n't") for w in phrase.lower().split())
 
 
-_UNSAFE_RETRY = {
+_RESOURCE_WORDS = {"diamond", "diamonds", "digging", "mining", "tunnel", "tunneling", "tunnelling",
+                   "excavate", "excavating"}
+_UNSAFE_RETRY = _RESOURCE_WORDS | {
     "kill", "animal", "horse", "break", "dig", "mine", "mind", "cut", "chop", "fell",
     "harvest", "collect", "gather", "remove", "place", "plant",
 }
@@ -348,12 +435,24 @@ def accepted(result):
         return ""
     words = result["result"]
     phrase = request_text(result["text"])
+    if phrase in FOLLOW_UPS:
+        return phrase if min(w["conf"] for w in words) >= .90 else ""
+    if phrase == "what am ahead":
+        # "am" and "is" compete acoustically. Only this complete, read-only
+        # question can use the correction and both key words must be clear.
+        return "what is ahead" if min(w["conf"] for w in words if w["word"] != "am") >= .80 else ""
     if phrase in GOAL_REQUESTS:
         threshold = .90 if phrase in {"continue my task", "do it"} else .75
         return phrase if min(w["conf"] for w in words) >= threshold else ""
     if {"animal", "kill"} & set(phrase.split()):
         # Check the unmodified transcript and require all three words, including the article.
         return phrase if result["text"] in ANIMAL_COMMANDS and min(w["conf"] for w in words) >= .95 else ""
+    if phrase in DIRECTIONS:
+        if not re.match(r"^(?:(?:hey|okay|ok) )?luna ", result["text"]) or min(w["conf"] for w in words) < .90:
+            return ""
+        phrase = DIRECTIONS[phrase]
+    else:
+        phrase = everyday(phrase)
     if phrase.startswith("look at to "):
         phrase = phrase.replace("look at to ", "look at ", 1)
     # Vosk sometimes hears "and then" as "and and" in this recipe. Never
@@ -363,15 +462,20 @@ def accepted(result):
     try:
         command = parse(phrase)
     except ValueError:
+        if (_RESOURCE_WORDS.intersection(phrase.split()) and
+                any(w["conf"] < .90 for w in words if w["word"] not in {"a", "the", "and", "then"})):
+            return ""
         from .plans import accepted_sequence
         return accepted_sequence(result)
     action = command.action
+    if action == "display" and command.target in {"focus_off", "focus_on"}:
+        return ""
     if phrase not in PHRASES and phrase not in ANGLES:
         # Vosk can form more valid direction/duration combinations than the
         # example phrases used to train the decoder. Require a full parse.
-        if action not in {"forward", "back", "strafe_left", "strafe_right",
+        if action not in {"forward", "back", "strafe_left", "strafe_right", "status", "select", "display", "orient",
                           "livestock", "harvest", "pickup", "place_table", "open_table", "close_table",
-                          "tools", "mine", "quarry", "surface", "mark_home", "home"}:
+                          "tools", "mine", "quarry", "diamonds", "ore_view", "surface", "mark_home", "home"}:
             return ""
     if action == "stop":
         return "stop"
@@ -386,6 +490,12 @@ def accepted(result):
     # These articles and short prepositions don't determine the action or
     # target. Keep both the verb and noun mandatory and high confidence.
     optional = {"a", "the", "that", "to", "at"}
+    if action in {"diamonds", "quarry", "mine"}:
+        # Polite prefixes compete with each other. The resource, quantity,
+        # direction and action still need the full .90 confidence below.
+        optional.update({"could", "would", "can", "you", "please"})
+    if action == "status":
+        optional.update({"am", "is"})
     if action == "mark_home":
         optional.add("is")
     if action == "harvest" and phrase.endswith((" tree down", " tree now")):
@@ -396,8 +506,8 @@ def accepted(result):
     significant = [w["conf"] for w in words if w["word"] not in optional]
     # Changing a block needs a clear verb and object. Sound-alikes such as
     # "play" and "place" can score well on the rest of the phrase.
-    if (command.target == "pointed" or action in {"break", "place", "place_table", "mine", "quarry",
-                                                  "harvest", "livestock"}) and min(significant) < .90:
+    if (command.target == "pointed" or action in {"select", "break", "place", "place_table", "mine", "quarry",
+                                                  "diamonds", "harvest", "livestock"}) and min(significant) < .90:
         return ""
     if min(significant) < .60 or sum(significant)/len(significant) < .83:
         return ""
@@ -424,19 +534,35 @@ class Decoder:
         lib.vosk_set_log_level(-1)
         self.model_lock = threading.Lock()
         self.veto = False
+        self.enhanced = False
+        self.heard = ""
+        self._clip = None
         self.model = lib.vosk_model_new(os.fsencode(DATA/MODEL))
         self.rec = None
         if not self.model:
             raise Fault("Unable to load the local speech model")
 
-    def start(self):
+    def prepare(self):
+        from . import speaker
+        from .parakeet import prepare
+        self.enhanced = prepare() is not None
+        speaker.prepare()
+
+    def start(self, *, stop_only=False):
         self.reset()
         self.rec = self.lib.vosk_recognizer_new_grm(self.model, RATE, GRAMMAR)
         if not self.rec:
             raise Fault("Unable to initialize voice commands")
         self.lib.vosk_recognizer_set_words(self.rec, 1)
+        self._clip = None if stop_only else bytearray()
 
     def feed(self, pcm):
+        if self._clip is not None:
+            if len(self._clip) + len(pcm) <= RATE * 6:
+                self._clip.extend(pcm)
+            else:
+                self._clip.clear()
+                self._clip = None
         rc = self.lib.vosk_recognizer_accept_waveform(self.rec, pcm, len(pcm))
         if rc < 0:
             raise Fault("Audio decoder error")
@@ -449,11 +575,38 @@ class Decoder:
         try:
             result = json.loads(self.lib.vosk_recognizer_final_result(self.rec))
             decoded = result.get("text", "")
+            self.heard = decoded if _valid_words(result) else ""
+            self.weakest = min((w["conf"] for w in result["result"] if w["word"] not in {"a", "the"}),
+                               default=0.) if self.heard else 0.
             # A rejected destructive verb must not be reinterpreted as a
             # different action on the unrestricted navigation pass.
             self.veto = _veto(decoded) or bool(_UNSAFE_RETRY.intersection(decoded.split()))
             self.compound = bool({"and", "then"}.intersection(decoded.split()))
             exact = accepted(result)
+            self.mining_match = False
+            if not exact and self.heard in _SHORT and getattr(self, "_clip", None):
+                # Never supply a new verb or change a direction. The complete
+                # phrase must agree and the first verb must already be clear.
+                verb, direction = result["result"]
+                if verb["conf"] >= .90 and direction["conf"] >= .40:
+                    other = self._recognize(bytes(self._clip), _SHORT_GRAMMAR)
+                    if (_valid_words(other) and other["text"] == self.heard
+                            and other["result"][0]["conf"] >= .60
+                            and other["result"][1]["conf"] >= (.75 if direction["conf"] >= .65 else .90)):
+                        exact = self.heard
+            if exact and exact.startswith(("mine", "dig ")) and getattr(self, "_clip", None):
+                grammar = _SHORT_GRAMMAR if exact == "mine down" else _MINING_GRAMMAR
+                check = self._recognize(bytes(self._clip), grammar)
+                if _valid_words(check) and check["text"] == self.heard:
+                    scores = [w["conf"] for w in check["result"]]
+                    self.mining_match = min(scores) >= .90
+                    # Only permit a softer corroborating vote if the primary
+                    # model independently recognized the entire short command.
+                    if self.weakest >= .98 and self.heard == exact:
+                        if exact == "mine":
+                            self.mining_match = scores[0] >= .75
+                        elif exact == "mine down":
+                            self.mining_match = scores[0] >= .60 and scores[1] >= .95
             self.hint = "" if exact else navigation_hint(result)
             return exact
         finally:
@@ -468,6 +621,9 @@ class Decoder:
         if not isinstance(pcm, (bytes, bytearray)) or len(pcm) % 2 or not RATE <= len(pcm) <= RATE*15:
             return ""
         pcm = bytes(pcm)
+        if getattr(self, "enhanced", False):
+            from .parakeet import recognize
+            return recognize(pcm)
         raw = self._recognize(pcm)
         if not _valid_words(raw) or _veto(raw["text"]):
             return ""
@@ -475,10 +631,10 @@ class Decoder:
         from .dictation import recognize
         free = transcript(raw)
         words = set(raw["text"].split())
-        if free and eligible(free, speech=True) and "cheap" not in words:
-            return free
         if len(words) < 2 or words & _UNSAFE_RETRY:
             return ""
+        if free and eligible(free, speech=True) and "cheap" not in words:
+            return free
         # Recover missed phrases without forcing a small command grammar.
         # A second recognizer never overrides a veto, supplies a new verb
         # for a block change, or erases the end of a compound instruction.
@@ -496,25 +652,32 @@ class Decoder:
                 return ""
         return context
 
-    def _recognize(self, pcm):
+    def _recognize(self, pcm, grammar=None):
         lib = self.lib
         with self.model_lock:
             if not self.model:
                 return {}
-            rec = lib.vosk_recognizer_new(self.model, RATE)
+            rec = (lib.vosk_recognizer_new_grm(self.model, RATE, grammar) if grammar
+                   else lib.vosk_recognizer_new(self.model, RATE))
         if not rec:
             raise Fault("Unable to initialize local transcription")
         try:
             lib.vosk_recognizer_set_words(rec, 1)
-            # Submit the whole turn at once. Never promote an early endpoint
-            # when a later word could change the meaning of the request.
-            if lib.vosk_recognizer_accept_waveform(rec, pcm, len(pcm)) < 0:
-                raise Fault("Local transcription failed")
+            # Preserve streaming feature windows on the short-word recheck.
+            # Always include the tail even if Vosk signals an early endpoint.
+            size = RATE // 25 if grammar else len(pcm)
+            for start in range(0, len(pcm), size):
+                block = pcm[start:start+size]
+                if lib.vosk_recognizer_accept_waveform(rec, block, len(block)) < 0:
+                    raise Fault("Local transcription failed")
             return json.loads(lib.vosk_recognizer_final_result(rec))
         finally:
             lib.vosk_recognizer_free(rec)
 
     def reset(self):
+        if getattr(self, "_clip", None) is not None:
+            self._clip.clear()
+            self._clip = None
         if self.rec:
             self.lib.vosk_recognizer_free(self.rec)
             self.rec = None

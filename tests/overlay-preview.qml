@@ -11,7 +11,8 @@ Window {
     height: states.y + states.height + 32
     readonly property var examples: [
         {mode: "idle", armed: true},
-        {mode: "listen", armed: true, mic: true, title: "Face that tree", detail: "Super + Shift + ] to mute"},
+        {mode: "listen", armed: true, mic: true, voiceFocus: true, filtering: true, expanded: true,
+         title: "Listening…", detail: "Super + Shift + ] to mute"},
         {mode: "busy", armed: true, mic: true, title: "Checking the crosshair on the tree",
          stage: "Verifying", source: "Luna", detail: "Say stop or press Ctrl + Shift + F10"},
         {mode: "busy", armed: true, mic: true, title: "House   ·   8.7 blocks away",
@@ -64,7 +65,11 @@ Window {
                                 if (luna) waitSeconds = 4
                                 receive({mode: "signals", signals: {
                                     health: 17, maxHealth: 20, air: 300, maxAir: 300, bearing: "NW",
-                                    held: listening ? "air" : "oak_planks", count: 32,
+                                    held: listening ? "stone_pickaxe" : "oak_planks", count: listening ? 1 : 32,
+                                    slot: 3, armor: 8, food: 15, dayTime: 9350, weather: "clear",
+                                    dimension: "overworld", speed: 0, entities: [],
+                                    durability: listening ? {remaining: 86, max: 131} : null,
+                                    supplies: {logs: 7, planks: 32, sticks: 8, cobblestone: 23, torches: 12, freeSlots: 9},
                                     crosshair: listening || (working && !luna) ? null : {id: "oak_log", distance: 3.3},
                                     ahead: {kind: warning ? "water" : working && !luna ? "step" : "clear", distance: 1.4},
                                     goal: working && !luna ? {id: "oak_door", distance: 8.3, direction: "right", angle: 37} : null

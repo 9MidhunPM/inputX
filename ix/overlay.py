@@ -16,6 +16,10 @@ class Overlay:
         self.proc = self.conn = None
         self.placement = {}
         self.live = self.armed = self.mic = False
+        self.focus_voice = False
+        self.focus_paused = False
+        self.filtering = False
+        self.expanded = False
         self.foreground = "-"
         self.pictures = None
         self.voice_enabled = True
@@ -117,6 +121,7 @@ class Overlay:
         # Session.progress can prepend a step counter to the stage.
         cloud = stage == "Luna" or mode == "busy" and stage.endswith(("Luna", "Vision", "Verifying"))
         event = dict(self.placement, mode=mode, title=title[:260], detail=detail[:120], level=level,
+                     voiceFocus=self.focus_voice, filtering=self.filtering, expanded=self.expanded,
                      source="Luna" if cloud else "Local",
                      armed=self.armed, live=self.live, mic=self.mic or mode == "listen", stage=stage[:18])
         self._send(event)

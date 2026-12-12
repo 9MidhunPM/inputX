@@ -75,6 +75,7 @@ class Memory:
     def __init__(self):
         self.world = self.entry = self.previous = None
         self.table = self.mine = None
+        self.last_target = None
 
     def observe(self, view):
         if self.world != view.get("world"):

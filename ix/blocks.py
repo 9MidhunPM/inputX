@@ -1,4 +1,4 @@
-"""One deliberate interaction with a verified target, never a repeat click."""
+"""Guarded interactions with individually verified blocks and inventory slots."""
 from collections import Counter
 import math
 
@@ -7,6 +7,8 @@ from .craft_space import check_space
 from .desktop import Fault
 from .plant import _slot
 from .routes import planned_door
+
+SOIL = frozenset({"dirt", "rooted_dirt", "grass_block", "podzol", "coarse_dirt"})
 
 
 def _point(obj):
@@ -17,9 +19,16 @@ def _label(name):
     return name.replace("_", " ")
 
 
-def _block(session, bridge, placing):
-    session.progress("Checking the block under your crosshair", "Planning")
-    before = bridge.read("block")
+def block_pin(view):
+    """Keep the original block private while its picture card is on screen."""
+    hit = view["hit"]
+    return "mining", view["world"], _point(hit), hit["id"], hit["face"]
+
+
+def _block(session, bridge, placing, *, before=None, report=True):
+    if before is None:
+        session.progress("Checking the block under your crosshair", "Planning")
+        before = bridge.read("block")
     hit = before["hit"]
     if not hit:
         raise Fault("Aim directly at a nearby block")
@@ -70,12 +79,62 @@ def _block(session, bridge, placing):
         if block == expected:
             if seen:
                 message = "Placed one " + _label(held) if placing else "Broke one " + _label(hit["id"])
-                session.report(message)
+                if report:
+                    session.report(message)
                 return
             seen = True
         elif seen or block != original:
             break
     raise Fault("I couldn't confirm the block change. I won't try again automatically")
+
+
+def _soil(session, bridge, multiple, start):
+    """Mine the aimed soil, optionally its two neighbors on the same exposed face."""
+    session.progress("Checking for dirt under the crosshair", "Planning")
+    hit = start["hit"]
+    if not hit or hit["id"] not in SOIL:
+        raise Fault("Aim at dirt or a grass block within reach")
+    if not multiple:
+        _block(session, bridge, False, before=start)
+        return
+    x, y, z = _point(hit)
+    face = hit["face"]
+    # A short row across the visible surface. Never tunnel through the
+    # first hole, search for new patches, or move the player to reach one.
+    across_x = (face in {"north", "south"} or
+                face in {"up", "down"} and abs(z+.5-start["z"]) >= abs(x+.5-start["x"]))
+    dx, dz = (1, 0) if across_x else (0, 1)
+    height = y + {"up": .97, "down": .03}.get(face, .5)
+    slot = start["selected"]
+    _block(session, bridge, False, before=start, report=False)
+    count = 1
+    for side in (-1, 1):
+        session.check()
+        target = x+side*dx, y, z+side*dz
+        tx, _, tz = target
+        if abs(start["x"]-tx-.5) < .8 and abs(start["z"]-tz-.5) < .8:
+            continue
+        session.waypoint(tx+.5, height, tz+.5)
+        session.progress(f"Mined {count}   ·   Checking adjacent dirt", "Mining")
+        bridge.face(tx+.5, height, tz+.5)
+        view = bridge.read("block")
+        # The first dirt drop can be picked up into a previously empty
+        # hand while standing still. A different tool is never substituted.
+        held = view["items"][slot]
+        auto_pickup = start["items"][slot] == "air" and held in SOIL
+        if (view["world"] != start["world"] or not view["grounded"] or view["flying"]
+                or math.dist(_point(view), _point(start)) > .06 or view["selected"] != slot
+                or (held != start["items"][slot] and not auto_pickup) or view["offhand"] != start["offhand"]):
+            raise Fault(f"Mined {count}   ·   Stopped because your position or held item changed")
+        next_hit = view["hit"]
+        if (not next_hit or _point(next_hit) != target or next_hit["face"] != face
+                or next_hit["id"] not in SOIL or view.get("safeBreak") is not True):
+            continue
+        _block(session, bridge, False, before=view, report=False)
+        count += 1
+    session.check()
+    bridge.rotate(start["yaw"], start["pitch"])
+    session.report(f"Mined {count} dirt block{'s' if count != 1 else ''} within reach")
 
 
 def _door(session, bridge):
@@ -239,8 +298,19 @@ def _craft(session, bridge, target):
 def perform(session, bridge, cmd):
     if cmd != Command(cmd.action, target=cmd.target):
         raise Fault("One interaction at a time")
-    if cmd.action in {"break", "place"} and cmd.target == "block":
-        _block(session, bridge, cmd.action == "place")
+    if cmd.action == "break" and cmd.target in {"block", "dirt", "dirt_blocks"}:
+        session.progress("Checking the block under your crosshair", "Planning")
+        before = bridge.read("block")
+        pin = getattr(session, "plan_target", None)
+        if isinstance(pin, tuple) and pin[:1] == ("mining",) and (
+                not before["hit"] or block_pin(before) != pin):
+            raise Fault("Your crosshair moved. Choose the block again")
+        if cmd.target == "block":
+            _block(session, bridge, False, before=before)
+        else:
+            _soil(session, bridge, cmd.target == "dirt_blocks", before)
+    elif cmd.action == "place" and cmd.target == "block":
+        _block(session, bridge, True)
     elif cmd.action == "use" and cmd.target == "door":
         _door(session, bridge)
     elif (cmd.action == "equip" and cmd.target == "sapling"

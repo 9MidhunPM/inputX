@@ -40,6 +40,24 @@ def _target(obj, kinds, distance):
                 distance=_number(obj["distance"], distance))
 
 
+def _supplies(view):
+    """Only selected totals leave the bridge. Never send slot lists to the display."""
+    totals = dict(logs=0, planks=0, sticks=0, cobblestone=0, torches=0, freeSlots=0)
+    for name, count in zip(view["items"], view["counts"]):
+        _integer(count, 99)
+        if not isinstance(name, str):
+            raise ValueError
+        if name == "air":
+            totals["freeSlots"] += 1
+        elif name.endswith("_log") and not name.startswith("stripped_"):
+            totals["logs"] += count
+        elif name.endswith("_planks"):
+            totals["planks"] += count
+        elif name in ("stick", "cobblestone", "torch"):
+            totals[{"stick":"sticks", "cobblestone":"cobblestone", "torch":"torches"}[name]] += count
+    return totals
+
+
 def _bearing(view, x, z):
     """Minecraft yaw is clockwise from south. Angles here are relative to the camera."""
     dx, dz = x - view["x"], z - view["z"]
@@ -125,7 +143,7 @@ def decode(view):
             dayTime=_integer(s["dayTime"], 23999), dimension=_id(s["dimension"]),
             weather=_choice(s["weather"], {"clear", "rain", "thunder"}),
             slot=slot+1, held=_id(view["items"][slot]), count=_integer(view["counts"][slot], 99),
-            durability=durability,
+            durability=durability, supplies=_supplies(view),
             crosshair=None if s["crosshair"] is None else _target(s["crosshair"], {"block", "entity"}, 64),
             ahead=_target(s["ahead"], kinds, 3),
             entities=[dict(id=_id(e["id"]), side=_choice(e["side"], {"left", "center", "right"}),

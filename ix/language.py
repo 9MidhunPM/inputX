@@ -5,12 +5,18 @@ import re
 
 from .commands import (LIVESTOCK, NUMBER_WORDS, STATUS_QUESTIONS, TREE_SPECIES,
                        parse, request_text, requested_species)
+from .intent_match import task
 from .luna import MODEL, Perception
 from .plans import split_plan
 
 # These are local program constants. No model text is ever passed to a
 # dispatcher, a key binding or even the parser as a new command.
 _ACTIONS = (
+    "mine a staircase down", "keep digging down", "continue digging", "find diamonds",
+    *(f"get {n} diamonds" for n in range(1, 9)),
+    *(f"dig until i have {n} diamonds" for n in range(1, 9)),
+    *(f"collect {n} cobblestone" for n in range(1, 17)),
+    "mine the dirt", "mine the dirt blocks", "look straight ahead", "craft an iron pickaxe",
     "jump", "turn around", "turn left", "turn right", "look up", "look down",
     "walk forward", "move backwards", "strafe left", "strafe right",
     *(f"{move} for {n} seconds" for n in range(1, 11)
@@ -54,6 +60,28 @@ one break in reach. Never infer breaking from looking, moving or finding.
 For a named species use the tree action. The game filters the species locally.
 Find an animal or tree to report its location. Look turns only. Walking stops
 nearby. "Bring me beside" or "get me close to" an animal means walk to it.
+"Pan left" turns the camera. "Step left" moves sideways. Preserve the side.
+"What do I have left?" asks about supplies. Questions about the time, weather,
+facing direction, held item, terrain, health and food each have local readouts.
+Choose the requested OUTCOME even when the player describes it indirectly.
+A single goal already includes its required actions. Do not invent a fixed path.
+To obtain, collect, hunt for or mine diamonds, use "get N diamonds" with N the
+requested new inventory gain or 1 if unspecified, including "get diamonds" and
+"mine and explore until I find diamonds". This goal checks tools, digs a safe
+staircase, explores and verifies a pickup. A question about visible diamonds or
+"find diamonds" alone means "find diamonds" (read only). Never replace a tool,
+diamond block or crafting request with diamond collection. A requested inventory
+total such as "until we have three diamonds" uses "dig until i have 3 diamonds".
+For "resume mining" without a direction use "continue digging" to rejoin the
+recorded excavation only. Walking down a tunnel never authorizes mining.
+For digging down use "mine a staircase down"; for resuming, keeping on, digging
+deeper or extending the stairs use "keep digging down". These are bounded safe
+descents. Never use camera movement for digging. Never dig vertically underfoot.
+For cobblestone use "collect N cobblestone" to reach that inventory amount.
+Use "mine the dirt blocks" for the dirt ahead. Never turn a requested material,
+quantity or digging direction into a generic block break.
+If the player wants several separate supported actions, produce ordered steps.
+Do not require set wording. Return clarify only when intent really is ambiguous.
 "Is there a sheep near me?" or "there's a sheep in front of us" means
 find that sheep, never approach it. "Get timber from a tree" means mine it.
 Preserve requested times and numbers exactly or return unsupported. Never invent
@@ -78,11 +106,22 @@ _GAME_SPEECH = re.compile(
     r"trees?|wood|saplings?|trunks?|logs?|timber|planks?|boards?|sticks?|torches?|"
     rf"(?:find|face|locate|approach|look at) (?:an? |the |that )?(?:nearest |closest )?"
     rf"(?:{'|'.join(species.replace('_', ' ') for species in TREE_SPECIES)})|"
-    r"blocks?|stone|cobblestone|dirt|ore|pickaxe|axe|craft(?:ing)?|mine|harvest|"
+    r"blocks?|stone|cobble ?stone|dirt|ores?|diamonds?|pickaxe|axe|craft(?:ing)?|mine|harvest|"
+    r"dig(?:ging)?|mining|staircase|tunnel(?:ling|ing)?|deeper|downwards?|underground|"
+    r"hotbar|sunset|weather|time|rain|night|daylight|supplies|resources|health|terrain|heading|"
     r"sheep|cows?|pigs?|chickens?|wool|woolly|fluffy|animals?|mobs?|village|house|cottage|hut|"
     r"building|door|entrance|chest|water|lake|river|path|stairs?|surface|base|home|"
     r"walk|jump|sprint|strafe|forwards?|backwards?|left|right|look up|look down|"
     r"bring me|move me|take me|show me|go over|go ahead|turn around|head towards?)\b")
+_REQUEST = re.compile(
+    r"(?:what|where|which|why|how|when|is|are|am i|do i|do you|does|have i|could i|can i|"
+    r"tell me|check|describe|show|see|spot|locate|find|identify|is there|there's|there is|i see|"
+    r"i can see|turn|face|look|aim|point|focus|rotate|move|go|walk|travel|take|bring|lead|"
+    r"get|step|back|head|approach|navigate|follow|keep|enter|leave|exit|return|jump|hop|"
+    r"open|close|switch|select|choose|equip|use|pick|craft|make|build|put|place|plant|"
+    r"resume|continue|carry on|extend|pan|scan|explore|search|hunt|fetch|gather|stock|obtain|"
+    r"grab|prepare|produce|retrieve|acquire|secure|tunnel|excavate|i want|i need|i could use|let.?s|we need|"
+    r"mine|break|dig|cut|chop|gather|collect|harvest|bust|remove|save|mark|remember)\b")
 
 
 def eligible(text, *, speech=False):
@@ -94,7 +133,13 @@ def eligible(text, *, speech=False):
         return False
     if re.search(r"\bif\b", phrase) and not re.search(r"\b(tell|show|check|see|know|find out) (me )?if\b", phrase):
         return False
-    return not speech or (len(phrase.split()) >= 3 and bool(_GAME_SPEECH.search(phrase)))
+    if not speech:
+        return True
+    # A game noun on its own is common in conversation. Require a question
+    # or a request as well before any unfamiliar speech can leave the device.
+    request = request_text(phrase)
+    return bool(task(request) or
+                len(phrase.split()) >= 3 and _REQUEST.match(request) and _GAME_SPEECH.search(request))
 
 
 def payload(text):
@@ -126,20 +171,117 @@ def _decode(data):
         raise ValueError("Luna returned an incomplete plan. Try the request again.") from exc
 
 
+_DIRECTIONS = {
+    "left": {"left", "leftward", "leftwards", "counterclockwise", "anticlockwise"},
+    "right": {"right", "rightward", "rightwards", "clockwise"},
+    "up": {"up", "upwards", "upward", "sky", "higher"},
+    "down": {"down", "downward", "downwards", "ground", "lower"},
+    "forward": {"ahead", "straight", "forward", "forwards", "front"},
+    "back": {"back", "backwards", "backward", "reverse"},
+}
+_SUBJECTS = {
+    "tree": {"tree", "trees", "wood", "log", "logs", "timber", "trunk"},
+    "house": {"house", "hut", "cottage", "building", "home", "inside", "outside"},
+    "door": {"door", "doorway", "entrance", "exit"},
+    "chest": {"chest", "storage", "box"},
+    "water": {"water", "river", "lake", "pond", "ocean", "sea"},
+    "pointed": {"block", "crosshair", "cursor"},
+}
+_LOOK = {"look", "looking", "face", "aim", "focus", "turn", "point", "rotate", "pan", "camera", "view"}
+_WALK = {"walk", "walking", "go", "take", "approach", "step", "get", "head", "move", "bring",
+         "navigate", "travel", "lead", "come", "reach", "beside", "toward", "towards"}
+
+
+def _check_meaning(clause, cmd, previous):
+    """Reject a different side, substituted destination or extra player action."""
+    words = set(re.findall("[a-z]+", clause))
+    action = cmd.action
+    expected = task(clause)
+    if action in {"diamonds", "ore_view", "mine", "quarry"} or expected:
+        if expected != cmd:
+            raise ValueError("I couldn't verify the resource, amount or direction. No mining started.")
+        return
+    if words & {"diamond", "diamonds", "digging", "mining", "deeper", "excavate"} or (
+            words & {"dig", "mine"} and words & {"down", "downward", "downwards"} and "tree" not in words):
+        raise ValueError("I couldn't verify what to mine. No blocks changed.")
+    if action == "livestock":
+        action = {"walk": "approach", "look": "face", "find": "find"}[cmd.after]
+    if action in {"find", "face", "approach"}:
+        same = previous and previous.target == cmd.target and words & {"it", "there", "that"}
+        if cmd.target in _SUBJECTS and not (same or words & _SUBJECTS[cmd.target]
+                or cmd.target == "tree" and requested_species(clause)):
+            raise ValueError("Please name the same destination for each step.")
+        if (action == "approach" and (not words & _WALK or words & _LOOK and not
+                words & (_WALK - {"toward", "towards", "beside"}))
+                or action == "face" and not words & _LOOK
+                or action == "find" and words & (_WALK | _LOOK) and not words & {
+                    "where", "whether", "if", "is", "see", "find", "show", "locate", "spot"}):
+            raise ValueError("Please say find, look at, or walk to the target.")
+        if cmd.after == "open" and "open" not in words:
+            raise ValueError("Please ask explicitly before opening a door.")
+    if cmd.degrees == 180:
+        if not words & {"around", "behind", "back", "backward", "backwards"}:
+            raise ValueError("Please say turn around to look behind you.")
+    elif action.removeprefix("strafe_") in _DIRECTIONS:
+        direction = action.removeprefix("strafe_")
+        if not words & _DIRECTIONS[direction]:
+            raise ValueError("I couldn't confirm the direction. Please say it again.")
+        if (action.startswith("strafe_") and not words & (_WALK | {"sidestep", "strafe", "slide"})
+                or action in {"left", "right", "up", "down"} and words & {"step", "strafe", "sidestep", "walk"}):
+            raise ValueError("Please clarify whether to turn or move sideways.")
+    if action == "jump" and not words & {"jump", "hop", "leap", "bounce"}:
+        raise ValueError("I didn't hear a request to jump.")
+    if action == "break" and cmd.target in {"dirt", "dirt_blocks"}:
+        if ("dirt" not in words or ("blocks" in words) != (cmd.target == "dirt_blocks")
+                or words & {"stone", "ore", "down", "below", "underneath", "grass"}
+                or any(t.isdigit() or t in NUMBER_WORDS for t in clause.split())):
+            raise ValueError("Please confirm the material and how many blocks to mine.")
+    elif action == "break" and words & {"dirt", "grass", "stone", "blocks", "down", "underneath"}:
+        raise ValueError("Please aim and say mine the dirt blocks or mine that block.")
+    if action == "use" and not ("open" in words and ("door" in words or previous and previous.target == "door")):
+        raise ValueError("Please ask explicitly before opening a door.")
+    if action in {"craft", "tools"}:
+        if not words & {"make", "craft", "build", "create", "produce", "prepare", "turn"}:
+            raise ValueError("Please name what you want to craft.")
+        product = cmd.target
+        wanted = {"stick": {"stick", "sticks"}, "planks": {"planks", "plank", "boards"},
+                  "torch": {"torch", "torches"}, "crafting_table": {"table", "workbench"}}
+        if product in wanted and not words & wanted[product]:
+            raise ValueError("I couldn't confirm which item to craft.")
+        if action == "tools":
+            material, tool = product.split("_", 1)
+            named = words & {"wooden", "wood", "stone", "iron", "gold", "golden", "diamond"}
+            if (tool not in clause.replace("pick axe", "pickaxe").split() or
+                    named and material not in named and not (material == "wooden" and "wood" in named)):
+                raise ValueError("Please check the requested tool and material.")
+    if action == "jump" and (words & {"twice", "thrice", "times"} or any(w.isdigit() for w in clause.split())):
+        raise ValueError("I can jump once per request.")
+
+
 def _validate(text, steps):
-    phrase = request_text(text.casefold().strip())
+    if not eligible(text) or not steps or len(steps) > 5 or any(s not in _COMMANDS for s in steps):
+        raise ValueError("I couldn't verify the request.")
+    phrase = request_text(text.casefold().strip().rstrip(".?!"))
     words = set(re.findall("[a-z]+", phrase))
-    question = re.match(r"(?:what|where|why|which|how|is|are|was|does|do you|see|tell me|check if|"
+    # Bind a stated total locally even when Luna returned the right quantity
+    # as a pickup count. Never change the amount or turn a query into a dig.
+    requested = task(phrase)
+    if (requested and requested.action == "diamonds" and requested.after == "total"
+            and steps == [f"get {requested.target} diamonds"]):
+        steps = [f"dig until i have {requested.target} diamonds"]
+    question = re.match(r"(?:what|where|why|which|how|is|are|was|does|can i|could i|should i|do you|see|tell me|check if|"
                         r"there['’]?s|there is|i see|i can see)\b", phrase)
-    if question and (len(steps) != 1 or _COMMANDS[steps[0]].action not in {"status", "describe", "find"}
+    if question and (len(steps) != 1 or _COMMANDS[steps[0]].action not in {"status", "describe", "find", "ore_view"}
                      and _COMMANDS[steps[0]].after != "find"):
         raise ValueError("Please ask for a location or description separately from an action.")
     # Explicit evidence is required for changing the world. No model can
-    # select the animal interaction, start an excavation, or repeat a break.
+    # invent an excavation or add an extra block change.
     changes = {"harvest": {"chop", "cut", "mine", "harvest", "fell", "gather", "collect", "break"},
                "break": {"break", "mine", "dig", "remove", "destroy", "bust", "smash"},
                "place": {"place", "put", "set"}, "plant": {"plant", "grow", "place"},
                "place_table": {"place", "put", "set"}, "mark_home": {"mark", "save", "remember", "set"}}
+    if len(steps) > 1 and any(_COMMANDS[s].action in {"diamonds", "ore_view"} for s in steps):
+        raise ValueError("Please request the diamond goal separately so I can verify collection.")
     if len(steps) > 1 and not words & {"and", "then", "after", "before", "next", "finally"}:
         raise ValueError("I heard more than one action. Please give them in order.")
     if len(set(steps)) != len(steps):
@@ -154,17 +296,28 @@ def _validate(text, steps):
         raise ValueError("I can't choose a specific kind of sapling yet.")
     if words & {"wood", "timber", "logs"} and ("tree" in words or species):
         changes["harvest"].update({"get", "bring", "fetch"})
+    clauses = re.split(r"\s+(?:and then|then|and|after that|next|finally)\s+", phrase)
+    if len(steps) == 1:
+        if len(clauses) > 1 and "then" in words:
+            raise ValueError("I couldn't account for every step. Please try again.")
+        clauses = [phrase]
+    elif len(clauses) != len(steps):
+        raise ValueError("Use 'then' between the steps so I can check their order.")
     changed = set()
-    for step in steps:
+    for index, step in enumerate(steps):
         cmd = _COMMANDS[step]
+        _check_meaning(clauses[index], cmd, _COMMANDS[steps[index-1]] if index else None)
+        clause_words = set(re.findall("[a-z]+", clauses[index]))
         if cmd.action in changes:
             targets = {"harvest": {"tree", "wood", "timber", "logs", "trunk"},
                        "break": {"block"}, "place": {"block"}, "place_table": {"table", "workbench"},
                        "plant": {"tree", "sapling"}, "mark_home": {"home", "base", "spot"}}
+            if cmd.target in {"dirt", "dirt_blocks"}:
+                targets["break"] = {"dirt"}
             named_tree = cmd.action == "harvest" and species
-            if (cmd.action in changed or not words & changes[cmd.action]
-                    or not (words & targets[cmd.action] or named_tree)
-                    or cmd.after == "axe" and "axe" not in words):
+            if (cmd.action in changed or not clause_words & changes[cmd.action]
+                    or not (clause_words & targets[cmd.action] or named_tree)
+                    or cmd.after == "axe" and "axe" not in clause_words):
                 raise ValueError("Please name the action and target before I change a block.")
             changed.add(cmd.action)
         if cmd.action == "livestock" and not words & {cmd.target, cmd.target+"s"} and not (
@@ -193,7 +346,7 @@ def _validate(text, steps):
 
 def translate(session, frame, text):
     """Interpret one eligible text request. Recheck the view before accepting it."""
-    session.progress("Understanding your request", "Luna")
+    session.progress("Understanding “" + text[:100] + "”", "Luna")
     print("Luna • interpreting request", flush=True)
     data, _ = Perception(session).ask("responses", payload(text), frame)
     result = _decode(data)
