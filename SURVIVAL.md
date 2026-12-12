@@ -1,6 +1,6 @@
 # Playing Survival with InputX
 
-Use the [InputX 1.4.3 setup](START.md#setup-on-another-arch-machine) in a private Survival world. Start in first person on dry ground with the HUD visible. Leave several inventory slots free and empty your offhand. These commands work offline with `./inputx --voice`.
+Use the [InputX 1.4.4 setup](START.md#setup-on-another-arch-machine) in a private Survival world. Start in first person on dry ground with the HUD visible. Leave several inventory slots free and empty your offhand. These commands work offline with `./inputx --voice`.
 
 Press **Super + Shift + [** to arm, then **Super + Shift + ]** to listen. Give one request at a time, or press **Super + F9** to type. **Ctrl + Shift + F10** releases controls and disarms. Completed changes stay in the world.
 

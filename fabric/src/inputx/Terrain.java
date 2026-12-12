@@ -29,6 +29,8 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 /** Local walking surfaces and line of sight to one previously chosen landmark. */
 public final class Terrain {
@@ -171,6 +173,18 @@ public final class Terrain {
                 && hit.getDirection() == Direction.UP;
     }
 
+    // Ground selection and revalidation must see the same supporting surface.
+    // Leave the normal outline and fluid tests intact for everything else.
+    static BlockHitResult groundRay(BlockGetter level, Vec3 eye, Vec3 end, CollisionContext context) {
+        return level.clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, context) {
+            @Override
+            public VoxelShape getBlockShape(BlockState state, BlockGetter world, BlockPos at) {
+                if (undergrowth(state) && state.getFluidState().isEmpty()) return Shapes.empty();
+                return super.getBlockShape(state, world, at);
+            }
+        });
+    }
+
     static Vec3 groundAim(BlockGetter level, BlockPos at, Vec3 eye, CollisionContext context,
                           List<AABB> occupied) {
         BlockState floor = level.getBlockState(at);
@@ -181,7 +195,7 @@ public final class Terrain {
         Vec3 target = Vec3.upFromBottomCenterOf(at, 1);
         // Extend just through the top surface to include the endpoint.
         Vec3 end = eye.add(target.subtract(eye).scale(1.00001));
-        var hit = level.clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, context));
+        var hit = groundRay(level, eye, end, context);
         return top(hit) && hit.getBlockPos().equals(at) ? target : null;
     }
 
@@ -222,7 +236,7 @@ public final class Terrain {
         LocalPlayer player = mc.player;
         Vec3 eye = player.getEyePosition();
         Vec3 end = eye.add(player.getViewVector(1).scale(24));
-        var hit = mc.level.clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, player));
+        var hit = groundRay(mc.level, eye, end, CollisionContext.of(player));
         if (!top(hit) || eye.distanceToSqr(hit.getLocation()) > 24 * 24
                 || obstructed(mc.level, player, eye, hit.getLocation())) return out;
         BlockPos at = hit.getBlockPos();

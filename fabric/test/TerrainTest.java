@@ -12,9 +12,11 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagLoader;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.SegmentableBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -25,6 +27,7 @@ import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.block.state.properties.StairsShape;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
@@ -183,6 +186,40 @@ public final class TerrainTest implements BlockGetter {
         }
     }
 
+    private void groundCover() {
+        blocks.clear();
+        BlockPos floor = target.below();
+        Vec3 top = Vec3.upFromBottomCenterOf(floor, 1);
+        Vec3 end = eye.add(top.subtract(eye).normalize().scale(24));
+        blocks.put(floor, Blocks.GRASS_BLOCK.defaultBlockState());
+        BlockState litter = Blocks.LEAF_LITTER.defaultBlockState().setValue(SegmentableBlock.AMOUNT, 4);
+        blocks.put(target, litter);
+        var ordinary = clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, context));
+        check(ordinary.getBlockPos().equals(target), "Ordinary interaction still targets litter");
+        for (BlockState cover : List.of(litter, Blocks.SHORT_GRASS.defaultBlockState(),
+                Blocks.TALL_GRASS.defaultBlockState(), Blocks.FERN.defaultBlockState(),
+                Blocks.SHORT_DRY_GRASS.defaultBlockState(), Blocks.TALL_DRY_GRASS.defaultBlockState(),
+                Blocks.LARGE_FERN.defaultBlockState())) {
+            blocks.put(target, cover);
+            var hit = Terrain.groundRay(this, eye, end, context);
+            check(hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(floor)
+                    && hit.getDirection() == Direction.UP, "Select grass block below dry cover");
+            check(top.equals(Terrain.groundAim(this, floor, eye, context, List.of())), "Dry covered ground");
+        }
+        blocks.put(target, litter);
+        check(Terrain.groundAim(this, floor, eye, context, List.of(new AABB(target))) == null, "Occupied litter");
+        blocks.put(target.above(), Blocks.STONE.defaultBlockState());
+        check(Terrain.groundAim(this, floor, eye, context, List.of()) == null, "Low ceiling above litter");
+        blocks.remove(target.above());
+        BlockPos between = new BlockPos(0, 0, 2);
+        for (Block b : List.of(Blocks.WATER, Blocks.LAVA, Blocks.COBWEB, Blocks.STONE)) {
+            blocks.put(between, b.defaultBlockState());
+            check(Terrain.groundRay(this, eye, end, context).getBlockPos().equals(between),
+                    "Obstruction before covered ground");
+            check(Terrain.groundAim(this, floor, eye, context, List.of()) == null, "Lost covered ground");
+        }
+    }
+
     public static void main(String[] args) {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
@@ -196,6 +233,7 @@ public final class TerrainTest implements BlockGetter {
         test.surfaces();
         test.landmarks();
         test.ground();
+        test.groundCover();
         System.out.println("InputX terrain checks passed (" + test.checks + ")");
     }
 }
