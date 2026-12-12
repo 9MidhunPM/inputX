@@ -35,7 +35,7 @@ internal sealed partial class Shell
         if (stored) options.Children.Add(Btn("Forget saved key",Remove,"close"));
         Page("Personal cloud access","Optional for consenting adults. Manual controls always work offline.",
             Card(Stack(Text(stored ? "A credential is saved in Windows." : "Use your own account in this private prototype.",20,Ink,true),
-                Text("Each request needs your approval and may incur API charges. Only the crop and text you review are sent. No microphone recordings."),
+                Text("Play asks before enabling visual commands for a session. Each can share up to five game views, your command and action labels. Other requests have individual previews. API charges may apply. No microphone recordings are sent."),
                 Labeled("OpenAI API key",prompt),options)),
             Text("Windows Credential Manager stores this locally as InputX/OpenAI. A process environment key takes precedence. Practice mode stays offline.",16,Muted));
     }

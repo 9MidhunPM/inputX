@@ -56,7 +56,7 @@ internal sealed partial class CommandBar : Window
         AllowVision.Visibility=Visibility.Visible;
         AllowVision.IsEnabled=planner?.Available==true;
         VisionConsent.Text=AllowVision.IsEnabled ?
-            "Enable AI vision for this session. Visual commands use local capture and share your words, action labels and up to 5 game views with OpenAI. Charges may apply." :
+            "Enable AI vision for this session. Each visual command shares your words, control labels and up to 5 game views with OpenAI. Adults only. Keep private details off screen. Charges may apply." :
             "For visual commands, choose Edit controls → Access → Personal cloud access. Local commands work offline.";
         Deactivated += (_,_) =>
         {
