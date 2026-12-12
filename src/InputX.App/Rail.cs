@@ -10,6 +10,9 @@ using static InputX.App.Ui;
 
 namespace InputX.App;
 
+internal sealed record PlayerServices(IClock Clock,IFrameSource Frames,InputX.AI.LunaPlanner? Planner,
+    LocalSpeech Speech,ILocalTracker Tracker);
+
 internal sealed partial class Rail : Window
 {
     private sealed record Control(SurfaceHit Hit, Action Apply);
@@ -20,6 +23,9 @@ internal sealed partial class Rail : Window
     private readonly StackPanel command = new();
     private readonly StackPanel extra = new();
     private readonly LiveSession session;
+    private readonly PlayerServices services;
+    private readonly ScrollViewer reader = new() { VerticalScrollBarVisibility=ScrollBarVisibility.Auto };
+    private readonly StackPanel tools = new();
     private readonly PlayMode mode;
     private readonly Profile profile;
     private readonly Preferences prefs;
@@ -36,9 +42,10 @@ internal sealed partial class Rail : Window
     public bool Faulted => session.Faulted;
 
     public Rail(LiveSession session, PlayMode mode, Profile profile, Preferences preferences, string caption,
-        HashSet<string> worked, Action<string> reject, GoalNotes notes, Action save)
+        HashSet<string> worked, Action<string> reject, GoalNotes notes, Action save,PlayerServices services)
     {
         this.session = session;
+        this.services=services;
         this.mode = mode;
         this.profile = profile;
         this.worked = worked;
@@ -71,13 +78,15 @@ internal sealed partial class Rail : Window
         AutomationProperties.SetLiveSetting(message,AutomationLiveSetting.Polite);
         message.Height=66;
         message.TextTrimming=TextTrimming.CharacterEllipsis;
-        root.Children.Add(new ScrollViewer { Content=Stack(message,extra,tiles,support),VerticalScrollBarVisibility=ScrollBarVisibility.Auto });
+        reader.Content=Stack(message,extra,tiles,tools,support);
+        root.Children.Add(reader);
         Content = root;
         session.Stopped += OnStopped;
         SourceInitialized += (_,_) =>
         {
             surface = new(new WindowInteropHelper(this).Handle,Hit,Contact,Halt);
             Render();
+            StartScanning();
             Say(mode == PlayMode.Assist ? $"Focus your window, then arm. Stop with Ctrl+Shift+F{prefs.StopKey}." :
                 "Coaching only. Choose a picture.");
             if (!surface.Ready || !session.Ready) Say("Protection unavailable. Back to setup.");
@@ -86,6 +95,8 @@ internal sealed partial class Rail : Window
         Closing += (_,_) =>
         {
             closing=true;
+            StopScanning();
+            ClearChoice();
             session.Stopped -= OnStopped;
             session.Stop("Closing");
             surface?.Dispose();
@@ -110,7 +121,11 @@ internal sealed partial class Rail : Window
     {
         var pt = PointFromScreen(new(x,y));
         for (var node = InputHitTest(pt) as DependencyObject; node != null; node = VisualTreeHelper.GetParent(node))
-            if (node is Button { IsEnabled:true, Tag:SurfaceHit hit }) return hit;
+            if (node is FrameworkElement { IsEnabled:true, Tag:SurfaceHit hit } element)
+            {
+                if (hit.Id=="scene") sceneTap=element.PointFromScreen(new(x,y));
+                return hit;
+            }
         return null;
     }
 
@@ -130,6 +145,10 @@ internal sealed partial class Rail : Window
     private void Render()
     {
         surface?.Reset();
+        ClearChoice();
+        foreach (string id in actions.Keys.Where(id=>id is not ("back" or "help" or "stop")).ToArray()) actions.Remove(id);
+        tiles.Visibility=support.Visibility=tools.Visibility=Visibility.Visible;
+        reader.ScrollToTop();
         state.Text = $"{mode}   •   " + (session.Armed ? "Armed" : "Disarmed");
         state.Foreground = session.Armed && !High ? Alert : Ink;
         command.Children.Clear();
@@ -152,6 +171,15 @@ internal sealed partial class Rail : Window
             grid.Children.Add(tile);
         }
         tiles.Children.Add(grid);
+        tools.Children.Clear();
+        if (session.Armed && testing==null)
+        {
+            var shortcuts=Columns(2,Key("inspect","Inspect","inspect",AskInspect,Tone.Soft),
+                Key("choose","Choose","controls",()=>ChooseAction(null),Tone.Soft));
+            if (prefs.Voice) shortcuts.Children.Add(Key("talk","Speak","mic",()=>Listen(false)));
+            if (prefs.Narrate) shortcuts.Children.Add(Key("read","Read aloud","sound",Narrate));
+            tools.Children.Add(shortcuts);
+        }
         support.Children.Clear();
         if (notes.Goal.Length > 0)
         {
@@ -204,6 +232,7 @@ internal sealed partial class Rail : Window
 
     private void Back()
     {
+        if (choosing) { Render(); Say("Choice cancelled."); return; }
         if (page != 0 && testing == null) { page=0; Render(); return; }
         session.Stop("Back to setup.");
         Close();
@@ -219,6 +248,7 @@ internal sealed partial class Rail : Window
 
     private void Help()
     {
+        if (choosing) { Say("Choose a picture or tap Back to change your mind. Stop turns input off."); return; }
         if (testing != null) { Say("Choose Worked or No. Stop is always available."); return; }
         if (notes.Goal.Length == 0) { Say($"Choose a picture. Back returns to setup. Ctrl+Shift+F{prefs.StopKey} stops control."); return; }
         notes.More();

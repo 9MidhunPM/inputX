@@ -60,7 +60,7 @@ internal sealed partial class Shell
             if (!teaching.Reviewed || approval.IsChecked != true) { Tell("Approve each binding and check the window."); return; }
             if (selected == null || !targets.Matches(selected.Lease)) { ShowPage(WindowsTitle); Tell("Choose the window again."); return; }
             var mode=(PlayMode)modes.SelectedItem;
-            var session = new LiveSession(clock,targets,selected.Lease,Map,mode,prefs.StopKey);
+            var session = new LiveSession(clock,targets,selected.Lease,Map,mode,prefs.StopKey,prefs.SwitchKey);
             if (!session.Ready)
             {
                 session.Dispose();
@@ -68,7 +68,8 @@ internal sealed partial class Shell
                 return;
             }
             string? rejected = null;
-            var currentRail = new Rail(session,mode,Map,prefs,selected.Caption,worked,id => rejected=id,notes,()=>TryLocal(KeepNotes));
+            var currentRail = new Rail(session,mode,Map,prefs,selected.Caption,worked,id => rejected=id,notes,()=>TryLocal(KeepNotes),
+                new(clock,frames,planner,new LocalSpeech(),new PatchTracker()));
             rail = currentRail;
             currentRail.Closed += (_,_) =>
             {
@@ -98,12 +99,21 @@ internal sealed partial class Shell
         var large = Check("Larger rail",prefs.Large);
         var contrast = Check("Use Windows colours",prefs.Contrast);
         var stop = Pick("Stop shortcut",Enumerable.Range(6,6).Select(k=>$"Ctrl+Shift+F{k}").ToList(),prefs.StopKey-6);
-        Page("Access","Preferences are separate from your controls.",Card(Stack(side,large,contrast,
+        var scan=Pick("One switch",new[]{"Off","F6","F7","F8","F9","F10","F11"},prefs.SwitchKey==0?0:prefs.SwitchKey-5);
+        var speed=Pick("Scan speed",Enumerable.Range(1,10).Select(i=>$"{i/2d:0.0} seconds").ToArray(),Math.Clamp(prefs.ScanMs/500-1,0,9));
+        var voice=Check("Offer local speech",prefs.Voice);
+        var read=Check("Offer read-aloud",prefs.Narrate);
+        Page("Access","The microphone stays off until you choose Speak.",Card(Stack(Columns(2,side,large,voice,read),contrast,
+            Columns(2,Labeled("Single switch",scan),Labeled("Scan interval",speed)),
             Labeled("Stop shortcut",stop),Btn("Save preferences",()=>TryLocal(() =>
             {
+                int key=scan.SelectedIndex==0 ? 0 : scan.SelectedIndex+5;
+                SafeJson.Require(key!=stop.SelectedIndex+6,"Use different switch and Stop keys.");
                 prefs = prefs with { Left=side.IsChecked==true, Large=large.IsChecked==true,
+                    SwitchKey=key, ScanMs=(speed.SelectedIndex+1)*500, Voice=voice.IsChecked==true, Narrate=read.IsChecked==true,
                     Contrast=contrast.IsChecked==true, StopKey=stop.SelectedIndex+6 };
                 store.SaveData("preferences.json",prefs);
+                SetupScanner();
                 Contrast=prefs.Contrast;
                 Tell("Preferences saved. Restart to apply colours everywhere.");
             }),"check",Tone.Primary))));

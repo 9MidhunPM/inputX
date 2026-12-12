@@ -51,8 +51,11 @@ internal sealed partial class Shell : Window
         BuildLayout();
         if (!practiceOnly) RestoreNotes();
         ShowPage(notes.InReview ? GoalTitle : "Practice");
+        SetupScanner();
+        Closing += (_,_) => scanner?.Stop();
         PreviewKeyDown += (_, e) =>
         {
+            ScanPress(e);
             if (e.Key == Key.Escape)
             {
                 e.Handled = true;

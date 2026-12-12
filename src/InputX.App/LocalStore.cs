@@ -3,7 +3,8 @@ using InputX.Core;
 
 namespace InputX.App;
 
-internal sealed record Preferences(int Version, bool Left, bool Large, bool Contrast, int StopKey, int ScanMs, string[] Order)
+internal sealed record Preferences(int Version, bool Left, bool Large, bool Contrast, int StopKey, int ScanMs, string[] Order,
+    int SwitchKey=0, bool Voice=false, bool Narrate=false)
 {
     public static Preferences Default => new(1, false, false, false, 10, 1500, []);
 }
@@ -57,6 +58,7 @@ internal sealed class LocalStore(string root) : IProfileStore
     {
         var p = SafeJson.Read<Preferences>(bytes);
         SafeJson.Require(p.Version == 1 && p.StopKey is >= 6 and <= 11 && p.ScanMs is >= 500 and <= 5000 &&
+            (p.SwitchKey==0 || p.SwitchKey is >=6 and <=11 && p.SwitchKey!=p.StopKey) &&
             p.Order.Length <= 64 && p.Order.All(Profiles.Slots.Contains), "Check preferences.");
         return p;
     }) ?? Preferences.Default;
