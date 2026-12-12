@@ -36,6 +36,9 @@ internal sealed partial class Shell : Window
         MinHeight = Math.Min(510, Height);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         pages.Add(("Practice", "hand", Practice));
+        pages.Add((ControlsTitle, "controls", ControlsPage));
+        TryLocal(() => prefs = store.PreferencesOrDefault());
+        Contrast = prefs.Contrast;
         BuildLayout();
         ShowPage("Practice");
         PreviewKeyDown += (_, e) =>
@@ -147,5 +150,20 @@ internal sealed partial class Shell : Window
             Text("Practice stays on this PC. A tap changes the counter once. No real key or click goes to another window.")), Tint);
         Page("Try the controls", practiceOnly ? "Practice only. Live input is unavailable in this session." :
             "Start here, with all controls disarmed.", sample, privacy);
+        body.Children.Add(Row(Btn("Teach a button", () => { ShowPage(ControlsTitle); EditTile(); }, "add")));
+        if (!Map.Actions.IsEmpty)
+        {
+            var tiles = Columns(2);
+            foreach (var a in Map.Actions)
+                tiles.Children.Add(Btn(a.Label, () =>
+                {
+                    if (recorder.Record(++gesture, a))
+                    {
+                        counter.Text = recorder.Count.ToString();
+                        Tell($"Practice only  ·  {BindingText(a)}");
+                    }
+                }, a.Icon, Tone.Soft, true));
+            body.Children.Add(tiles);
+        }
     }
 }
