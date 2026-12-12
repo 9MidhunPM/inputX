@@ -8,6 +8,7 @@ from .desktop import Fault
 from .luna import Target, unchanged
 from .pointer import pointer, move, degrees_per_count
 from .screen import world
+from .signals import check_step
 
 try:
     import cv2 as cv
@@ -180,6 +181,7 @@ def follow(session, api, first, original, debug):
             hold = max(.10,min(.18,(clearance-abs(error))/frame.height))
             if session.evidence:
                 current.save(session.evidence/f"path-{step:02}-before.png",compress_level=1)
+            check_step(session)
             session.progress(f"Following the path   ·   Step {step+1}", "Walking")
             session.press(session.profile.keys["forward"], hold, travel=True)
             session.wait(.19)

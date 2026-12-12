@@ -1,0 +1,390 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+
+Rectangle {
+    id: root
+    property var notice: ({mode: "off"})
+    property var sample: null
+    property var levels: Array(17).fill(0)
+    property int waitSeconds: 0
+
+    readonly property bool listening: notice.mode === "listen"
+    readonly property bool mic: notice.mic === true
+    readonly property bool working: notice.mode === "busy"
+    readonly property bool compact: notice.mode === "idle"
+    readonly property bool armed: notice.armed === true
+    readonly property bool luna: notice.source === "Luna"
+    readonly property string sourceLabel: !luna ? "Local" : waitSeconds < 2 ? "Luna" : "Luna · " + waitSeconds + " s"
+    readonly property bool warning: notice.mode === "error" || notice.mode === "stopped"
+    readonly property color mint: "#72f4c4"
+    readonly property color muted: "#b4c2d5"
+    readonly property color accent: warning ? "#ffc094" : working ? "#93d4ff" : mint
+    readonly property string tag: warning ? (armed ? "Notice" : "Stopped")
+        : listening ? "Listening" : notice.stage || (notice.mode === "done" ? "Done" : armed ? "Ready" : "Standby")
+    readonly property var goal: armed && working && travelStep(tag) !== null
+        ? sample?.goal ?? null : null
+    readonly property string title: goal
+        ? (notice.title || "").replace(/\s+·\s+[\d.]+ blocks away$/, "") : notice.title || ""
+
+    function label(id) {
+        return id.charAt(0).toUpperCase() + id.slice(1).replace(/_/g, " ")
+    }
+
+    function travelStep(stage) {
+        const match = /^(.*?)(Walking|Jumping up|Going down|Stepping)$/.exec(stage || "")
+        return match ? match[1] : null
+    }
+
+    // World samples must not interrupt the command, reset its timer or affect the mic trace.
+    function receive(n) {
+        if (n.mode === "signals") {
+            sample = armed && notice.mode !== "off" ? n.signals : null
+            if (sample) expiry.restart()
+            return
+        }
+        // A walk, jump and landing can share a goal within one command step.
+        // Never retain the old goal across commands or step counters.
+        if (sample?.goal && (n.mode !== "busy" || (goal && travelStep(n.stage) !== travelStep(tag))))
+            sample = Object.assign({}, sample, {goal: null})
+        notice = n
+        if (!armed || n.mode === "off") sample = null
+        elapsed.stop()
+        waitSeconds = 0
+        if (luna && working) elapsed.start()
+        levels = listening ? levels.slice(1).concat([n.level]) : Array(17).fill(0)
+        collapse.stop()
+        if (["ready", "done", "error", "stopped"].includes(n.mode)) collapse.restart()
+    }
+
+    Timer {
+        id: elapsed
+        interval: 1000
+        repeat: true
+        onTriggered: root.waitSeconds++
+    }
+    Timer {
+        id: expiry
+        interval: 1800
+        onTriggered: root.sample = null
+    }
+    Timer {
+        id: collapse
+        interval: Math.min(12500, Math.max(3800, (root.notice.title || "").length * 60))
+        onTriggered: root.notice = Object.assign({}, root.notice, {mode: "idle"})
+    }
+
+    component Label: Text {
+        font.family: "Inter"
+        font.pixelSize: 13
+        font.weight: Font.Medium
+        color: "#f3f7fc"
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+    }
+
+    implicitWidth: Math.min(compact && !sample ? 340 : 456, notice.width ?? 456)
+    implicitHeight: header.height + (compact ? 0 : Math.ceil(body.implicitHeight) + 20)
+                    + (sample ? strip.height : 0)
+    radius: compact && !sample ? 21 : 16
+    border.color: warning ? "#aa785c" : mic ? "#76dcb9" : "#556477"
+    gradient: Gradient {
+        orientation: Gradient.Horizontal
+        GradientStop { position: 0; color: "#fc101e27" }
+        GradientStop { position: 0.54; color: "#fc101722" }
+        GradientStop { position: 1; color: "#fc171e2c" }
+    }
+
+    Item {
+        id: header
+        anchors { top: parent.top; left: parent.left; right: parent.right; leftMargin: 14; rightMargin: 14 }
+        height: 42
+        Row {
+            id: brand
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 7
+            Canvas {
+                width: 21; height: 21
+                anchors.verticalCenter: parent.verticalCenter
+                onPaint: {
+                    const c = getContext("2d")
+                    c.reset()
+                    c.lineWidth = 3.4
+                    c.lineCap = "round"
+                    c.beginPath()
+                    c.moveTo(3, 3); c.lineTo(17.6, 18)
+                    c.strokeStyle = "#75f1c5"; c.stroke()
+                    c.beginPath()
+                    c.moveTo(17.6, 3); c.lineTo(13.8, 7)
+                    c.moveTo(7, 14); c.lineTo(3, 18)
+                    c.strokeStyle = "#d6e9ff"; c.stroke()
+                }
+            }
+            Label {
+                visible: header.width >= 300 + (source.width - 57)
+                anchors.verticalCenter: parent.verticalCenter
+                text: "InputX"; font.pixelSize: 16; font.weight: Font.Bold; font.letterSpacing: -.45
+            }
+        }
+        Row {
+            anchors { left: brand.right; leftMargin: 13; verticalCenter: parent.verticalCenter }
+            spacing: 6
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 7; height: 7; radius: 4
+                color: root.armed ? root.mint : "#9caabd"
+            }
+            Label {
+                text: root.armed ? "Armed" : "Disarmed"
+                color: root.armed ? root.mint : root.muted
+                font.weight: Font.DemiBold
+            }
+        }
+        Row {
+            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            spacing: 12
+            Row {
+                spacing: 4
+                anchors.verticalCenter: parent.verticalCenter
+                Canvas {
+                    width: 17; height: 18
+                    anchors.verticalCenter: parent.verticalCenter
+                    property bool active: root.mic
+                    onActiveChanged: requestPaint()
+                    onPaint: {
+                        const c = getContext("2d")
+                        c.reset()
+                        c.lineWidth = 1.55
+                        c.strokeStyle = active ? "#72f4c4" : "#adb9ca"
+                        c.lineCap = "round"
+                        c.beginPath()
+                        c.roundedRect(6, 1.5, 5, 8.8, 2.5, 2.5)
+                        c.moveTo(2.8, 8)
+                        c.arc(8.5, 8, 5.7, Math.PI, 0, true)
+                        c.moveTo(8.5, 13.7); c.lineTo(8.5, 16.5)
+                        c.stroke()
+                        if (!active) {
+                            c.beginPath(); c.moveTo(1.5, 2.5); c.lineTo(15.4, 16.4)
+                            c.strokeStyle = "#121926"; c.lineWidth = 4; c.stroke()
+                            c.strokeStyle = "#adb9ca"; c.lineWidth = 1.5; c.stroke()
+                        }
+                    }
+                }
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.mic ? "Mic on" : "Mic off"
+                    color: root.mic ? root.mint : root.muted
+                    font.pixelSize: 12
+                }
+            }
+            Rectangle {
+                id: source
+                width: Math.max(57, sourceText.implicitWidth + 16); height: 23; radius: 7
+                color: root.luna ? "#403258" : "#283443"
+                Label {
+                    id: sourceText
+                    anchors.centerIn: parent
+                    text: root.sourceLabel
+                    color: root.luna ? "#e1ceff" : "#d3deeb"
+                    font.pixelSize: 12; font.weight: Font.DemiBold
+                }
+            }
+        }
+    }
+    Rectangle {
+        id: rail
+        visible: !root.compact
+        anchors { top: header.bottom; left: header.left; right: header.right }
+        height: 1
+        color: "#364352"
+        Rectangle {
+            visible: root.working
+            width: parent.width * .25; height: 1
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: .5; color: root.accent }
+                GradientStop { position: 1; color: "transparent" }
+            }
+            SequentialAnimation on x {
+                running: root.working
+                loops: Animation.Infinite
+                NumberAnimation { to: rail.width * .75; duration: 960; easing.type: Easing.InOutSine }
+                NumberAnimation { to: 0; duration: 960; easing.type: Easing.InOutSine }
+            }
+        }
+    }
+    Column {
+        id: body
+        visible: !root.compact
+        anchors { top: rail.bottom; topMargin: 8; left: rail.left; right: rail.right }
+        spacing: 6
+        Label {
+            width: parent.width - (root.listening ? 85 : 0)
+            text: root.title
+            font.pixelSize: text.length > 38 ? 16 : 18
+            font.letterSpacing: -.2
+            font.weight: Font.DemiBold
+            wrapMode: Text.Wrap
+            maximumLineCount: 10
+        }
+        Item {
+            visible: !!root.goal
+            width: parent.width; height: 18
+            Label {
+                id: goalTag
+                anchors.verticalCenter: parent.verticalCenter
+                text: "GOAL"
+                color: root.mint
+                font { pixelSize: 11; weight: Font.Bold; letterSpacing: 1.1 }
+            }
+            Label {
+                anchors { left: goalTag.right; leftMargin: 9; right: arrow.left; rightMargin: 7; verticalCenter: parent.verticalCenter }
+                text: root.goal ? root.label(root.goal.id) : ""
+            }
+            Canvas {
+                id: arrow
+                width: 16; height: 16
+                anchors { right: direction.left; rightMargin: 5; verticalCenter: parent.verticalCenter }
+                rotation: root.goal?.angle ?? 0
+                onPaint: {
+                    const c = getContext("2d")
+                    c.fillStyle = "#72f4c4"
+                    c.beginPath()
+                    c.moveTo(8, 1); c.lineTo(14, 15); c.lineTo(8, 12); c.lineTo(2, 15)
+                    c.fill()
+                }
+            }
+            Label {
+                id: direction
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                text: root.goal ? root.label(root.goal.direction) + " · " + root.goal.distance.toFixed(1) + " m" : ""
+                color: root.mint
+                font.weight: Font.DemiBold
+            }
+        }
+        Row {
+            width: parent.width; spacing: 10
+            Label {
+                id: stageLabel
+                text: root.tag.toUpperCase()
+                width: Math.min(implicitWidth, parent.width - 116)
+                wrapMode: Text.Wrap
+                color: root.accent
+                font.weight: Font.Bold
+                font.pixelSize: 11
+                font.letterSpacing: 1.1
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Label {
+                width: parent.width - stageLabel.width - parent.spacing
+                text: root.working && root.width < 380 ? (root.notice.detail || "").replace(/ *\+ */g, "+")
+                    : root.notice.detail || ""
+                color: "#c3d0df"
+                wrapMode: Text.Wrap
+                maximumLineCount: 5
+            }
+        }
+    }
+    Row {
+        visible: root.listening
+        anchors { top: body.top; right: rail.right }
+        height: 22; spacing: 2
+        Repeater {
+            model: 17
+            Rectangle {
+                required property int index
+                anchors.verticalCenter: parent.verticalCenter
+                width: 2.6; radius: 1.3
+                height: 3 + 19 * (root.levels[index] || 0)
+                color: root.mint
+                Behavior on height { NumberAnimation { duration: 65 } }
+            }
+        }
+    }
+    Item {
+        id: strip
+        anchors { bottom: parent.bottom; left: header.left; right: header.right }
+        height: 36
+        visible: !!root.sample
+        readonly property var hit: root.sample?.crosshair
+        readonly property var ahead: root.sample?.ahead
+        readonly property bool narrow: width < 330
+        readonly property string hazard: {
+            const s = root.sample
+            if (!s) return ""
+            if (s.inLava) return "In lava"
+            if (s.onFire) return "On fire"
+            if (s.air < s.maxAir * .3) return "Low air"
+            if (s.inWater) return "In water"
+            if (ahead && ahead.kind !== "clear") {
+                if (ahead.kind === "unknown") return "Unclear ahead"
+                const name = ahead.kind === "blocked" ? "Obstacle" : root.label(ahead.kind)
+                return name + (narrow ? " · " : " ahead · ") + ahead.distance.toFixed(1) + " m"
+            }
+            return ""
+        }
+
+        Rectangle { width: parent.width; height: 1; color: "#364352" }
+        Row {
+            id: vitals
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+            Canvas {
+                width: 16; height: 14
+                anchors.verticalCenter: parent.verticalCenter
+                onPaint: {
+                    const c = getContext("2d")
+                    c.fillStyle = "#ff91a4"
+                    c.fillRect(2, 0, 5, 2); c.fillRect(9, 0, 5, 2)
+                    c.fillRect(0, 2, 16, 4)
+                    for (let i = 0; i < 4; i++) c.fillRect(i*2, i*2 + 6, 16 - i*4, 2)
+                }
+            }
+            Label {
+                text: root.sample ? root.sample.health + (strip.narrow ? "" : "/" + root.sample.maxHealth) : ""
+                color: root.sample && root.sample.health <= root.sample.maxHealth * .3 ? "#ff9d9d" : "#f8e3e7"
+                font.weight: Font.DemiBold
+            }
+            Label {
+                visible: strip.width >= 390
+                text: "  " + (root.sample?.bearing || "")
+                color: root.muted
+            }
+        }
+        Label {
+            id: context
+            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            width: Math.min(implicitWidth, parent.width * (strip.hazard ? .46 : .40))
+            text: {
+                const s = root.sample
+                if (!s) return ""
+                if (strip.hazard) return strip.hazard
+                if (strip.narrow && strip.hit) return ""
+                return s.held === "air" ? "Empty hand" : "Hand  " + root.label(s.held) + " ×" + s.count
+            }
+            color: strip.hazard ? "#ffc094" : root.muted
+        }
+        Canvas {
+            id: crosshair
+            anchors { left: vitals.right; leftMargin: 14; verticalCenter: parent.verticalCenter }
+            width: 16; height: 16
+            onPaint: {
+                const c = getContext("2d")
+                c.strokeStyle = "#b8d5f7"; c.lineWidth = 1.3
+                c.beginPath()
+                c.arc(8, 8, 5.5, 0, 2*Math.PI)
+                c.moveTo(0, 8); c.lineTo(5, 8)
+                c.moveTo(11, 8); c.lineTo(16, 8)
+                c.moveTo(8, 0); c.lineTo(8, 5)
+                c.moveTo(8, 11); c.lineTo(8, 16)
+                c.stroke()
+            }
+        }
+        Label {
+            anchors { left: crosshair.right; right: context.left; leftMargin: 6; rightMargin: 8; verticalCenter: parent.verticalCenter }
+            text: !strip.hit ? (root.goal ? "No hit" : "No target") : root.label(strip.hit.id) +
+                (strip.narrow && strip.hazard ? "" : " · " + strip.hit.distance.toFixed(1) + " m")
+            color: strip.hit ? "#d0e7ff" : root.muted
+        }
+    }
+}

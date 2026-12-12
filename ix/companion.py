@@ -9,6 +9,7 @@ import time
 
 from .desktop import Fault
 from .profile import KEY, Profile
+from .signals import decode
 
 
 def location(pid):
@@ -52,6 +53,7 @@ class Connection:
                 data.extend(block)
             obj = json.loads(data)
             if (obj.get("ok") is not True or obj["protocol"] != 2 or obj["pid"] != self.pid
+                    or type(obj["world"]) is not int or type(obj["tick"]) is not int
                     or obj["tick"] <= self.tick or self.world is not None and obj["world"] != self.world):
                 raise Fault("Return to focused, private single-player gameplay in first person")
             self.tick, self.world = obj["tick"], obj["world"]
@@ -66,24 +68,48 @@ class Connection:
 
 
 class Bridge:
-    def __init__(self, session):
+    def __init__(self, session, feed=None):
         self.session = session
         self.connection = Connection(session.state.pid)
         self.next_sample = 0.
+        self.feed = feed
+        self.has_signals = False
+        self.supports_routes = False
+
+    def _record(self, view):
+        self.supports_routes = view.get("terrainVersion") == 1
+        if "signals" in view:
+            view["signals"] = decode(view)
+            self.has_signals = True
+            if self.feed:
+                self.feed.publish(view["signals"], view["tick"])
+        elif self.has_signals:
+            raise Fault("Lost Minecraft signals. Arm again")
+        return view
 
     def observe(self):
-        """Only local doorway observations while waiting for commands."""
+        """Reuse the doorway poll for the display. Never poll during an action lease."""
         if time.monotonic() >= self.next_sample:
-            self.session.memory.observe(self.connection.request("near"))
+            self.session.memory.observe(self._record(self.connection.request("near")))
             self.next_sample = time.monotonic() + .22
 
     def read(self, kind="state"):
-        if kind not in {"state", "near", "trees", "plot", "block"}:
+        if kind not in {"state", "near", "trees", "plot", "block", "landmarks", "terrain", "ground"}:
             raise Fault("Unknown observation")
         self.session.check()
         view = self.connection.request(kind)
         self.session.check()
-        return view
+        return self._record(view)
+
+    def terrain(self, target):
+        coords = tuple(target[k] for k in ("x","y","z"))
+        if not all(type(n) is int and abs(n) <= 30_000_000 for n in coords):
+            raise Fault("Invalid destination")
+        self.session.check()
+        suffix = " ground" if target.get("kind") == "ground" else ""
+        view = self.connection.request("terrain %d %d %d" % coords + suffix)
+        self.session.check()
+        return self._record(view)
 
     def _action(self, name, args=""):
         self.session.check()

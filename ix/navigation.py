@@ -8,6 +8,7 @@ from .luna import LANDMARKS, unchanged, validate_appearance
 from .profile import KEY, Profile
 from .pointer import degrees_per_count, move, pointer
 from .screen import world
+from .signals import check_step
 from .tracking import panel_changed, track, track_water
 
 
@@ -192,6 +193,7 @@ class Controller:
             limit = .32 if self.subject == "tree" and distance > 8 else .22
             hold = max(.09, min(limit, distance*.035, (distance-threshold+.45)/6.0))
             measure = f"Step {step+1}" if self.subject=="house" else f"~{distance:.1f} blocks away"
+            check_step(self.session)
             self.session.progress(f"Toward the {self.subject}   ·   {measure}", "Walking")
             self.session.press(self.session.profile.keys["forward"], hold, travel=True)
             self.session.wait(.18)
@@ -211,6 +213,15 @@ class Controller:
         if api.calls >= 6:
             raise Fault("No budget to verify an interaction")
         self.confirm()
+        if self.session.bridge and self.session.bridge.has_signals is True:
+            view = self.session.bridge.read("near")
+            hit = view["hit"]
+            if (view["signals"]["held"] != "air" or view["offhand"] != "air"
+                    or not hit or not hit["id"].endswith("_door")
+                    or not any(d["visible"] and d["wood"] and not d["open"]
+                               and (d["x"], d["z"]) == (hit["x"], hit["z"])
+                               and hit["y"] in (d["y"], d["y"]+1) for d in view["doors"])):
+                raise Fault("Aim at a closed wooden door with both hands empty")
         self.session.progress("Opening the door", "Using")
         if profile.use == "key.mouse.right":
             self.session.check("use")

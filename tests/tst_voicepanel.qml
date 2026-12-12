@@ -1,0 +1,107 @@
+// QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input tests/tst_voicepanel.qml
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtTest
+import "../ix"
+
+Item {
+    width: 456; height: 400
+    VoicePanel { id: panel }
+
+    TestCase {
+        name: "VoicePanel"
+        when: windowShown
+
+        readonly property var update: ({mode: "signals", signals: {
+            health: 15, maxHealth: 20, maxAir: 300, air: 300, bearing: "N",
+            held: "air", crosshair: {id: "oak_log", distance: 3.14},
+            ahead: {kind: "lava", distance: 1.5}
+        }})
+
+        function destination(distance) {
+            const goal = {id: "oak_door", distance: distance, direction: "right", angle: 37}
+            return {mode: "signals", signals: Object.assign({}, update.signals, {goal: goal})}
+        }
+
+        function init() {
+            panel.receive({mode: "off"})
+        }
+        function test_disarm() {
+            panel.receive({mode: "idle", armed: true})
+            panel.receive(update)
+            verify(panel.sample !== null)
+            panel.receive({mode: "stopped", armed: false, title: "Controls released"})
+            compare(panel.sample, null)
+            panel.receive(update)
+            compare(panel.sample, null)
+        }
+        function test_mic() {
+            panel.receive({mode: "listen", armed: true, mic: true, level: .8, title: "Face that tree"})
+            panel.receive(update)
+            compare(panel.notice.title, "Face that tree")
+            compare(panel.levels[16], .8)
+            panel.receive({mode: "signals", signals: null})
+            compare(panel.sample, null)
+            verify(panel.listening)
+            compare(panel.levels[16], .8)
+        }
+        function test_expiry() {
+            panel.receive({mode: "busy", width: 280, armed: true, source: "Luna",
+                           stage: "Verifying", title: "Checking the crosshair on the tree",
+                           detail: "Say stop or press Ctrl + Shift + F10"})
+            panel.receive(update)
+            compare(panel.width, 280)
+            compare(panel.sourceLabel, "Luna")
+            verify(panel.sample !== null)
+            waitForRendering(panel)
+            const expanded = panel.height
+            tryCompare(panel, "sample", null, 3000)
+            verify(panel.height < expanded)
+            verify(panel.luna && panel.working)
+            compare(panel.tag, "Verifying")
+            tryCompare(panel, "sourceLabel", "Luna · 2 s", 1500)
+            panel.receive({mode: "idle", armed: true})
+            compare(panel.waitSeconds, 0)
+            compare(panel.sourceLabel, "Local")
+        }
+        function test_travel() {
+            panel.receive({mode: "idle", armed: true})
+            panel.receive(destination(8.3))
+            compare(panel.goal, null)
+            const move = {mode: "busy", width: 280, armed: true, stage: "2/3 · Jumping up",
+                          title: "House   ·   8.7 blocks away", detail: "Say stop or press Ctrl + Shift + F10"}
+            panel.receive(move)
+            compare(panel.tag, move.stage)
+            compare(panel.goal.distance, 8.3)
+            compare(panel.title, "House")
+            panel.receive(destination(6.5))
+            compare(panel.goal.distance, 6.5)
+            compare(panel.sample.ahead.kind, "lava")
+            const travelHeight = panel.height
+            panel.receive(Object.assign({}, move, {stage: "2/3 · Going down"}))
+            compare(panel.goal.distance, 6.5)
+            compare(panel.height, travelHeight)
+            panel.receive(Object.assign({}, move, {stage: "3/3 · Walking"}))
+            compare(panel.goal, null)
+            compare(panel.title, move.title)
+            panel.receive(destination(5))
+            compare(panel.goal.id, "oak_door")
+            panel.receive({mode: "busy", armed: true, stage: "Aiming"})
+            panel.receive(destination(4))
+            compare(panel.goal, null)
+            panel.receive({mode: "done", armed: true})
+            panel.receive(move)
+            compare(panel.goal, null)
+        }
+        function test_collapse() {
+            panel.receive({mode: "done", armed: true, title: "Facing the tree"})
+            // A sustained feed should not keep the transient command message on screen.
+            for (let i = 0; i < 10; i++) {
+                panel.receive(update)
+                wait(420)
+            }
+            verify(panel.compact)
+            verify(panel.sample !== null)
+        }
+    }
+}

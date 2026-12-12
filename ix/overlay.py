@@ -109,8 +109,17 @@ class Overlay:
     def show(self, mode, title="", detail="", level=0, *, stage=""):
         if self.mic and mode == "busy" and detail == "Ctrl + Shift + F10 to stop":
             detail = "Say stop or press Ctrl + Shift + F10"
+        # Session.progress can prepend a step counter to the stage.
+        cloud = mode == "busy" and stage.endswith(("Luna", "Vision", "Verifying"))
         event = dict(self.placement, mode=mode, title=title[:260], detail=detail[:120], level=level,
+                     source="Luna" if cloud else "Local",
                      armed=self.armed, live=self.live, mic=self.mic or mode == "listen", stage=stage[:18])
+        self._send(event)
+
+    def signals(self, sample):
+        self._send(dict(mode="signals", signals=sample))
+
+    def _send(self, event):
         try:
             self.conn.sendall((json.dumps(event)+"\n").encode())
         except OSError as exc:
