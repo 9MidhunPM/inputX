@@ -401,6 +401,11 @@ def run(args):
         if args.voice:
             from .speech import Decoder
             decoder = stack.enter_context(closing(Decoder()))
+            # Optional local models can take longer to load than the guard's
+            # heartbeat allows. Finish loading before accepting arm or mic taps.
+            if hasattr(decoder, "prepare"):
+                print("Loading local speech models…", flush=True)
+                decoder.prepare()
         if args.voice or args.pictures:
             from .overlay import Overlay
             overlay = stack.enter_context(Overlay())
