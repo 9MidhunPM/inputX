@@ -206,11 +206,18 @@ class Bridge:
         c = self.connection
         if c.world is None or name not in {"aim", "pan", "craft", "check", "dig", "mine", "equip",
                                           "interactanimal", "bench", "benchcheck", "closetable",
-                                          "smelt", "smeltcheck", "closefurnace"}:
+                                          "smelt", "smeltcheck", "closefurnace", "fullbright"}:
             raise Fault("Missing a fresh Minecraft observation")
         reply = c.request(f"{name} {c.world} {c.tick} {args}".rstrip())
         self.session.check()
         return reply
+
+    def fullbright(self, enabled):
+        if self.read().get("fullbrightVersion") != 1:
+            raise Fault("Restart Minecraft with InputX 1.8.2 to change fullbright.")
+        result = self._action("fullbright", "on" if enabled else "off")
+        if result.get("fullbright") is not enabled:
+            raise Fault("Couldn't save the brightness setting in this Minecraft instance.")
 
     def rotate(self, yaw, pitch):
         if not math.isfinite(yaw) or not -90 <= pitch <= 90:

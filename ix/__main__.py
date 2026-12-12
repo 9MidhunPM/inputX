@@ -80,6 +80,12 @@ def execute(session, cmd, image, args):
     if cmd.action == "display":
         if cmd.target == "help":
             session.report("Try “jump”, “back up”, “find a sheep”, “check my supplies” or “show details”.")
+        elif cmd.target in {"bright_on", "bright_off"}:
+            if not session.bridge or session.inventory_open or session.table_open:
+                raise Fault("Return to first-person play in the InputX instance to change brightness.")
+            enabled = cmd.target == "bright_on"
+            session.bridge.fullbright(enabled)
+            session.report("Fullbright on" if enabled else "Normal brightness restored")
         elif not session.overlay:
             session.report("Use ./inputx --voice or ./play to show the game overlay.")
         elif cmd.target in {"focus_off", "focus_on"}:

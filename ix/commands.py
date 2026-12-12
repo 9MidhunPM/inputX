@@ -79,7 +79,9 @@ SHORTCUTS = {
     "show less": "hide details", "hide stats": "hide details",
     "help": "show commands", "what can i say": "show commands",
 }
-DISPLAY = {"show details": "expanded", "hide details": "compact", "show commands": "help"}
+DISPLAY = {"show details": "expanded", "hide details": "compact", "show commands": "help",
+           "full bright on": "bright_on", "turn on full brightness": "bright_on",
+           "full bright off": "bright_off", "normal brightness": "bright_off"}
 FOLLOW_UPS = {
     "look at it": "look at", "face it": "look at", "turn towards it": "look at",
     "go to it": "walk to", "walk to it": "walk to", "move to it": "walk to",
@@ -304,6 +306,10 @@ def parse(text: str) -> Command:
         return Command("stop")
     if text in DISPLAY:
         return Command("display", target=DISPLAY[text])
+    if re.fullmatch(r"(?:turn (?:on )?)?full ?bright(?:ness)?(?: on)?", text):
+        return Command("display", target="bright_on")
+    if re.fullmatch(r"(?:turn off full ?bright(?:ness)?|(?:turn )?full ?bright(?:ness)? off)", text):
+        return Command("display", target="bright_off")
     if text in {"voice focus off", "standard mic", "voice focus on", "use my voice"}:
         return Command("display", target="focus_off" if text in {"voice focus off", "standard mic"} else "focus_on")
     if text in STATUS_QUESTIONS:

@@ -170,6 +170,13 @@ public final class LocalView {
                     if (ok) out = Animal.interact(mc,Integer.parseInt(a[3]));
                 }
                 case "quarry" -> out = Excavation.read(mc);
+                case "fullbright" -> {
+                    ok = a.length == 4 && fresh(a) && (a[3].equals("on") || a[3].equals("off"));
+                    if (ok) {
+                        boolean on = a[3].equals("on");
+                        if (Fullbright.set(mc, on)) out.addProperty("fullbright", on);
+                    }
+                }
                 case "furnaces" -> out = Furnace.visible(mc);
                 case "ores" -> out = Ore.read(mc);
                 case "ground" -> out = Terrain.ground(mc);
@@ -221,6 +228,7 @@ public final class LocalView {
         out.addProperty("terrainVersion", 1);
         out.addProperty("miningVersion", 1);
         out.addProperty("furnaceVersion", 1);
+        out.addProperty("fullbrightVersion", 1);
         out.addProperty("survivalVersion", 1);
         out.addProperty("livestockVersion", 1);
         out.addProperty("hudRouteVersion", 1);
