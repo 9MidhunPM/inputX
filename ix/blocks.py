@@ -3,6 +3,7 @@ from collections import Counter
 import math
 
 from .commands import Command
+from .craft_space import check_space
 from .desktop import Fault
 from .plant import _slot
 from .routes import planned_door
@@ -188,8 +189,7 @@ def craft_plan(state, requests):
 
     for request in requests:
         make(request)
-    if "air" not in state["items"]:
-        raise Fault("Free an inventory slot before crafting")
+    check_space(state, batches)
     return batches
 
 
