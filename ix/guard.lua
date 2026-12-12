@@ -43,7 +43,21 @@ local function escape(w)
     if not ok or result == false then s.fault = true end
 end
 
+-- One short jump may overlap forward. The compositor owns both releases.
+local function release_jump()
+    local key = s.jump
+    if not key then return true end
+    s.jump = nil
+    local ok = pcall(function()
+        local w = hl.get_window("address:" .. s.address)
+        if same(w) then send(w, key, "up") end
+    end)
+    if not ok then s.fault = true end
+    return ok
+end
+
 local function release(interrupted)
+    local jump_ok = release_jump()
     if not s.key then return true end
     local k = s.key
     s.key, s.moving = nil, nil
@@ -65,7 +79,7 @@ local function release(interrupted)
         end
     end)
     if not ok then s.fault = true end
-    return ok
+    return ok and jump_ok
 end
 
 local function stop(reason)
@@ -171,6 +185,10 @@ local function tick()
     s.life = s.life + 1
     if s.life > 200 then s.remove() return end
     if s.life > 60 and s.phase ~= "idle" then stop("heartbeat-lost") end
+    if s.jump then
+        s.jump_ticks = s.jump_ticks - 1
+        if s.jump_ticks <= 0 and not release_jump() then stop("release-failed") return end
+    end
     if s.key and s.ticks <= 0 then
         stop("key-timeout")
     end
@@ -207,6 +225,9 @@ function s.rpc(epoch, op, arg, ms)
         elseif op == "again" and hands_free and s.phase == "running" and s.overlay and valid() then
             if s.key or s.fault then stop("release-failed")
             else s.epoch, s.phase, s.reason = s.epoch + 1, "voice", "listening" end
+        elseif op == "next" and s.phase == "running" and valid() then
+            if s.key or s.jump or s.fault then stop("release-failed")
+            else s.epoch, s.reason = s.epoch + 1, "next" end
         elseif op == "finish" and s.phase == "running" then
             release()
             s.overlay = nil
@@ -215,9 +236,17 @@ function s.rpc(epoch, op, arg, ms)
             if s.key or ms < 20 or ms > 700 or hl.is_key_down(arg) then
                 stop("key-busy")
             else
-                s.key, s.ticks, s.moving = arg, math.ceil(ms / 25), op == "hold"
+                s.key, s.ticks, s.moving, s.jumped = arg, math.ceil(ms / 25), op == "hold", false
                 local ok = pcall(send, hl.get_active_window(), arg, "down")
                 if not ok then stop("send-failed") end
+            end
+        elseif op == "leap" and s.phase == "running" and valid() then
+            if not s.moving or not s.key or s.jumped or not codes[arg] or arg == s.key
+                or arg == "Escape" or hl.is_key_down(arg) then
+                stop("jump-blocked")
+            else
+                s.jump, s.jump_ticks, s.jumped = arg, 4, true
+                if not pcall(send, hl.get_active_window(), arg, "down") then stop("send-failed") end
             end
         elseif op == "renew" and s.phase == "running" and valid() then
             if s.key ~= arg or not s.moving or ms < 20 or ms > 700 then

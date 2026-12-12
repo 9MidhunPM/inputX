@@ -171,14 +171,17 @@ class Guard:
 
     def rpc(self, epoch=-1, op="poll", key="", ms=0):
         if op not in {"poll", "arm", "open", "stop", "cancel", "bar", "owner", "submit", "finish",
-                      "resume", "down", "hold", "renew", "up", "use", "listen", "heard", "local", "again"}:
+                      "resume", "down", "hold", "renew", "up", "use", "listen", "heard", "local", "again", "leap", "next"}:
             raise ValueError("Invalid guard operation")
         if key and key != "Escape" and not KEY.fullmatch(key):
             raise ValueError("Invalid key")
         code = (f'if __inputx and __inputx.owner == "{self.owner}" then '
                 f'return __inputx.rpc({int(epoch)}, "{op}", "{key}", {int(ms)}) end')
         state = State.decode(repl(code))
-        if op == "again":
+        if op == "next":
+            if state.epoch != epoch+1 or state.phase != "running" or state.reason != "next":
+                raise Cancelled(state.reason)
+        elif op == "again":
             if state.epoch != epoch+1 or state.phase != "voice" or state.reason != "listening":
                 raise Cancelled(state.reason)
         elif epoch >= 0 and state.epoch != epoch and op not in {"cancel", "stop", "open"}:
@@ -201,10 +204,12 @@ class Session:
         self.inventory_open = False
         self.natural_request = False
         self.verify_destination = False
+        self.step_label = ""
+        self.plan_target = None
 
     def progress(self, title, stage="Working"):
         if self.overlay:
-            self.overlay.show("busy", title, "Ctrl + Shift + F10 to stop", stage=stage)
+            self.overlay.show("busy", title, "Ctrl + Shift + F10 to stop", stage=self.step_label + stage)
 
     def report(self, message):
         self.result = message
