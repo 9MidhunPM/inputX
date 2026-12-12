@@ -11,18 +11,27 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.level.storage.LevelResource;
 
 /** Non-blocking local IPC. All world reads happen on the client tick thread. */
 public final class LocalView {
     private static ServerSocketChannel server;
     private static SocketChannel client;
-    private static final ByteBuffer request = ByteBuffer.allocate(96);
+    private static final ByteBuffer request = ByteBuffer.allocate(256);
+    private static final Set<String> EQUIPMENT = Set.of("crafting_table","wooden_pickaxe","stone_pickaxe",
+        "iron_pickaxe","diamond_pickaxe","netherite_pickaxe","copper_pickaxe","golden_pickaxe",
+        "wooden_axe","stone_axe","iron_axe","diamond_axe","netherite_axe","copper_axe","golden_axe");
+    private static String save;
     private static boolean failed;
     private static int idle;
     private static long world, tick;
@@ -55,19 +64,43 @@ public final class LocalView {
             && mc.options.getCameraType().isFirstPerson();
     }
 
-    // This is the vanilla inventory number-key action. Only an existing sapling
-    // can move and only to an empty hotbar slot. No creation or item drops.
+    private static String saveKey(Minecraft mc) {
+        if (save != null) return save;
+        try {
+            Path root = mc.getSingleplayerServer().getWorldPath(LevelResource.ROOT).toRealPath();
+            var attrs = Files.readAttributes(root,BasicFileAttributes.class);
+            String identity = root + "\n" + attrs.creationTime() + "\n" + attrs.fileKey();
+            save = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(identity.getBytes(StandardCharsets.UTF_8)));
+            return save;
+        } catch (IOException | java.security.NoSuchAlgorithmException e) {
+            return "";
+        }
+    }
+
+    // Vanilla inventory number-key action. A tool may displace a verified
+    // common stack into the source slot if the hotbar filled up while digging.
     private static boolean prepare(Minecraft mc, String query) {
         String[] fields = query.split(" ");
-        if (fields.length != 5) return false;
+        boolean tool = fields[0].equals("equip");
+        boolean swap = tool && fields.length == 7;
+        if (!swap && fields.length != (tool ? 6 : 5)) return false;
         long requested = Long.parseLong(fields[2]);
         int src = Integer.parseInt(fields[3]), dest = Integer.parseInt(fields[4]);
         var p = mc.player;
         if (Long.parseLong(fields[1]) != world || requested > tick || tick-requested > 4
                 || src < 9 || src > 35 || dest < 0 || dest > 8 || p.containerMenu != p.inventoryMenu
-                || !p.inventoryMenu.getCarried().isEmpty() || !p.getInventory().getItem(dest).isEmpty()) return false;
+                || !p.inventoryMenu.getCarried().isEmpty()) return false;
+        var previous = p.getInventory().getItem(dest);
+        if (swap) {
+            if (!Set.of("leaf_litter", "dirt", "cobblestone").contains(fields[6])
+                    || !BuiltInRegistries.ITEM.getKey(previous.getItem()).toString().equals("minecraft:"+fields[6])
+                    || previous.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME)) return false;
+        } else if (!previous.isEmpty()) return false;
         var item = BuiltInRegistries.ITEM.getKey(p.getInventory().getItem(src).getItem());
-        if (!item.getNamespace().equals("minecraft") || !item.getPath().endsWith("_sapling")) return false;
+        if (!item.getNamespace().equals("minecraft")) return false;
+        if (tool ? !EQUIPMENT.contains(fields[5]) || !fields[5].equals(item.getPath())
+                 : !item.getPath().endsWith("_sapling")) return false;
         mc.gameMode.handleContainerInput(p.inventoryMenu.containerId, src, dest, ContainerInput.SWAP, p);
         return true;
     }
@@ -90,15 +123,39 @@ public final class LocalView {
 
     private static JsonObject answer(Minecraft mc, String query) {
         JsonObject out = new JsonObject();
+        int separator = query.indexOf('|');
+        String hud = separator < 0 ? null : query.substring(separator+1);
+        if (separator >= 0) query = query.substring(0, separator);
         String[] a = query.split(" ");
         boolean ok = available(mc);
         if (query.equals("inventory")) {
             ok = privateWorld(mc) && (mc.gui.screen() instanceof InventoryScreen
                                   || mc.gui.screen() instanceof CreativeModeInventoryScreen);
+        } else if (query.equals("table")) {
+            ok = privateWorld(mc);
+            boolean active = ok && Workbench.active(mc);
+            if (active) out = Observe.read(mc,"state");
+            out.addProperty("table",active);
+        } else if (a[0].equals("bench") || a[0].equals("benchcheck") || a[0].equals("closetable")) {
+            ok = privateWorld(mc) && Workbench.active(mc) && fresh(a);
+            if (ok && a[0].equals("closetable")) {
+                ok = mc.player.containerMenu.getCarried().isEmpty();
+                if (ok) mc.player.closeContainer();
+            } else if (ok) out = Workbench.step(mc,a[3],a[0].equals("bench"));
         } else if (ok) {
             switch (a[0]) {
-                case "state", "trees", "near", "plot" -> out = Observe.read(mc, query);
-                case "terrain" -> out = Terrain.read(mc, a);
+                case "state", "trees", "near", "plot", "drops", "tables" -> out = Observe.read(mc, query);
+                case "terrain" -> {
+                    out = Terrain.read(mc, a);
+                    Observe.drops(mc,out);
+                    Animal.track(mc,out);
+                }
+                case "animal" -> out = Animal.read(mc);
+                case "interactanimal" -> {
+                    ok = fresh(a);
+                    if (ok) out = Animal.interact(mc,Integer.parseInt(a[3]));
+                }
+                case "quarry" -> out = Excavation.read(mc);
                 case "ground" -> out = Terrain.ground(mc);
                 case "landmarks" -> out = Landmarks.read(mc);
                 case "block" -> {
@@ -107,7 +164,7 @@ public final class LocalView {
                 }
                 case "inspect" -> out.addProperty("id",BlockView.inspect(mc,
                     Integer.parseInt(a[1]),Integer.parseInt(a[2]),Integer.parseInt(a[3])));
-                case "sapling" -> ok = fresh(a) && prepare(mc,query);
+                case "sapling","equip" -> ok = fresh(a) && prepare(mc,query);
                 case "aim", "pan" -> {
                     ok = fresh(a);
                     if (ok && a[0].equals("aim"))
@@ -127,15 +184,23 @@ public final class LocalView {
                 default -> ok = false;
             }
         }
+        if (!ok || !a[0].equals("bench") && !a[0].equals("benchcheck")) Workbench.reset();
         if (!ok || !a[0].equals("craft") && !a[0].equals("check")) Craft.reset();
         if (!ok || !a[0].equals("mine") && !a[0].equals("dig")) Dig.stop(mc);
         if (!ok || !a[0].equals("pan") && !a[0].equals("aim")) Camera.active = false;
+        if (!ok) Hud.clear();
+        else {
+            if (hud != null) Hud.update(mc,hud);
+            else if (!query.equals("near") && !query.equals("table")) Hud.pulse();
+            if (out.has("signals")) out.addProperty("save",saveKey(mc));
+        }
         out.addProperty("ok", ok);
         out.addProperty("world", world);
         out.addProperty("tick", tick);
         out.addProperty("pid", PID);
         out.addProperty("protocol", 2);
         out.addProperty("terrainVersion", 1);
+        out.addProperty("survivalVersion", 1);
         return out;
     }
 
@@ -143,7 +208,16 @@ public final class LocalView {
         if (failed) return;
         try {
             if (server == null) start();
-            if (mc.level != level) { level = mc.level; world++; Craft.reset(); Dig.stop(mc); Camera.active = false; }
+            if (mc.level != level) {
+                level = mc.level;
+                world++;
+                save = null;
+                Hud.clear();
+                Workbench.reset();
+                Craft.reset();
+                Dig.stop(mc);
+                Camera.active = false;
+            }
             tick++;
             if (!mining(mc)) Dig.stop(mc);
             if (client == null) {
@@ -171,6 +245,8 @@ public final class LocalView {
     }
 
     private static void drop() {
+        Hud.clear();
+        Workbench.reset();
         Craft.reset();
         Camera.active = false;
         Dig.stop(Minecraft.getInstance());

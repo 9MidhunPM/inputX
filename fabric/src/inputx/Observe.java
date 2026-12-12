@@ -12,6 +12,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
@@ -54,6 +55,8 @@ public final class Observe {
                 view.trees(mc, out);
             }
             case "plot" -> view.plots(out);
+            case "tables" -> view.tables(out);
+            case "drops" -> drops(mc, out);
             default -> throw new IllegalArgumentException("Unknown observation");
         }
         return out;
@@ -86,6 +89,8 @@ public final class Observe {
         o.addProperty("reach", player.blockInteractionRange());
         o.addProperty("flying", player.getAbilities().flying);
         o.addProperty("grounded", player.onGround());
+        o.addProperty("creative", player.isCreative());
+        o.addProperty("survival", player.gameMode() == net.minecraft.world.level.GameType.SURVIVAL);
         o.addProperty("selected", player.getInventory().getSelectedSlot());
         o.addProperty("offhand", item(player.getOffhandItem()));
         JsonArray items = new JsonArray(36);
@@ -111,6 +116,48 @@ public final class Observe {
     private BlockHitResult ray(Vec3 target) {
         return level.clip(new ClipContext(eye, target, ClipContext.Block.OUTLINE,
                                          ClipContext.Fluid.ANY, player));
+    }
+
+    static void drops(Minecraft mc, JsonObject out) {
+        JsonArray drops = new JsonArray();
+        out.add("drops", drops);
+        var p = mc.player;
+        for (var e : mc.level.getEntitiesOfClass(ItemEntity.class, p.getBoundingBox().inflate(12))) {
+            if (drops.size() >= 48) break;
+            if (!e.isAlive() || e.isInvisible() || e.distanceToSqr(p) > 144) continue;
+            String id = item(e.getItem());
+            if (!id.endsWith("_log") && !id.endsWith("_stem") && !id.equals("cobblestone")) continue;
+            Vec3 to = e.getBoundingBox().getCenter();
+            if (mc.level.clip(new ClipContext(p.getEyePosition(),to,ClipContext.Block.COLLIDER,
+                                             ClipContext.Fluid.ANY,p)).getType() != HitResult.Type.MISS) continue;
+            JsonObject d = new JsonObject();
+            d.addProperty("id", id);
+            d.addProperty("entity", e.getId());
+            d.addProperty("count", e.getItem().getCount());
+            d.addProperty("x", e.getX());
+            d.addProperty("y", e.getY());
+            d.addProperty("z", e.getZ());
+            drops.add(d);
+        }
+    }
+
+    private void tables(JsonObject out) {
+        JsonArray tables = new JsonArray();
+        out.add("tables", tables);
+        double range = Math.min(6,player.blockInteractionRange());
+        int r = (int)Math.ceil(range)+1;
+        for (var pos : BlockPos.betweenClosed(center.offset(-r,-r,-r),center.offset(r,r,r))) {
+            if (!loaded(pos) || !level.getBlockState(pos).is(Blocks.CRAFTING_TABLE)) continue;
+            Vec3 aim = Vec3.atCenterOf(pos);
+            var hit = ray(aim);
+            if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(pos)
+                    || eye.distanceToSqr(hit.getLocation()) > range*range || hit.isInside()) continue;
+            JsonObject table = point(pos);
+            table.addProperty("aimX",aim.x);
+            table.addProperty("aim",aim.y);
+            table.addProperty("aimZ",aim.z);
+            tables.add(table);
+        }
     }
 
     private boolean loaded(BlockPos p) {
@@ -195,6 +242,7 @@ public final class Observe {
                     if (!level.getEntities(player, new AABB(eye, target).inflate(.1),
                             e -> e.isPickable() && e.getBoundingBox().clip(eye, target).isPresent()).isEmpty()) continue;
                     JsonObject tree = point(base);
+                    tree.addProperty("id", block(level.getBlockState(base)));
                     tree.addProperty("height", height);
                     tree.addProperty("aim", target.y);
                     trees.add(tree);
@@ -240,7 +288,7 @@ public final class Observe {
     }
 
     private boolean passable(BlockState b) {
-        return b.isAir() || b.is(Blocks.SHORT_GRASS) || b.is(Blocks.TALL_GRASS)
+        return b.isAir() || Terrain.undergrowth(b)
                 || b.is(BlockTags.SAPLINGS) || (b.is(BlockTags.FLOWERS) && !b.is(Blocks.WITHER_ROSE));
     }
 

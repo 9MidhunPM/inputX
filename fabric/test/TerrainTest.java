@@ -76,6 +76,11 @@ public final class TerrainTest implements BlockGetter {
         put(-1, Blocks.DIRT_PATH);
         column(new Terrain.Cell('.', -.0625, 3.9375, null));
         put(-1, Blocks.STONE);
+        for (Block cover : List.of(Blocks.LEAF_LITTER, Blocks.FERN, Blocks.SHORT_DRY_GRASS)) {
+            put(0,cover);
+            column(new Terrain.Cell('.', 0, 4, null));
+        }
+        put(0,Blocks.AIR);
         column(null, new AABB(.8, 0, .9, 2, 2, 2));
         column(new Terrain.Cell('.', 0, 2, null), new AABB(.8, 2, .9, 2, 3, 2));
         put(0, Blocks.OAK_STAIRS);

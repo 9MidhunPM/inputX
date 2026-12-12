@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "inputx",
-  "version": "1.3.0",
+  "version": "1.4.2",
   "name": "InputX",
   "description": "Local single-player gameplay observations and guarded actions for InputX accessibility controls.",
   "environment": "client",

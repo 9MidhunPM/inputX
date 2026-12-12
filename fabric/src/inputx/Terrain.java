@@ -47,9 +47,14 @@ public final class Terrain {
         return p;
     }
 
+    static boolean undergrowth(BlockState b) {
+        return b.is(Blocks.SHORT_GRASS) || b.is(Blocks.TALL_GRASS) || b.is(Blocks.LEAF_LITTER)
+                || b.is(Blocks.SHORT_DRY_GRASS) || b.is(Blocks.TALL_DRY_GRASS)
+                || b.is(Blocks.FERN) || b.is(Blocks.LARGE_FERN);
+    }
+
     private static boolean open(BlockState b) {
-        return b.isAir() || b.getFluidState().isEmpty() && (b.is(Blocks.SHORT_GRASS)
-                || b.is(Blocks.TALL_GRASS) || b.is(BlockTags.SAPLINGS)
+        return b.isAir() || b.getFluidState().isEmpty() && (undergrowth(b) || b.is(BlockTags.SAPLINGS)
                 || b.is(BlockTags.FLOWERS) && !b.is(Blocks.WITHER_ROSE));
     }
 

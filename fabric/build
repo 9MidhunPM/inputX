@@ -10,9 +10,11 @@ trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p .local
 javac -proc:none --release 25 -cp "$cp" -d "$tmp/classes" $(find fabric/src -name '*.java')
 if [[ ${1:-} == --test ]]; then
-    javac -proc:none --release 25 -cp "$tmp/classes:$cp" -d "$tmp/tests" fabric/test/SignalTest.java fabric/test/TerrainTest.java
-    (cd "$tmp" && java -Djava.awt.headless=true -cp "classes:tests:$cp" inputx.SignalTest)
-    (cd "$tmp" && java -Djava.awt.headless=true -cp "classes:tests:$cp" inputx.TerrainTest)
+    javac -proc:none --release 25 -cp "$tmp/classes:$cp" -d "$tmp/tests" fabric/test/*Test.java
+    for test in fabric/test/*Test.java; do
+        name=$(basename "$test" .java)
+        (cd "$tmp" && java -Djava.awt.headless=true -cp "classes:tests:$cp" "inputx.$name")
+    done
 fi
 jar --create --file .local/InputX-26.4.jar -C "$tmp/classes" . -C fabric/resources .
 jar --list --file .local/InputX-26.4.jar

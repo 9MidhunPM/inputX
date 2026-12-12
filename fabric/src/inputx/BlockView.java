@@ -15,6 +15,8 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.Fallable;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -51,6 +53,7 @@ public final class BlockView {
 
     private static boolean ordinary(ClientLevel level, BlockPos pos, BlockState state) {
         var key = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        if (Terrain.undergrowth(state)) return true;
         if (!key.getNamespace().equals("minecraft") || state.hasBlockEntity()
                 || !state.getFluidState().isEmpty() || state.getBlock() instanceof Fallable
                 || !state.isCollisionShapeFullBlock(level, pos) || state.isSignalSource()
@@ -63,7 +66,8 @@ public final class BlockView {
 
     private static boolean removable(ClientLevel level, LocalPlayer p, BlockPos pos, BlockState state) {
         AABB cell = new AABB(pos);
-        if (state.getDestroySpeed(level, pos) < 0 || cell.inflate(.04, 2, .04).intersects(p.getBoundingBox())
+        boolean overheadLog = state.is(BlockTags.LOGS) && pos.getY() >= p.getBoundingBox().maxY;
+        if (state.getDestroySpeed(level, pos) < 0 || !overheadLog && cell.inflate(.04, 2, .04).intersects(p.getBoundingBox())
                 || !level.getEntities(p, cell.inflate(.01, .1, .01), Entity::isPickable).isEmpty()) return false;
         for (Direction face : Direction.values()) {
             BlockPos at = pos.relative(face);
@@ -71,6 +75,13 @@ public final class BlockView {
             BlockState adjacent = level.getBlockState(at);
             if (!adjacent.getFluidState().isEmpty() || adjacent.hasBlockEntity()) return false;
             if (face == Direction.UP && adjacent.getBlock() instanceof Fallable) return false;
+            if (face.getAxis().isHorizontal() && (Terrain.undergrowth(adjacent)
+                    || adjacent.is(BlockTags.FLOWERS))) continue;
+            // Removing soil may also dislodge wild grass or leaf litter.
+            // Keep crops, planted saplings, flowers and attachments protected.
+            if (face == Direction.UP && Terrain.undergrowth(adjacent)
+                    && (state.is(BlockTags.DIRT) || state.is(Blocks.GRASS_BLOCK))) continue;
+            if (Terrain.undergrowth(state) && adjacent.is(state.getBlock())) continue;
             // Signs, torches, crops and similar attachments could break too.
             if (!adjacent.isAir() && !adjacent.isCollisionShapeFullBlock(level, at)) return false;
             if (face == Direction.DOWN && pos.getY() < p.getY() && adjacent.isAir()) return false;
@@ -87,7 +98,7 @@ public final class BlockView {
                 || stack.has(DataComponents.BLOCK_ENTITY_DATA)) return false;
         AABB cell = new AABB(at);
         BlockState placed = held.defaultBlockState();
-        return ordinary(level, at, placed) && placed.canSurvive(level, at)
+        return (ordinary(level, at, placed) || placed.is(Blocks.CRAFTING_TABLE)) && placed.canSurvive(level, at)
                 && !p.getBoundingBox().intersects(cell) && level.noCollision(cell)
                 && level.getEntities(p, cell, Entity::isPickable).isEmpty();
     }
@@ -100,6 +111,7 @@ public final class BlockView {
         out.addProperty("heldBlock", held == null ? "air" : BuiltInRegistries.BLOCK.getKey(held).getPath());
         out.addProperty("safeBreak", false);
         out.addProperty("safePlace", false);
+        out.addProperty("naturalLeaf", false);
         if (!(mc.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK
                 || hit.isInside() || hit.isWorldBorderHit() || !p.mayBuild() || !p.onGround()
                 || p.getAbilities().flying || p.isUsingItem() || p.isPassenger()) return;
@@ -107,6 +119,8 @@ public final class BlockView {
         if (!reachable(level, p, pos)) return;
         BlockState state = level.getBlockState(pos);
         if (!ordinary(level, pos, state)) return;
+        if (state.is(BlockTags.LEAVES) && state.hasProperty(BlockStateProperties.PERSISTENT))
+            out.addProperty("naturalLeaf", !state.getValue(BlockStateProperties.PERSISTENT));
         // Minecraft's normal crosshair can point through a fluid. Recast the
         // same ray with fluids included and require the exact same first face.
         Vec3 eye = p.getEyePosition();
