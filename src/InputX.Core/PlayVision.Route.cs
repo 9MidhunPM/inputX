@@ -12,6 +12,7 @@ public sealed partial class PlayVision
         private VisualPlan plan=target;
         private int checkpoints,turns;
         private double Offset => plan.Anchor.U-.5;
+        private double HeightOffset => plan.Anchor.V-.5;
         private bool Aligned => Math.Abs(Offset)<=CameraCalibration.Center;
         private static void Require(bool test,string reason)
         {
@@ -39,7 +40,7 @@ public sealed partial class PlayVision
         {
             Require(++checkpoints<=4,"Visual check limit reached. Stopped.");
             await owner.Show("Checking the target…",view,plan,token);
-            var result=await owner.Ask(view,plan.Target,plan.Anchor,token,plan.After).ConfigureAwait(false);
+            var result=await owner.Ask(view,plan.Target,plan.Anchor,token,plan.After,plan.Kind=="face").ConfigureAwait(false);
             if (result.Decision is not { } d || result.Problem!=Problem.None) throw new Interrupted(Failure(result.Problem));
             await Recheck().ConfigureAwait(false);
             Require(d.Visible>=.8 && d.SideConfidence>=.56 && d.Side!="unclear","I lost sight of the target.");
@@ -89,17 +90,42 @@ public sealed partial class PlayVision
                 (Offset>0 && decision.Next=="turn_right" || Offset<0 && decision.Next=="turn_left" ||
                 Math.Abs(Offset)<.065 && decision.Side=="center" && decision.Next=="advance"),
                 "I couldn’t verify a turn. Stopped.");
+            await AlignAxis(camera,false);
+        }
+
+        private async Task LookAt(VisualDecision decision)
+        {
+            const string uncertain="I couldn’t verify the camera direction. Stopped.";
+            Require(decision.Next!="stop" && decision.NextConfidence>=.55,uncertain);
+            if (!Aligned && (Math.Abs(Offset)>.05 || decision.Side!="center"))
+            {
+                await Face(decision);
+                if (Math.Abs(HeightOffset)>.06) decision=await Decide();
+            }
+            if (Math.Abs(HeightOffset)<=.06) return;
+            Require(decision.Side=="center" && decision.NextConfidence>=.6 &&
+                decision.Next==(HeightOffset>0 ? "look_down" : "look_up"),uncertain);
+            await AlignAxis(new CameraCalibration(),true);
+        }
+
+        private async Task AlignAxis(CameraCalibration calibration,bool vertical)
+        {
             // Once calibrated, finish closer to the centre line. A slight initial error
             // grows under perspective as the player moves towards the subject.
             while (true)
             {
-                double previous=Offset;
-                int x=camera.Nudge(previous);
-                if (x==0 && Aligned) return;
-                Require(++turns<=14 && x!=0,"Camera limit reached. Stopped.");
-                await Step(new(null,new(x,0)),x>0 ? "Turning right…" : "Turning left…");
+                double previous=vertical ? HeightOffset : Offset;
+                int units=calibration.Nudge(previous);
+                if (units==0 && Math.Abs(previous)<=CameraCalibration.Center) return;
+                Require(++turns<=(vertical?24:14) && units!=0,"Camera limit reached. Stopped.");
+                var move=vertical ? new CameraMove(0,units) : new CameraMove(units,0);
+                string status=vertical ? units>0 ? "Looking down…" : "Looking up…" :
+                    units>0 ? "Turning right…" : "Turning left…";
+                await Step(new(null,move),status);
                 var movement=await Observe(false);
-                Require(camera.Accept(x,movement) && Math.Abs(Offset)<Math.Abs(previous)-.0005,
+                var axis=vertical ? movement with {X=movement.Y,Y=movement.X} : movement;
+                Require(calibration.Accept(units,axis) && (!vertical || Math.Abs(Offset)<=.05) &&
+                    Math.Abs(vertical ? HeightOffset : Offset)<Math.Abs(previous)-.0005,
                     "Camera didn’t move as expected. Stopped.");
             }
         }
@@ -111,7 +137,7 @@ public sealed partial class PlayVision
                 var firstDecision=await Decide();
                 if (plan.Kind is "approach" or "follow") return await Approach(firstDecision);
                 if (plan.Kind!="face") return $"Located {plan.Target}. No movement.";
-                await Face(firstDecision);
+                await LookAt(firstDecision);
                 await owner.Show("Checking alignment…",view,plan,token);
                 return $"Aligned with {plan.Target}.";
             }

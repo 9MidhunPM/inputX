@@ -26,8 +26,8 @@ public sealed class NavigationTests : IFrameSource
     private Func<VisualDecision>? response;
     private VisualPlan Current => MotionTests.Subject with
     {
-        Kind=kind,After=after,Anchor=new(.68+shift/520,.49),
-        Box=new(.54+shift/520,.22,.82+shift/520,.76)
+        Kind=kind,After=after,Anchor=new(.68+shift/520,.49+vertical/300),
+        Box=new(.54+shift/520,.22+vertical/300,.82+shift/520,.76+vertical/300)
     };
     public Task<Frame> CaptureAsync(TargetLease target,CancellationToken token)
     {
@@ -43,12 +43,14 @@ public sealed class NavigationTests : IFrameSource
         if (p.Task==Analysis.Navigate) return new(Plan:Current);
         Assert.Equal(Analysis.Decide,p.Task);
         Assert.Equal(after,p.After);
+        Assert.Equal(kind=="face",p.Facing);
         decisions++;
         var x=Current.Anchor.U;
         bool close=scale>=1.43;
+        string centered=p.Facing ? Current.Anchor.V switch {<.44=>"look_up",>.56=>"look_down",_=>"centered"} : "advance";
         return new(Decision:response?.Invoke() ?? new(.99,x>.55?"right":x<.45?"left":"center",.96,close?.94:.05,
             blocked || close && blockedAtEnd?.96:.03,
-            close || blocked?"stop":x>.55?"turn_right":x<.45?"turn_left":"advance",.98,close ? ready : 0));
+            close || blocked?"stop":x>.55?"turn_right":x<.45?"turn_left":centered,.98,close ? ready : 0));
     }
 
     private Task<bool> Move(GameStep step,long observed,CancellationToken token)
@@ -56,7 +58,7 @@ public sealed class NavigationTests : IFrameSource
         Assert.True(live);
         Assert.InRange(time.Milliseconds-observed,0,250);
         sent.Add(step);
-        if (step.ActionId=="a_action" || step.Motion?.Y<0 || step.ActionId=="a_first" && scale>=1.43)
+        if (step.ActionId=="a_action" || after=="look_up" && step.Motion?.Y<0 || step.ActionId=="a_first" && scale>=1.43)
         {
             Assert.True(walked>=4);
             Assert.True(ready>=.9);
@@ -67,7 +69,11 @@ public sealed class NavigationTests : IFrameSource
             if (step.ActionId=="a_first") scale*=1.06;
             return Task.FromResult(true);
         }
-        if (step.Motion is { } motion) shift-=motion.X*gain;
+        if (step.Motion is { } motion)
+        {
+            shift-=motion.X*gain;
+            vertical-=motion.Y*gain;
+        }
         if (step.ActionId is not null)
         {
             Assert.Equal("a_first",step.ActionId);
@@ -84,6 +90,46 @@ public sealed class NavigationTests : IFrameSource
         new PlayVision(time,MotionTests.Window,map,this,new FixturePlanner(Plan),()=>live,
             (f,ct)=>Task.FromResult(new byte[]{137,80,78,71,13,10,26,10}),Move,(t,f,p)=>Task.CompletedTask)
             .RunAsync(input,true,default);
+
+    [Theory]
+    [InlineData(0,-51,1.1)]
+    [InlineData(-93,58,.8)]
+    [InlineData(-159,42,1.6)]
+    public async Task CameraOnlyAlignsBothAxesWithoutMovingThePlayer(double dx,double dy,double sensitivity)
+    {
+        shift=dx;
+        vertical=dy;
+        gain=sensitivity;
+        var outcome=await Run("Look at that sign");
+        Assert.Contains("Aligned",outcome);
+        Assert.InRange(Current.Anchor.U,.46,.54);
+        Assert.InRange(Current.Anchor.V,.44,.56);
+        Assert.InRange(decisions,1,2);
+        Assert.Contains(sent,s=>s.Motion?.Y!=0);
+        Assert.All(sent,s=>Assert.True(s.ActionId==null && s.Motion is {Valid:true}));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task VerticalCalibrationFailureStopsImmediately(double sensitivity)
+    {
+        shift=-93;
+        vertical=46;
+        gain=sensitivity;
+        Assert.DoesNotContain("Aligned",await Run());
+        Assert.Single(sent);
+    }
+
+    [Fact]
+    public async Task AContradictoryVerticalDirectionNeverMovesTheCamera()
+    {
+        shift=-93;
+        vertical=-40;
+        response=()=>new(.99,"center",.98,.1,.02,"look_down",.95);
+        Assert.DoesNotContain("Aligned",await Run());
+        Assert.Empty(sent);
+    }
 
     [Theory]
     [InlineData(0,1.5)]

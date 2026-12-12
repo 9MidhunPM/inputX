@@ -23,7 +23,7 @@ public sealed partial class PlayVision(IClock clock, TargetLease lease, Profile 
         return Scene.Client(raw);
     }
 
-    private async Task<Answer> Ask(Frame picture, string request, Mark? mark,CancellationToken token,string after="none")
+    private async Task<Answer> Ask(Frame picture, string request, Mark? mark,CancellationToken token,string after="none",bool facing=false)
     {
         Check(token);
         byte[] png=await encode(picture,token).ConfigureAwait(false);
@@ -31,7 +31,7 @@ public sealed partial class PlayVision(IClock clock, TargetLease lease, Profile 
         {
             var payload=mark==null ?
                 new Payload(Analysis.Navigate,profile.Actions,request,"",[..png]) :
-                new Payload(Analysis.Decide,[],request,"",[..png],mark,after);
+                new Payload(Analysis.Decide,[],request,"",[..png],mark,after,facing);
             Check(token);
             var answer=await planner.PlanAsync(payload.Approve(),token).ConfigureAwait(false);
             Check(token);
