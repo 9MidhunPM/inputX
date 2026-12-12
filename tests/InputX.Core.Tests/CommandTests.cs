@@ -46,6 +46,19 @@ public sealed class CommandTests
     }
 
     [Fact]
+    public void OpeningInventoryCannotSelectAnUnrelatedGenericOpenControl()
+    {
+        var latch=Jump with {Id="a_latch",Slot="open",Label="Open gate"};
+        var pack=Forward with {Id="a_pack",Slot="inventory",Label="Belongings"};
+        Assert.Null(GameCommands.Basic("Open inventory",Original with {Actions=[latch]}));
+        Assert.False(GameCommands.RequestedRole("open my inventory",latch));
+        var map=Profiles.Validate(Original with {Actions=[pack,latch]});
+        Assert.Equal(pack.Id,GameCommands.Basic("Open inventory",map)?.ActionId);
+        Assert.True(GameCommands.RequestedRole("open my inventory",pack));
+        Assert.Equal(latch.Id,GameCommands.Basic("Open gate",map)?.ActionId);
+    }
+
+    [Fact]
     public void CommandTimingIsAnExplicitSessionCopy()
     {
         var profile = GameCommands.ForSession(Original);

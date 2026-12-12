@@ -9,7 +9,8 @@ First try
    private, level scene with one easily identifiable object. No menus.
 2. Choose that window and check the controls. For a new profile choose Edit
    controls. Teach one key at a time or review a crop of your controls page.
-   Assign the forward role to walk. Review the binding, role and duration.
+   Use the forward role for walking, inventory for belongings and interact for
+   using an object. Review the binding, role and duration.
 3. Confirm offline play. For a visual request, opt in to AI vision separately.
    Choose Arm session. Keep the game visible and in front.
 4. Press Ctrl+Shift+F8 (or your chosen command shortcut). Wait until you see

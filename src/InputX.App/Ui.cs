@@ -29,6 +29,7 @@ internal static class Ui
     {
         ["custom"]="\uE739", ["up"]="\uE74A", ["down"]="\uE74B", ["left"]="\uE72B", ["right"]="\uE72A",
         ["forward"]="\uE76C", ["backward"]="\uE76B", ["interact"]="\uE815", ["jump"]="\uE898", ["open"]="\uE8E5",
+        ["inventory"]="\uE719",
         ["undo"]="\uE7A7", ["select"]="\uE8FB", ["star"]="\uE735", ["flag"]="\uE7C1", ["heart"]="\uEB51",
         ["pin"]="\uE718", ["home"]="\uE80F", ["sun"]="\uE706", ["picture"]="\uE8B9", ["hand"]="\uE815",
         ["bell"]="\uEA8F", ["sound"]="\uE767", ["key"]="\uE765", ["more"]="\uE712", ["back"]="\uE72B",

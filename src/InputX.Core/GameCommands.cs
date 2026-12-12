@@ -77,7 +77,7 @@ public static class GameCommands
             "MOVE RIGHT" or "STRAFE RIGHT" or "STEP RIGHT"=>"right",
             "JUMP" or "HOP"=>"jump",
             "USE" or "INTERACT"=>"interact",
-            "OPEN INVENTORY" or "INVENTORY" or "SHOW INVENTORY" or "OPEN MY INVENTORY" or "OPEN THE INVENTORY"=>"open",
+            "OPEN INVENTORY" or "INVENTORY" or "SHOW INVENTORY" or "OPEN MY INVENTORY" or "OPEN THE INVENTORY"=>"inventory",
             _=>null
         };
 
@@ -113,7 +113,7 @@ public static class GameCommands
         {
             "JUMP" or "HOP"=>tile.Slot=="jump",
             "INTERACT" or "USE"=>tile.Slot=="interact",
-            "OPEN"=>tile.Slot=="open" && phrase.Contains("INVENTORY"),
+            "OPEN"=>tile.Slot=="inventory" && phrase.Split(' ').Contains("INVENTORY"),
             "STRAFE"=>tile.Slot=="left" && phrase.Contains("LEFT") || tile.Slot=="right" && phrase.Contains("RIGHT"),
             "BACK"=>tile.Slot=="backward",
             _=>false

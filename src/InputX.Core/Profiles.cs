@@ -56,7 +56,7 @@ public static class Profiles
     public static ImmutableArray<string> Codes { get; } =
         [.. "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".Select(c => c.ToString()), "Up","Down","Left","Right","Space","MouseLeft","MouseRight"];
     public static ImmutableArray<string> Slots { get; } =
-        ["custom","up","down","left","right","forward","backward","interact","jump","open","undo","select"];
+        ["custom","up","down","left","right","forward","backward","interact","jump","inventory","open","undo","select"];
     public static string NewId() => "a_" + Guid.NewGuid().ToString("N");
     public static Profile Empty(string name) => new(1, "p_" + Guid.NewGuid().ToString("N"), name, 1, []);
     public static Profile Read(ReadOnlySpan<byte> data) => Validate(SafeJson.Read<Profile>(data));

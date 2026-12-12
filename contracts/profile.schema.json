@@ -46,6 +46,7 @@
               "interact",
               "jump",
               "open",
+              "inventory",
               "undo",
               "select",
               "custom"
