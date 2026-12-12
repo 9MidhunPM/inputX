@@ -51,7 +51,9 @@ public final class WorkbenchTest {
                 }
                 check(switch (ingredient) {
                     case "#minecraft:wooden_tool_materials", "#minecraft:planks" -> name.endsWith("_planks");
-                    case "#minecraft:stone_tool_materials" -> name.equals("cobblestone");
+                    case "#minecraft:stone_tool_materials", "#minecraft:stone_crafting_materials" ->
+                        name.equals("cobblestone");
+                    case "#minecraft:iron_tool_materials" -> name.equals("iron_ingot");
                     case "#minecraft:oak_logs" -> name.equals("oak_log");
                     default -> ingredient.equals("minecraft:" + name);
                 });
@@ -60,6 +62,11 @@ public final class WorkbenchTest {
             }
         }
         check(batch.matches(grid));
+        if (request.equals("furnace")) {
+            grid.get(4).set(new ItemStack(Items.COBBLESTONE));
+            check(!batch.matches(grid));
+            grid.get(4).set(ItemStack.EMPTY);
+        }
         grid.get(0).set(ItemStack.EMPTY);
         check(!batch.matches(grid));
         check(batch.remaining().equals(remaining));
@@ -85,9 +92,27 @@ public final class WorkbenchTest {
         inv.setItem(14,named);
         check(Workbench.plan(supplies,"wooden_pickaxe") == null);
         inv.setItem(8,new ItemStack(Items.SPRUCE_PLANKS,1));
-        for (String product : List.of("planks","stick","stone_pickaxe","stone_axe","wooden_pickaxe","wooden_axe"))
+        inv.setItem(3,new ItemStack(Items.IRON_INGOT,2));
+        inv.setItem(4,new ItemStack(Items.RAW_IRON,3));
+        var customIron = new ItemStack(Items.IRON_INGOT,1);
+        customIron.set(DataComponents.CUSTOM_NAME, Component.literal("Do not use"));
+        inv.setItem(5,customIron);
+        check(Workbench.plan(supplies,"iron_pickaxe") == null);
+        inv.setItem(21,new ItemStack(Items.IRON_INGOT,1));
+        for (String product : List.of("planks","stick","stone_pickaxe","iron_pickaxe","stone_axe",
+                                      "wooden_pickaxe","wooden_axe"))
             recipe(supplies,menu.getInputGridSlots(),product);
         check(inv.getItem(14).getCount() == 8);
+        // A furnace uses eight ordinary pieces from multiple stacks, with a clear center.
+        inv.setItem(35, ItemStack.EMPTY);
+        inv.setItem(11, new ItemStack(Items.COBBLESTONE,3));
+        var customStone = new ItemStack(Items.COBBLESTONE,1);
+        customStone.set(DataComponents.CUSTOM_NAME, Component.literal("Do not use"));
+        inv.setItem(1,customStone);
+        check(Workbench.plan(supplies,"furnace") == null);
+        inv.setItem(6, new ItemStack(Items.COBBLESTONE,1));
+        recipe(supplies,menu.getInputGridSlots(),"furnace");
+        check(Workbench.plan(supplies,"furnace").remaining().get("cobblestone") == 1);
         var grid = menu.getInputGridSlots().subList(0,4);
         String[] expected = {"acacia_planks", "acacia_planks", "acacia_planks", "acacia_planks"};
         ItemStack result = new ItemStack(Items.CRAFTING_TABLE);

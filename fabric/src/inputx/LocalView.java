@@ -28,7 +28,7 @@ public final class LocalView {
     private static ServerSocketChannel server;
     private static SocketChannel client;
     private static final ByteBuffer request = ByteBuffer.allocate(256);
-    private static final Set<String> EQUIPMENT = Set.of("crafting_table","wooden_pickaxe","stone_pickaxe",
+    private static final Set<String> EQUIPMENT = Set.of("crafting_table","furnace","wooden_pickaxe","stone_pickaxe",
         "iron_pickaxe","diamond_pickaxe","netherite_pickaxe","copper_pickaxe","golden_pickaxe",
         "wooden_axe","stone_axe","iron_axe","diamond_axe","netherite_axe","copper_axe","golden_axe");
     private static String save;
@@ -131,6 +131,19 @@ public final class LocalView {
         if (query.equals("inventory")) {
             ok = privateWorld(mc) && (mc.gui.screen() instanceof InventoryScreen
                                   || mc.gui.screen() instanceof CreativeModeInventoryScreen);
+        } else if (query.equals("furnace")) {
+            ok = privateWorld(mc);
+            boolean active = ok && Furnace.active(mc);
+            if (active) out = Observe.read(mc,"state");
+            out.addProperty("furnace",active);
+            out.addProperty("empty",active && Furnace.empty(mc));
+        } else if (a[0].equals("smelt") || a[0].equals("smeltcheck") || a[0].equals("closefurnace")) {
+            boolean close = a[0].equals("closefurnace");
+            ok = privateWorld(mc) && Furnace.active(mc) && fresh(a) && a.length == (close ? 3 : 4);
+            if (ok && close) {
+                ok = mc.player.containerMenu.getCarried().isEmpty();
+                if (ok) mc.player.closeContainer();
+            } else if (ok) out = Furnace.step(mc, Integer.parseInt(a[3]), a[0].equals("smelt"));
         } else if (query.equals("table")) {
             ok = privateWorld(mc);
             boolean active = ok && Workbench.active(mc);
@@ -157,11 +170,14 @@ public final class LocalView {
                     if (ok) out = Animal.interact(mc,Integer.parseInt(a[3]));
                 }
                 case "quarry" -> out = Excavation.read(mc);
+                case "furnaces" -> out = Furnace.visible(mc);
+                case "ores" -> out = Ore.read(mc);
                 case "ground" -> out = Terrain.ground(mc);
                 case "pointed" -> out = Terrain.pointed(mc);
                 case "landmarks" -> out = Landmarks.read(mc);
                 case "block" -> {
                     out = Observe.read(mc, "state");
+                    Ore.tools(mc.player.getInventory(), out);
                     BlockView.add(mc,out);
                 }
                 case "inspect" -> out.addProperty("id",BlockView.inspect(mc,
@@ -186,6 +202,7 @@ public final class LocalView {
                 default -> ok = false;
             }
         }
+        if (!ok || !a[0].equals("smelt") && !a[0].equals("smeltcheck")) Furnace.reset();
         if (!ok || !a[0].equals("bench") && !a[0].equals("benchcheck")) Workbench.reset();
         if (!ok || !a[0].equals("craft") && !a[0].equals("check")) Craft.reset();
         if (!ok || !a[0].equals("mine") && !a[0].equals("dig")) Dig.stop(mc);
@@ -202,6 +219,8 @@ public final class LocalView {
         out.addProperty("pid", PID);
         out.addProperty("protocol", 2);
         out.addProperty("terrainVersion", 1);
+        out.addProperty("miningVersion", 1);
+        out.addProperty("furnaceVersion", 1);
         out.addProperty("survivalVersion", 1);
         out.addProperty("livestockVersion", 1);
         out.addProperty("hudRouteVersion", 1);
@@ -217,12 +236,14 @@ public final class LocalView {
                 world++;
                 save = null;
                 Hud.clear();
+                Furnace.reset();
                 Workbench.reset();
                 Craft.reset();
                 Dig.stop(mc);
                 Camera.active = false;
             }
             tick++;
+            if (Furnace.pending() && (!privateWorld(mc) || !Furnace.stable(mc))) Furnace.reset();
             if (!mining(mc)) Dig.stop(mc);
             if (client == null) {
                 client = server.accept();
@@ -253,6 +274,7 @@ public final class LocalView {
 
     private static void drop() {
         Hud.clear();
+        Furnace.reset();
         Workbench.reset();
         Craft.reset();
         Camera.active = false;

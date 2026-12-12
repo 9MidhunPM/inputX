@@ -125,7 +125,8 @@ public final class Observe {
             if (drops.size() >= 48) break;
             if (!e.isAlive() || e.isInvisible() || e.distanceToSqr(p) > 144) continue;
             String id = item(e.getItem());
-            if (!id.endsWith("_log") && !id.endsWith("_stem") && !id.equals("cobblestone")) continue;
+            if (!id.endsWith("_log") && !id.endsWith("_stem") && !id.equals("cobblestone") && !id.equals("raw_iron")
+                    && !id.equals("diamond") && !id.equals("diamond_ore") && !id.equals("deepslate_diamond_ore")) continue;
             Vec3 to = e.getBoundingBox().getCenter();
             if (mc.level.clip(new ClipContext(p.getEyePosition(),to,ClipContext.Block.COLLIDER,
                                              ClipContext.Fluid.ANY,p)).getType() != HitResult.Type.MISS) continue;
@@ -149,6 +150,11 @@ public final class Observe {
             if (!loaded(pos) || !level.getBlockState(pos).is(Blocks.CRAFTING_TABLE)) continue;
             Vec3 aim = Vec3.atCenterOf(pos);
             var hit = ray(aim);
+            // A furnace in front may leave only the top of a table visible.
+            if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(pos)) {
+                aim = aim.add(0, .45, 0);
+                hit = ray(aim);
+            }
             if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(pos)
                     || eye.distanceToSqr(hit.getLocation()) > range*range || hit.isInside()) continue;
             JsonObject table = point(pos);

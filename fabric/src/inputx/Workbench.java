@@ -81,8 +81,10 @@ public final class Workbench {
         String pattern = switch (request) {
             case "planks" -> "L        ";
             case "stick" -> "P  P     ";
+            case "furnace" -> "CCCC CCCC";
             case "wooden_pickaxe" -> "PPP S  S ";
             case "stone_pickaxe" -> "CCC S  S ";
+            case "iron_pickaxe" -> "III S  S ";
             case "wooden_axe" -> "PP PS  S ";
             case "stone_axe" -> "CC CS  S ";
             default -> "";
@@ -97,6 +99,7 @@ public final class Workbench {
                 case 'L' -> "log";
                 case 'P' -> "plank";
                 case 'C' -> "cobblestone";
+                case 'I' -> "iron_ingot";
                 case 'S' -> "stick";
                 default -> throw new IllegalStateException("Invalid recipe");
             };

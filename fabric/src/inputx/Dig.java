@@ -40,6 +40,8 @@ final class Dig {
         JsonObject view = new JsonObject();
         BlockView.add(mc,view);
         if (!view.get("safeBreak").getAsBoolean()) return false;
+        if (!mc.player.isCreative() && Ore.overworld(mc.level.getBlockState(pos))
+                && !view.get("canHarvest").getAsBoolean()) return false;
         target = pos;
         last = System.nanoTime();
         boolean started = begin ? mc.gameMode.startDestroyBlock(pos, hit.getDirection())
