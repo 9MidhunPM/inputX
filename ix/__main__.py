@@ -1,0 +1,376 @@
+"""The interactive application. Typed and voice commands share one guard and input path."""
+import argparse
+from contextlib import closing, ExitStack
+import signal
+import sys
+import time
+
+from .commands import parse
+from .desktop import Guard, Session, Fault, Cancelled, notify, command_bar
+from .profile import Profile, ROOT
+from .screen import world, resume, capture
+from .companion import Bridge, location
+from .routes import Memory
+
+
+def execute(session, cmd, image, args):
+    p = session.profile
+    if args.evidence:
+        directory = ROOT / ".local" / "evidence"
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        session.evidence = directory
+        image.save(directory / f"{cmd.action}-before.png")
+    if session.inventory_open:
+        if cmd.action != "close":
+            raise ValueError("Say close inventory first")
+        session.bridge.connection.request("inventory")
+        session.check("resume")
+        session.wait(.18)
+        session.bridge.read()
+        session.inventory_open = False
+        session.report("Inventory closed")
+    elif cmd.action == "close":
+        raise ValueError("Open the inventory with InputX first")
+    elif cmd.action in {"strafe_left", "strafe_right"}:
+        session.press(p.strafe[int(cmd.action == "strafe_right")], cmd.seconds, travel=True)
+    elif cmd.action in p.keys:
+        if cmd.action in {"forward", "back"}:
+            direction = "forward" if cmd.action == "forward" else "backward"
+            session.progress(f"Moving {direction} for {cmd.seconds:g} s", "Walking")
+        session.press(p.keys[cmd.action], cmd.seconds or .11, travel=cmd.action in {"forward", "back"})
+        if cmd.action == "inventory" and session.bridge:
+            session.wait(.16)
+            session.bridge.connection.request("inventory")
+            session.inventory_open = True
+            session.report("Inventory open   ·   Say close inventory")
+    elif session.bridge and cmd.action in {"left", "right", "up", "down"}:
+        v = session.bridge.read()
+        dx = {"left": -1, "right": 1}.get(cmd.action, 0) * (cmd.degrees or p.turn)
+        dy = {"up": -1, "down": 1}.get(cmd.action, 0) * (cmd.degrees or p.look)
+        session.bridge.rotate(v["yaw"] + dx, max(-89.9, min(89.9, v["pitch"] + dy)))
+    elif cmd.action in {"left", "right", "up", "down"}:
+        from .pointer import turn
+        turn(session, cmd.action, cmd.degrees)
+    elif cmd.action in {"break","place","craft","select","equip","use"}:
+        if not session.bridge:
+            raise ValueError("Launch the InputX instance in MultiMC for this command")
+        from .blocks import perform
+        perform(session, session.bridge, cmd)
+    elif cmd.action in {"plant","enter","exit"}:
+        if not session.bridge:
+            raise Fault("Launch the InputX instance in MultiMC for this command")
+        if cmd.action == "plant":
+            from .plant import plant
+            plant(session, session.bridge)
+        else:
+            from .routes import traverse
+            traverse(session, session.bridge, cmd.action == "enter")
+    elif session.bridge and cmd.target == "tree":
+        from .tree_goal import perform
+        perform(session, session.bridge, cmd, image, args.debug)
+    else:
+        if not args.vision:
+            raise Fault("Visual commands require ./inputx --vision and an OpenAI API key")
+        from .vision import perform
+        perform(session, cmd, image, args.debug)
+    if args.evidence:
+        frames = [capture(session)]
+        if cmd.action == "jump":
+            for _ in range(4):
+                session.wait(.044)
+                frames.append(capture(session))
+        elif cmd.action in {"forward", "back"}:
+            for _ in range(3):
+                session.wait(.32)
+                frames.append(capture(session))
+        for i, frame in enumerate(frames):
+            frame.save(directory / f"{cmd.action}-{i}.png", compress_level=1)
+
+
+def interpret(session, text, image, vision):
+    """Keep exact controls local. A free-form request always needs confirmation."""
+    from .intents import candidate, resolve
+    natural = session.natural_request
+    phrase = " ".join("you" if w == "u" else w for w in text.casefold().split())
+    try:
+        local = parse(text)
+    except ValueError:
+        if not candidate(phrase):
+            raise
+        natural = True
+    else:
+        if (not natural and (not set(phrase.split()) & {"until", "till"}
+                             or not vision or not candidate(phrase))):
+            return local
+    if session.inventory_open or not vision or not candidate(phrase):
+        raise ValueError("Try a shorter navigation command")
+    session.progress(phrase.capitalize(), "Luna")
+    confirmed = resolve(session, image, phrase)
+    if session.verify_destination is True:
+        from .luna import Perception
+        if confirmed.action != "approach" or confirmed.after:
+            raise ValueError("Please repeat the destination")
+        session.progress("Checking the " + confirmed.target + " ahead", "Luna")
+        Perception(session).confirm_centered(image, confirmed.target)
+    return confirmed
+
+
+def act(session, text, image, args):
+    try:
+        cmd = interpret(session, text, image, args.vision)
+    except ValueError as error:
+        if session.overlay:
+            session.overlay.show("error", str(error), "Ready for another command")
+        else:
+            notify(str(error))
+        print("Unsupported command. No input sent.", flush=True)
+        return
+    if cmd.action == "stop":
+        session.guard.rpc(session.state.epoch, "stop")
+        raise Cancelled("Stopped")
+    if session.profile != Profile.read():
+        raise Fault("Controls changed. Arm again.")
+    if session.bridge and not session.inventory_open:
+        session.bridge.read()
+    session.progress(text.capitalize(), "Executing")
+    print("Command", cmd.action, flush=True)
+    execute(session, cmd, image, args)
+    session.check()
+    if session.overlay:
+        detail = ("Listening   ·   Super + Shift + ] to mute" if session.overlay.mic
+                  else "Super + Shift + ] for voice   ·   Super + F9 to type")
+        session.overlay.show("done", session.result or text.capitalize(), detail)
+    print("Input completed", cmd.action, flush=True)
+
+
+def hands_free(session, decoder, args):
+    from .handsfree import Listener
+    from .luna import unchanged
+    with Listener(session, decoder, session.overlay, session.state.live) as listener:
+        while True:
+            session.result = ""
+            text, before = listener.listen()
+            if not text:
+                continue
+            if text == "stop":
+                session.guard.rpc(session.state.epoch, "stop")
+                raise Cancelled("Spoken stop")
+            session.poll_stop = listener.poll_stop
+            try:
+                session.check("heard")
+                image = (capture if session.inventory_open else world)(session)
+                if before is None or not unchanged(before,image):
+                    session.overlay.show("error", "The view changed. Try again", "Listening for another command")
+                else:
+                    try:
+                        act(session, text, image, args)
+                    except Cancelled:
+                        raise
+                    except (Fault, ValueError) as exc:
+                        # Re-enter listening only after verifying the same world,
+                        # fresh focus and all keys released. Never retry an action.
+                        if not session.bridge or session.check().key != "-" or not session.bridge.connection.sock:
+                            raise
+                        session.bridge.connection.request("inventory" if session.inventory_open else "state")
+                        session.overlay.show("error", str(exc), "Still listening   ·   Try another command")
+                        print("Command stopped", str(exc), flush=True)
+                if not session.bridge and not session.natural_request and parse(text).action == "inventory":
+                    session.check("finish", phase="armed")
+                    session.overlay.mic = False
+                    session.overlay.show("ready", "Inventory opened", "Close inventory, then press Super + Shift + ]")
+                    return
+                session.check()
+                session.state = session.guard.rpc(session.state.epoch, "again")
+            finally:
+                session.poll_stop = None
+
+
+def run(args):
+    profile = None
+    bridge = memory = None
+    inventory_open = False
+    last = -1
+    with ExitStack() as stack:
+        overlay = None
+        if args.voice:
+            from .overlay import Overlay
+            from .speech import Decoder
+            decoder = stack.enter_context(closing(Decoder()))
+            overlay = stack.enter_context(Overlay())
+        continuous = bool(overlay) and not args.single
+        guard = stack.enter_context(Guard(voice=bool(overlay), hands_free=continuous))
+        if args.arm:
+            guard.select(args.arm)
+        else:
+            voice_hint = "Super+Shift+] for local voice • " if overlay else ""
+            notify("Ready • Super+Shift+[ to arm Minecraft • " + voice_hint + "Super+F9 to type • Ctrl+Shift+F10 to stop")
+        while True:
+            st = guard.rpc()
+            if st.phase in {"idle","arming"}:
+                if bridge:
+                    bridge.connection.close()
+                bridge = memory = None
+                inventory_open = False
+            elif st.phase == "armed" and bridge:
+                try:
+                    if inventory_open:
+                        bridge.connection.request("inventory")
+                    else:
+                        bridge.observe()
+                except Fault:
+                    guard.rpc(st.epoch, "cancel")
+                    continue
+            if overlay and overlay.proc.poll() is not None:
+                raise Fault("Voice overlay disconnected")
+            if overlay:
+                try:
+                    overlay.sync(st, last != st.epoch)
+                except Fault:
+                    if st.phase == "idle":
+                        raise
+                    guard.rpc(st.epoch, "cancel")
+                    continue
+            if args.arm and st.phase == "idle":
+                raise Fault(st.reason)
+            if last != st.epoch:
+                print(f"Session {st.epoch} {st.phase} {st.reason}", flush=True)
+                if st.phase == "idle" and st.reason not in {"ready", "cancelled", "live-on", "live-off"} and (
+                        not overlay or st.foreground == "-" or st.reason not in {"stopped","disarmed","manual-input"}):
+                    notify({"arm-first": "Focus Minecraft and press Super+Shift+[ to arm",
+                            "not-singleplayer": "Focus a Minecraft Java single-player world first",
+                            "focus-lost": "Disarmed • Minecraft lost focus",
+                            "release-failed": "Key release failed • check controls and restart InputX"}.get(
+                                st.reason, "Disarmed • " + st.reason))
+                last = st.epoch
+            if st.phase not in {"arming", "requested", "voice"}:
+                time.sleep(.10 if st.phase == "idle" else .065)
+                continue
+            session = Session(guard, st, overlay)
+            session.memory, session.bridge = memory, bridge
+            session.inventory_open = inventory_open
+            if bridge:
+                bridge.session = session
+            if args.evidence:
+                session.evidence = ROOT / ".local" / "evidence"
+                session.evidence.mkdir(parents=True, exist_ok=True, mode=0o700)
+            try:
+                if st.phase == "arming":
+                    session.progress("Checking Minecraft", "Arming")
+                    profile = session.profile = Profile.read()
+                    resume(session, "arming")
+                    memory = session.memory = Memory()
+                    if location(st.pid).is_socket():
+                        bridge = session.bridge = Bridge(session)
+                        bridge.observe()
+                        print("InputX companion connected to private world", flush=True)
+                    session.check("arm", phase="armed")
+                    if args.arm:
+                        guard.rpc(st.epoch, "open")
+                        continue
+                    if overlay:
+                        overlay.place(st)
+                        overlay.armed = True
+                        overlay.show("ready", "Super + Shift + ] for voice   ·   Super + F9 to type",
+                                     "Companion connected" if bridge else "Local speech ready")
+                    else:
+                        notify("Armed • Super+F9 for commands • Ctrl+Shift+F10 to stop")
+                    continue
+                if profile is None or profile != Profile.read():
+                    raise Fault("Controls changed. Check bindings and arm again.")
+                session.profile = profile
+                if st.phase == "voice":
+                    if continuous:
+                        hands_free(session, decoder, args)
+                        continue
+                    from .voice import listen
+                    from .luna import unchanged
+                    before = (capture if inventory_open else world)(session, "voice")
+                    text = listen(session, decoder, overlay, st.live)
+                    if text == "stop":
+                        guard.rpc(op="stop")
+                        continue
+                    session.check("heard")
+                    image = (capture if inventory_open else world)(session)
+                    if not unchanged(before, image):
+                        raise Fault("View changed while speaking. Discarded command.")
+                    if not text:
+                        overlay.show("error", "No clear command", "Mic off   ·   Super + Shift + ] to try again")
+                        print("Speech unclear. No input sent.", flush=True)
+                else:
+                    (capture if inventory_open else world)(session, "requested")
+                    session.progress("Waiting for your command", "Typing")
+                    text = command_bar(session)
+                    image = capture(session) if inventory_open else resume(session)
+                    if overlay:
+                        overlay.place(st)
+                        if not text:
+                            overlay.show("idle")
+                if text:
+                    act(session, text, image, args)
+                session.check("finish", phase="armed")
+                if args.arm:
+                    return
+            except Cancelled:
+                guard.rpc(session.state.epoch, "cancel")
+                if args.arm:
+                    raise
+            except (OSError, ValueError, KeyError, Fault, ImportError) as e:
+                guard.rpc(session.state.epoch, "cancel")
+                if overlay:
+                    overlay.error = str(e)
+                    print(f"Disarmed • {e}", flush=True)
+                else:
+                    notify(f"Disarmed • {e}")
+                if args.arm:
+                    return 1
+            finally:
+                inventory_open = session.inventory_open
+
+
+def main():
+    parser = argparse.ArgumentParser(description="InputX • Minecraft Java single-player")
+    voice = parser.add_mutually_exclusive_group()
+    voice.add_argument("--voice", action="store_true", help="Super+Shift+] toggles hands-free speech with a Wayland overlay")
+    parser.add_argument("--single", action="store_true", help="Limit voice to one utterance per shortcut")
+    parser.add_argument("--setup-voice", action="store_true", help="download and verify the local English speech engine and model")
+    parser.add_argument("--vision", action="store_true", help="allow sending selected Minecraft images to OpenAI for visual commands")
+    parser.add_argument("--debug", action="store_true", help="save the latest target preview locally")
+    parser.add_argument("--arm", metavar="ID", help="explicitly arm the focused Minecraft window for one rofi command and exit")
+    parser.add_argument("--evidence", action="store_true", help="save local before/after game frames in .local/evidence")
+    parser.add_argument("--check", action="store_true", help="check this desktop without arming or sending input")
+    parser.add_argument("--probe", action="store_true", help="test local single-player window capture and pointer setup without moving")
+    parser.epilog = "First run ./inputx --setup-voice for local speech."
+    args = parser.parse_args()
+    if args.setup_voice:
+        from .speech import install, Decoder
+        try:
+            install()
+            decoder = Decoder()
+            decoder.start()
+            decoder.close()
+            print("Local decoder passed initialization")
+            return 0
+        except (Fault, OSError, ValueError) as e:
+            print("Speech setup failed", e, file=sys.stderr)
+            return 1
+    if args.probe:
+        from check_arch import probe
+        return probe()
+    if args.check:
+        from check_arch import check
+        return check()
+    def interrupt(*_):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, interrupt)
+    signal.signal(signal.SIGHUP, interrupt)
+    try:
+        return run(args)
+    except KeyboardInterrupt:
+        return 0
+    except (Fault, OSError, ValueError) as e:
+        notify(f"InputX unavailable • {e}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

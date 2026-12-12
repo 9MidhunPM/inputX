@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+cd -- "$(dirname -- "$0")"
+if [ "$(id -u)" = 0 ]; then echo 'Run InputX as your regular desktop user' >&2; exit 1; fi
+if [ "${1:-}" = --setup-cv ]; then
+    if [ ! -x .venv/bin/python ]; then python3 -m venv --system-site-packages .venv; fi
+    exec .venv/bin/python -m pip install --only-binary=:all: --disable-pip-version-check -r requirements-cv.txt
+fi
+if [ "${1:-}" = --setup-voice ]; then
+    if [ ! -x .venv/bin/python ]; then python3 -m venv --system-site-packages .venv; fi
+    .venv/bin/python -m pip install --disable-pip-version-check --only-binary=:all: onnxruntime==1.32.0
+    # Load the bundled ONNX weights directly. No PyTorch or audio service.
+    .venv/bin/python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps silero-vad==6.3
+fi
+if [ -x .venv/bin/python ]; then exec .venv/bin/python -m ix "$@"; fi
+exec python3 -m ix "$@"

@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+cd -- "$(dirname -- "$0")"
+case "${1:-}" in
+    "") ;;
+    --live) echo "Speech now runs locally. GPT-Live is disabled." ;;
+    *) echo "Usage: ./play" >&2; exit 2 ;;
+esac
+exec ./inputx --voice --vision --debug
