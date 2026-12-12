@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 from contextlib import ExitStack, suppress
 import json
+import math
 import re
 import time
 from types import SimpleNamespace
@@ -20,6 +21,35 @@ from ix.screen import capture, resume, world
 from ix.signals import Feed
 from tests.game_capture import Recording
 from tests.live_bar import ShortcutKeyboard, wait_for
+
+
+class ObservedBridge(Bridge):
+    """Measure travel and target changes from live observations without extra polls."""
+    def __init__(self, session):
+        super().__init__(session)
+        self.reset_trace()
+
+    def reset_trace(self):
+        self.previous = None
+        self.distance = 0.
+        self.subject = None
+
+    def _record(self, view):
+        view = super()._record(view)
+        if "x" not in view or "z" not in view:
+            return view
+        pos = view["x"], view["z"]
+        if self.previous is not None:
+            self.distance += math.dist(self.previous, pos)
+        self.previous = pos
+        mob = view.get("trackedAnimal") or view.get("animal")
+        if mob:
+            state = mob["id"], mob["entity"], mob["health"], mob["dead"]
+            if state != self.subject:
+                print(f"Tick {view['tick']}  {self.distance:.1f} blocks  "
+                      f"{state[0]} #{state[1]}  health {state[2]}  dead {state[3]}", flush=True)
+                self.subject = state
+        return view
 
 
 STEPS = {
@@ -88,6 +118,7 @@ def snapshot(session, label):
 
 
 def execute_step(session, step, text, command):
+    session.bridge.reset_trace()
     session.result = ""
     session.marker = None
     session.deadline = time.monotonic() + 90
@@ -122,6 +153,8 @@ def execute_step(session, step, text, command):
     if command.action == "jump":
         app._settle(session.bridge)
     snapshot(session, "After " + step)
+    if session.bridge.distance > .1:
+        print(f"Observed travel {session.bridge.distance:.2f} blocks", flush=True)
 
 
 def test(target, steps, record):
@@ -150,7 +183,7 @@ def test(target, steps, record):
         session.profile = Profile.read()
         resume(session, "arming")
         session.memory = Memory()
-        session.bridge = Bridge(session)
+        session.bridge = ObservedBridge(session)
         stack.callback(session.bridge.connection.close)
         session.bridge.observe()
         state = session.check("arm", phase="armed")
