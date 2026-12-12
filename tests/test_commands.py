@@ -1,0 +1,115 @@
+"""Local-only tests. No desktop, API account or game is required."""
+import tempfile
+from pathlib import Path
+import unittest
+from unittest.mock import Mock, patch
+
+from ix.commands import Command, parse
+from ix.desktop import Cancelled, Fault, Guard, Session, State
+from ix.pointer import degrees_per_count, move
+from ix.profile import Profile
+
+
+class Parsing(unittest.TestCase):
+    def test_local_commands(self):
+        for phrase, result in {
+            "Jump!": Command("jump"), "  walk  forward": Command("forward", 1),
+            "walk forward for 2 seconds": Command("forward", 2),
+            "move backwards": Command("back", 1), "move back for 0.175s": Command("back", .175),
+            "turn left": Command("left"), "turn right": Command("right"),
+            "look up": Command("up"), "look down": Command("down"),
+            "turn right 10 degrees": Command("right", degrees=10),
+            "open inventory": Command("inventory"), "STOP": Command("stop")
+        }.items():
+            with self.subTest(phrase=phrase):
+                self.assertEqual(parse(phrase), result)
+
+    def test_visual_commands(self):
+        for phrase, result in {
+            "What am I looking at?": Command("describe"),
+            "Find a tree": Command("find", target="tree"),
+            "Look at that tree": Command("face", target="tree"),
+            "Face that house": Command("face", target="house"),
+            "Look towards the water": Command("face", target="water"),
+            "Walk to that tree": Command("approach", target="tree"),
+            "Walk towards that house.": Command("approach", target="house"),
+            "Approach that chest": Command("approach", target="chest"),
+            "Walk to the door and open it": Command("approach", target="door", after="open"),
+            "Stop near that tree and look up": Command("approach", target="tree", after="up"),
+        }.items():
+            with self.subTest(phrase=phrase):
+                self.assertEqual(parse(phrase), result)
+
+    def test_reject_unbounded_or_unlisted_actions(self):
+        for phrase in ("walk forward for 0s", "move back for 11 seconds", "walk forward for -2s",
+                       "walk forward for nan seconds", "jump; run shell", "jump && stop",
+                       "approach water", "walk to that tree and open it", "open it",
+                       "turn left 360 degrees", "look up 80 degrees",
+                       "press F3", "jump\nstop", "x"*181, ""):
+            with self.subTest(phrase=phrase), self.assertRaises(ValueError):
+                parse(phrase)
+
+
+class Config(unittest.TestCase):
+    def test_read_real_bindings_and_override(self):
+        with tempfile.TemporaryDirectory() as d:
+            options, config = Path(d)/"options.txt", Path(d)/"minecraft.toml"
+            options.write_text("key_key.jump:key.keyboard.space\nkey_key.forward:key.keyboard.up\n"
+                               "key_key.back:key.keyboard.s\nkey_key.inventory:key.keyboard.i\n"
+                               "key_key.use:key.mouse.right\ninvertYMouse:true\nfov:0.25\n"
+                               "pauseOnLostFocus:false\nmouseSensitivity:0.5")
+            config.write_text(f'options = "{options}"\n[bindings]\nback = "Down"\n')
+            p = Profile.read(config)
+            self.assertEqual(p.keys, dict(jump="space", forward="Up", back="Down", inventory="i"))
+            self.assertEqual(p.use, "key.mouse.right")
+            self.assertEqual((p.invert, p.pause, p.fov), ((1,-1), False, 80))
+            self.assertAlmostEqual(degrees_per_count(p), .15)
+            for key in ("space", "Escape", "Up", "shell command"):
+                config.write_text(f'options = "{options}"\n[bindings]\nback = "{key}"\n')
+                with self.assertRaises(ValueError):
+                    Profile.read(config)
+
+
+class Controls(unittest.TestCase):
+    def setUp(self):
+        self.state = State.decode("IX|2|running|18000035|123|selected|-|yes|off|18000035")
+        self.guard = Mock()
+        self.guard.rpc.return_value = self.state
+        self.session = Session(self.guard, self.state)
+
+    def test_window_and_epoch(self):
+        for raw in ("IX|2|idle|-|0|stopped|-|no|off|-", "IX|2|running|18|124|selected|-|yes|off|18000035",
+                    "IX|2|running|18000035|123|selected|-|no|off|-"):
+            self.guard.rpc.return_value = State.decode(raw)
+            with self.assertRaises(Cancelled):
+                self.session.check()
+        with patch("ix.desktop.repl", return_value="IX|3|armed|18000035|123|selected|-|yes|off|18000035"):
+            with self.assertRaises(Cancelled):
+                Guard().rpc(2, "down", "w", 200)
+        with self.assertRaises(Fault):
+            State.decode("IX|2|running|not_an_id|123|selected|-|yes|off|18000035")
+
+    def test_releases_on_exception(self):
+        self.session.wait = Mock(side_effect=RuntimeError("interrupted"))
+        with self.assertRaises(RuntimeError):
+            self.session.press("w", .2, travel=True)
+        self.assertEqual(self.guard.rpc.call_args_list[-1].args, (2, "up"))
+
+    def test_no_arbitrary_dispatch(self):
+        for op,key in (("exec","w"), ("down",'a")'), ("up","F8")):
+            with self.assertRaises(ValueError):
+                Guard().rpc(2,op,key)
+
+    def test_relative_motion_is_split_and_cancelled(self):
+        device = Mock()
+        self.session.profile = Mock(invert=(1,-1))
+        self.session.wait = Mock()
+        with patch("ix.pointer.time.sleep"):
+            move(self.session, device, 56, 32)
+        calls = [c.args for c in device.move.call_args_list]
+        self.assertEqual(tuple(map(sum, zip(*calls))), (56,-32))
+        self.assertLessEqual(max(abs(n) for c in calls for n in c), 18)
+        self.guard.rpc.side_effect = Cancelled("stopped")
+        with self.assertRaises(Cancelled):
+            move(self.session, device, -500, 0)
+        self.assertEqual(device.move.call_count, len(calls))
