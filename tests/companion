@@ -20,6 +20,14 @@ elif "--landmarks" in sys.argv:
     state=c.request("landmarks")
 elif "--ground" in sys.argv:
     state=c.request("ground")
+elif "--quarry" in sys.argv:
+    state=c.request("quarry")
+elif "--block" in sys.argv:
+    state=c.request("block")
+elif "--animal" in sys.argv:
+    state=c.request("animal")
+elif "--livestock" in sys.argv:
+    state=c.request("livestock")
 if "--snapshot" in sys.argv:
     import os
     os.umask(0o077)

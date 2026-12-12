@@ -4,13 +4,15 @@ import os
 import struct
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 from PIL import Image
 
+from ix import __main__ as app
 from ix.companion import Bridge
-from ix.desktop import Fault
+from ix.desktop import Fault, Session
 from ix.luna import Perception, _predicates
 from ix.navigation import Controller
 from ix.overlay import Overlay
@@ -175,6 +177,58 @@ class VisualSignals(unittest.TestCase):
         self.post = self.enterContext(patch("ix.luna._post", return_value={"answer": 1}))
         self.enterContext(patch("ix.luna.world", return_value=self.frame))
         self.api = Perception(self.session)
+
+    def test_survival_identity_and_waypoint_stay_out_of_luna(self):
+        save = "a" * 64
+        def live(tick):
+            return dict(observation(tick), save=save, survivalVersion=1, survival=True,
+                        focus=dict(visible=True, x=123456, y=65, z=34, id="birch_log"),
+                        trackedAnimal=dict(entity=123, stamp=789), drops=[dict(name="private")])
+        sample = decode(live(20))
+        self.assertEqual(sample["goal"]["id"], "birch_log")
+        for value in (save, "123456", "trackedAnimal", "private", "drops"):
+            self.assertNotIn(value, json.dumps(sample))
+        self.session.memory = None
+        self.bridge.connection.request.side_effect = [live(20), live(21)]
+        self.api.ask("decisions", _predicates("Question", [self.frame], {"clear": "Visible?"}), self.frame)
+        wire = self.post.call_args.args[1]["input"][0]["content"][0]["text"]
+        self.assertIn("oak_log", wire)
+        for value in (save, "goal", "birch_log", "123456", "trackedAnimal", "private"):
+            self.assertNotIn(value, wire)
+
+    def test_local_to_visual_step_clears_minecraft_marker_before_capture(self):
+        session = Session(Mock(), SimpleNamespace(pid=os.getpid()), Mock())
+        session.profile = Mock()
+        session.check, session.wait = Mock(return_value=session.state), Mock()
+        bridge = session.bridge = Bridge(session)
+        bridge.has_signals = bridge.supports_routes = bridge.supports_survival = True
+        sock = self.enterContext(patch("ix.companion.socket.socket")).return_value
+        sock.getsockopt.return_value = struct.pack("3i", os.getpid(), os.getuid(), 0)
+        self.addCleanup(bridge.connection.close)
+        sock.recv.side_effect = [(json.dumps(dict(observation(t), terrainVersion=1, survivalVersion=1))
+                                  + "\n").encode() for t in range(20, 28)]
+        events = []
+        sock.sendall.side_effect = lambda line: events.append(line.decode().strip())
+
+        def execute(s, cmd, image, args):
+            if cmd.action == "left":
+                s.waypoint(1, 64, 2)
+                s.progress("Local cue", "Aiming")
+            else:
+                s.progress("Checking house", "Vision")
+            s.bridge.read()
+
+        self.enterContext(patch.object(app.Profile, "read", return_value=session.profile))
+        self.enterContext(patch.object(app, "world", side_effect=lambda s: events.append("capture")))
+        self.enterContext(patch.object(app, "execute", side_effect=execute))
+        app.act(session, "turn left then face that house", self.frame, SimpleNamespace(vision=True))
+        self.assertIn("state|1/2_Aiming Local_cue 1.000 64.000 2.000", events)
+        capture = events.index("capture")
+        self.assertEqual(events[capture-1], "state|-")
+        self.assertTrue(events[capture+1:])
+        self.assertTrue(all("|" not in event for event in events[capture+1:]))
+        self.assertTrue(any("Checking house" in call.args for call in session.overlay.show.call_args_list))
+        self.assertFalse(session.game_cues)
 
     def test_ray_tested_landmarks_go_to_visual_requests_without_positions(self):
         self.bridge.supports_routes = True

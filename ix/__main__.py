@@ -15,6 +15,52 @@ from .routes import Memory
 from .signals import Feed
 
 
+SURVIVAL = {"harvest", "pickup", "place_table", "open_table", "close_table", "tools",
+            "mine", "quarry", "surface", "animal", "livestock", "mark_home", "home"}
+
+
+def _survival(session, cmd):
+    bridge = session.bridge
+    if not bridge or bridge.supports_survival is not True:
+        raise Fault("Install the InputX 1.4 mod and restart Minecraft")
+    if session.table_open and cmd.action not in {"close_table", "tools", "craft"}:
+        raise Fault("Say close the crafting table first")
+    if cmd.action in {"mark_home", "home"}:
+        from .home import mark, go_home
+        (mark if cmd.action == "mark_home" else go_home)(session, bridge)
+    elif cmd.action in {"mine", "quarry", "surface"}:
+        from .mining import mine, surface
+        if cmd.action == "surface":
+            surface(session, bridge)
+        else:
+            mine(session, bridge, int(cmd.target) if cmd.action == "quarry" else None)
+    elif cmd.action in {"harvest", "pickup"}:
+        from .harvest import collect, pick_up_wood
+        if cmd.action == "pickup":
+            pick_up_wood(session, bridge)
+        else:
+            collect(session, bridge, axe=cmd.after == "axe")
+    elif cmd.action == "animal":
+        from .animal import perform
+        perform(session, bridge)
+    elif cmd.action == "livestock":
+        from .animal import approach
+        approach(session, bridge, cmd.target, cmd.after == "walk")
+    elif cmd.action in {"tools","craft"}:
+        from .station import open_table
+        from .workbench import make_tools, plan_tools
+        state = bridge.read("table" if session.table_open else "state")
+        batches = plan_tools(state, tuple(cmd.target.split(",")))
+        if not session.table_open:
+            open_table(session, bridge)
+        make_tools(session, bridge, batches)
+        bridge.close_table()
+        session.table_open = False
+    else:
+        from .station import place, open_table, close_table
+        {"place_table":place, "open_table":open_table, "close_table":close_table}[cmd.action](session, bridge)
+
+
 def execute(session, cmd, image, args):
     p = session.profile
     if args.evidence:
@@ -33,6 +79,8 @@ def execute(session, cmd, image, args):
         session.report("Inventory closed")
     elif cmd.action == "close":
         raise ValueError("Open the inventory with InputX first")
+    elif cmd.action in SURVIVAL or session.table_open is True:
+        _survival(session, cmd)
     elif cmd.action == "status":
         from .readout import describe
         sample = session.bridge.read().get("signals") if session.bridge else None
@@ -124,7 +172,7 @@ def interpret(session, text, image, vision):
         if (not natural and (not set(phrase.split()) & {"until", "till"}
                              or not vision or not candidate(phrase))):
             return local
-    if session.inventory_open or not vision or not candidate(phrase):
+    if session.inventory_open or session.table_open is True or not vision or not candidate(phrase):
         raise ValueError("Try a shorter navigation command")
     session.progress(phrase.capitalize(), "Luna")
     confirmed = resolve(session, image, phrase)
@@ -168,6 +216,13 @@ def act(session, text, image, args):
                 raise ValueError("This sequence needs Luna vision")
         else:
             commands = [interpret(session, text, image, args.vision)]
+        if any(c.action in SURVIVAL for c in commands):
+            if not session.bridge or session.bridge.supports_survival is not True:
+                raise ValueError("These actions need the InputX 1.4 mod")
+            if any(c.action == "livestock" for c in commands) and not session.bridge.supports_livestock:
+                raise ValueError("Install the InputX 1.4.3 mod to approach farm animals")
+            if any(c.action in {"mine", "quarry"} for c in commands):
+                session.deadline += 60
     except ValueError as error:
         if session.overlay:
             session.overlay.show("error", str(error), "Ready for another command")
@@ -181,19 +236,31 @@ def act(session, text, image, args):
     count = len(parts)
     try:
         for i, (part, cmd) in enumerate(zip(parts, commands)):
+            # Keep commands and markers out of the game images sent to Luna.
+            visual = (cmd.action in {"describe", "follow"} or
+                      cmd.action in {"find","face","approach"} and
+                      (cmd.target in {"house","water"} or
+                       cmd.action == "find" and cmd.target != "tree"))
+            session.game_cues = not visual
             if i:
                 previous = commands[i-1]
                 if previous.action in {"jump","forward","back","strafe_left","strafe_right"}:
                     _settle(session.bridge)
                 session.state = session.check("next")
-                image = (capture if session.inventory_open else world)(session)
+                if visual and session.bridge.supports_survival is True and not session.inventory_open and not session.table_open:
+                    session.bridge.connection.hud = "-"
+                    session.bridge.read()
+                    session.wait(.09)
+                image = (capture if session.inventory_open or session.table_open else world)(session)
                 if not (cmd.target == previous.target or {cmd.target, previous.target} == {"house","door"}):
                     session.plan_target = None
             session.step_label = f"{i+1}/{count} " if count > 1 else ""
+            session.marker = None
             session.result = ""
             if session.profile != Profile.read():
                 raise Fault("Controls changed. Arm again.")
-            if session.bridge and not session.inventory_open and cmd.action != "status":
+            session.progress(part.capitalize(), "Executing")
+            if session.bridge and not session.inventory_open and not session.table_open and cmd.action != "status":
                 state = session.bridge.read()
                 if cmd.action == "craft" and (not i or commands[i-1].action != "craft"):
                     from .blocks import craft_plan
@@ -204,14 +271,17 @@ def act(session, text, image, args):
                         requests.append(recipe.target)
                     if len(requests) > 1:
                         craft_plan(state, requests)
-            session.progress(part.capitalize(), "Executing")
             print("Command", cmd.action, flush=True)
             execute(session, cmd, image, args)
             session.check()
             print("Input completed", cmd.action, flush=True)
     finally:
+        session.game_cues = False
         session.step_label = ""
         session.plan_target = None
+        session.marker = None
+        if session.bridge and session.bridge.supports_survival is True:
+            session.bridge.connection.hud = "-"
     if session.overlay:
         detail = ("Listening   ·   Super + Shift + ] to mute" if session.overlay.mic
                   else "Super + Shift + ] for voice   ·   Super + F9 to type")
@@ -234,7 +304,7 @@ def hands_free(session, decoder, args):
             session.poll_stop = listener.poll_stop
             try:
                 session.check("heard")
-                image = (capture if session.inventory_open else world)(session)
+                image = (capture if session.inventory_open or session.table_open else world)(session)
                 if before is None or not unchanged(before,image):
                     session.overlay.show("error", "The view changed. Try again", "Listening for another command")
                 else:
@@ -247,7 +317,8 @@ def hands_free(session, decoder, args):
                         # fresh focus and all keys released. Never retry an action.
                         if not session.bridge or session.check().key != "-" or not session.bridge.connection.sock:
                             raise
-                        session.bridge.connection.request("inventory" if session.inventory_open else "state")
+                        session.bridge.connection.request("inventory" if session.inventory_open else
+                                                          "table" if session.table_open else "state")
                         session.overlay.show("error", str(exc), "Still listening   ·   Try another command")
                         print("Command stopped", str(exc), flush=True)
                 if not session.bridge and text in {"open inventory", "open the inventory", "open my inventory"}:
@@ -264,7 +335,7 @@ def hands_free(session, decoder, args):
 def run(args):
     profile = None
     bridge = memory = None
-    inventory_open = False
+    inventory_open = table_open = False
     last = -1
     with ExitStack() as stack:
         overlay = None
@@ -289,11 +360,14 @@ def run(args):
                     bridge.connection.close()
                     feed.remove()
                 bridge = memory = None
-                inventory_open = False
+                inventory_open = table_open = False
             elif st.phase == "armed" and bridge:
                 try:
                     if inventory_open:
                         bridge.connection.request("inventory")
+                    elif table_open:
+                        if not bridge.connection.request("table").get("table"):
+                            raise Fault("Crafting table closed")
                     else:
                         bridge.observe()
                 except Fault:
@@ -327,6 +401,7 @@ def run(args):
             session = Session(guard, st, overlay)
             session.memory, session.bridge = memory, bridge
             session.inventory_open = inventory_open
+            session.table_open = table_open
             if bridge:
                 bridge.session = session
             if args.evidence:
@@ -372,23 +447,23 @@ def run(args):
                         continue
                     from .voice import listen
                     from .luna import unchanged
-                    before = (capture if inventory_open else world)(session, "voice")
+                    before = (capture if inventory_open or table_open else world)(session, "voice")
                     text = listen(session, decoder, overlay, st.live)
                     if text == "stop":
                         guard.rpc(op="stop")
                         continue
                     session.check("heard")
-                    image = (capture if inventory_open else world)(session)
+                    image = (capture if inventory_open or table_open else world)(session)
                     if not unchanged(before, image):
                         raise Fault("View changed while speaking. Discarded command.")
                     if not text:
                         overlay.show("error", "No clear command", "Mic off   ·   Super + Shift + ] to try again")
                         print("Speech unclear. No input sent.", flush=True)
                 else:
-                    (capture if inventory_open else world)(session, "requested")
+                    (capture if inventory_open or table_open else world)(session, "requested")
                     session.progress("Waiting for your command", "Typing")
                     text = command_bar(session)
-                    image = capture(session) if inventory_open else resume(session)
+                    image = capture(session) if inventory_open or table_open else resume(session)
                     if overlay:
                         overlay.place(st)
                         if not text:
@@ -413,6 +488,7 @@ def run(args):
                     return 1
             finally:
                 inventory_open = session.inventory_open
+                table_open = session.table_open
 
 
 def main():

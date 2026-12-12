@@ -245,6 +245,9 @@ class Listener:
         label = "On device"
         detail = "Super + Shift + ] to mute"
         inventory = getattr(self.session, "inventory_open", False) is True
+        table = getattr(self.session, "table_open", False) is True
+        if table:
+            detail = "Say “close the crafting table” or request a tool"
         if inventory:
             detail = "Say “close inventory”   ·   Super + Shift + ] to mute"
             if not self.inventory_hint:
@@ -276,7 +279,7 @@ class Listener:
                         self.overlay.show("listen", "Listening…", detail, stage=label)
                         # Only an inventory explicitly opened by this session
                         # may bypass the ordinary first-person HUD check.
-                        image = (capture if inventory else world)(self.session, "voice")
+                        image = (capture if inventory or table else world)(self.session, "voice")
                         self._check()
                     pcm.extend(audio)
                     self.decoder.feed(audio)
@@ -286,10 +289,10 @@ class Listener:
                         if text == "stop":
                             return "stop", None
                         hint = getattr(self.decoder, "hint", "")
-                        if not text and not inventory and isinstance(hint, str) and hint:
+                        if not text and not inventory and not table and isinstance(hint, str) and hint:
                             self.session.natural_request = self.session.verify_destination = True
                             text = hint
-                        if not text and not inventory:
+                        if not text and not inventory and not table:
                             self.session.poll_stop = self.poll_stop
                             try:
                                 text = voice.navigation_request(self.decoder, pcm, self._check, self.overlay)
