@@ -99,7 +99,7 @@ public final class TerrainTest implements BlockGetter {
         column(null);
         for (Block b : List.of(Blocks.OAK_DOOR, Blocks.FIRE, Blocks.WATER, Blocks.LAVA, Blocks.MAGMA_BLOCK,
                 Blocks.WITHER_ROSE, Blocks.POWDER_SNOW, Blocks.CACTUS, Blocks.CAMPFIRE, Blocks.CHEST,
-                Blocks.SAND, Blocks.GRAVEL, Blocks.SWEET_BERRY_BUSH, Blocks.OAK_FENCE, Blocks.FROSTED_ICE)) {
+                Blocks.GRAVEL, Blocks.SWEET_BERRY_BUSH, Blocks.OAK_FENCE, Blocks.FROSTED_ICE)) {
             // Neither a roof above a hazard nor a floor below it is a valid alternative.
             blocks.clear();
             put(-1, Blocks.STONE);
@@ -117,6 +117,49 @@ public final class TerrainTest implements BlockGetter {
         column(new Terrain.Cell('.', 0, 4, null, false));
         blocks.put(new BlockPos(0, 2, 0), slab.setValue(SlabBlock.TYPE, SlabType.TOP));
         column(new Terrain.Cell('i', 0, 2.5, null, false));
+    }
+
+    private void beach() {
+        for (Block sand : List.of(Blocks.SAND, Blocks.RED_SAND)) {
+            blocks.clear();
+            put(-1, sand);
+            put(-4, Blocks.STONE);
+            column(null); // A deeper floor doesn't stabilize floating sand.
+            for (Block hazard : List.of(Blocks.WATER, Blocks.LAVA, Blocks.MAGMA_BLOCK, Blocks.POWDER_SNOW,
+                    Blocks.OAK_SLAB, Blocks.GRAVEL, Blocks.FROSTED_ICE, Blocks.ICE, Blocks.TNT,
+                    Blocks.SLIME_BLOCK, Blocks.OAK_LEAVES, Blocks.SUSPICIOUS_SAND)) {
+                put(-2, hazard);
+                column(null);
+            }
+            for (Block solid : List.of(Blocks.STONE, Blocks.SANDSTONE, Blocks.RED_SANDSTONE,
+                    Blocks.DIRT, Blocks.GRASS_BLOCK)) {
+                put(-2, solid);
+                column(new Terrain.Cell('.', 0, 4, null, false));
+            }
+            column(null, new AABB(BlockPos.ZERO));
+            put(0, sand);
+            put(3, Blocks.STONE);
+            column(new Terrain.Cell('i', 1, 3, null, false));
+            put(2, Blocks.STONE);
+            column(null);
+            blocks.clear();
+            for (int i=1; i<=8; i++) put(-i, i%2 == 0 ? Blocks.SAND : sand);
+            put(-9, Blocks.SANDSTONE);
+            column(new Terrain.Cell('.', 0, 4, null, false));
+            put(-9, sand);
+            put(-10, Blocks.STONE);
+            column(null);
+
+            blocks.clear();
+            BlockPos floor = target.below();
+            blocks.put(floor, sand.defaultBlockState());
+            blocks.put(floor.below(), Blocks.SANDSTONE.defaultBlockState());
+            check(Terrain.groundAim(this, floor, eye, context, List.of()) != null, "Stable beach");
+            check(Terrain.pointedRay(this, eye, Vec3.atCenterOf(floor), context, end -> false) == null,
+                    "Sand remains excluded from pointed block interactions");
+            blocks.remove(floor.below());
+            check(Terrain.groundAim(this, floor, eye, context, List.of()) == null, "Lost beach support");
+        }
     }
 
     private void winter() {
@@ -305,10 +348,12 @@ public final class TerrainTest implements BlockGetter {
         var registry = BuiltInRegistries.BLOCK;
         registry.prepareTagReload(new TagLoader.LoadResult<>(registry.key(), Map.of(
                 BlockTags.LOGS, List.of(registry.wrapAsHolder(Blocks.OAK_LOG)),
+                BlockTags.LEAVES, List.of(registry.wrapAsHolder(Blocks.OAK_LEAVES)),
                 BlockTags.ICE, List.of(registry.wrapAsHolder(Blocks.ICE), registry.wrapAsHolder(Blocks.PACKED_ICE),
                         registry.wrapAsHolder(Blocks.BLUE_ICE), registry.wrapAsHolder(Blocks.FROSTED_ICE))))).apply();
         TerrainTest test = new TerrainTest();
         test.surfaces();
+        test.beach();
         test.winter();
         test.landmarks();
         test.ground();

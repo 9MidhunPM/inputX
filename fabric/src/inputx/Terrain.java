@@ -88,6 +88,23 @@ public final class Terrain {
                 || b.isCollisionShapeFullBlock(level, at);
     }
 
+    // Walking only. Keep Fallable blocks out of the normal support and
+    // interaction checks. A floating beach can collapse on a block update.
+    private static boolean walkingSupport(BlockGetter level, BlockPos at, BlockState b) {
+        int layers = 0;
+        while (b.is(Blocks.SAND) || b.is(Blocks.RED_SAND)) {
+            if (++layers > 8 || !b.getFluidState().isEmpty()
+                    || !b.isCollisionShapeFullBlock(level, at)) return false;
+            at = at.below();
+            if (at.getY() < level.getMinY()) return false;
+            b = level.getBlockState(at);
+        }
+        if (layers > 0 && (b.hasBlockEntity() || b.isSignalSource() || b.is(Blocks.TNT)
+                || b.is(Blocks.SNOW) || ice(b) || !b.isCollisionShapeFullBlock(level, at)
+                || !b.isFaceSturdy(level, at, Direction.UP))) return false;
+        return support(level, at, b);
+    }
+
     record Cell(char code, double height, double ceiling, Direction stair, boolean slippery) {}
 
     static Cell column(BlockGetter level, BlockPos feet, List<AABB> occupied) {
@@ -103,11 +120,11 @@ public final class Terrain {
             do {
                 floor = floor.above();
                 if (floor.getY() >= feet.getY() + VERTICAL
-                        || !support(level, floor, level.getBlockState(floor))) return null;
+                        || !walkingSupport(level, floor, level.getBlockState(floor))) return null;
             } while (!open(level.getBlockState(floor.above())));
         }
         BlockState base = level.getBlockState(floor);
-        if (!support(level, floor, base)) return null;
+        if (!walkingSupport(level, floor, base)) return null;
         double height = floor.getY() + base.getCollisionShape(level, floor).max(Direction.Axis.Y);
         if (Math.abs(height - feet.getY()) > VERTICAL) return null;
         double ceiling = height + 4;
