@@ -82,4 +82,19 @@ public static class GameCommands
     }
 
     public static bool IsStop(string text) => Normal(text) is "STOP" or "STOP NOW" or "CANCEL" or "HALT";
+
+    public static bool RequestedRole(string text,Tile tile)
+    {
+        string phrase=Normal(text);
+        if (phrase.Contains(" AND ") || phrase.Contains(" THEN ")) return false;
+        return phrase.Split(' ')[0] switch
+        {
+            "JUMP" or "HOP"=>tile.Slot=="jump",
+            "INTERACT" or "USE"=>tile.Slot=="interact",
+            "OPEN"=>tile.Slot=="open" && phrase.Contains("INVENTORY"),
+            "STRAFE"=>tile.Slot=="left" && phrase.Contains("LEFT") || tile.Slot=="right" && phrase.Contains("RIGHT"),
+            "BACK"=>tile.Slot=="backward",
+            _=>false
+        };
+    }
 }

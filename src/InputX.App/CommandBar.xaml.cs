@@ -52,6 +52,11 @@ internal sealed partial class CommandBar : Window
         LoadWindows(previous);
         LoadProfiles(current);
         Send.IsEnabled=false;
+        AllowVision.Visibility=Visibility.Visible;
+        AllowVision.IsEnabled=planner?.Available==true;
+        VisionConsent.Text=AllowVision.IsEnabled ?
+            "Enable AI vision for this session. Visual commands use local capture and share your words, action labels and up to 5 game views with OpenAI. Charges may apply." :
+            "For visual commands, choose Edit controls → Access → Personal cloud access. Local commands work offline.";
         Deactivated += (_,_) => enterPressed=false;
         Closing += (_,_) => { closing=true; Release(); };
     }
@@ -159,6 +164,7 @@ internal sealed partial class CommandBar : Window
 
     private void DisplaySetup(string reason)
     {
+        HideTarget();
         collapsed=false;
         Width=564;
         Setup.Visibility=Visibility.Visible;
@@ -181,6 +187,7 @@ internal sealed partial class CommandBar : Window
     private void FoldTo(bool small)
     {
         collapsed=small;
+        if (!small) HideTarget();
         Width=small ? 414 : 564;
         Setup.Visibility=Visibility.Collapsed;
         Fold.Visibility=Visibility.Visible;
@@ -272,6 +279,7 @@ internal sealed partial class CommandBar : Window
                 if (!reviewed.Rehearse(a.Id,rehearsal,++id) || !reviewed.Approve(a.Id))
                 { Status("Check this profile before play."); return; }
             activeMap=reviewed.Map;
+            consent=AllowVision.IsChecked==true && AllowVision.IsEnabled;
             var live=session=new LiveSession(clock,targets,game.Lease,activeMap,PlayMode.Assist,stopKey,
                 editor:new WindowInteropHelper(this).Handle, commandKey:barKey);
             live.Stopped+=Stopped;
@@ -298,6 +306,12 @@ internal sealed partial class CommandBar : Window
     }
 
     private Profile? activeMap;
+    private bool consent;
+    private void HideTarget()
+    {
+        TargetPanel.Child=null;
+        TargetPanel.Visibility=Visibility.Collapsed;
+    }
     private async void Submit()
     {
         if (session is not {Armed:true} live || activeMap==null || collapsed || !IsActive || switching || pending!=null) return;
@@ -332,7 +346,26 @@ internal sealed partial class CommandBar : Window
     private async Task<string> PlayAsync(LiveSession live,Profile map,string input,CommandTicket ticket,CancellationToken token)
     {
         var action=GameCommands.Basic(input,map);
-        if (action==null) return "I need a matching control.";
+        if (action==null)
+        {
+            if (!consent || planner==null) return "Enable AI vision in Setup for visual commands.";
+            long generation=live.Generation;
+            bool Current() => !token.IsCancellationRequested && live.Armed && live.Ready &&
+                live.Generation==generation && live.Foreground;
+            var vision=new PlayVision(clock,live.Lease,map,frames,planner,Current,
+                (frame,ct)=>Task.Run(()=>Still.Png(Still.Bitmap(frame,frame.Bounds,[])),ct),
+                (step,observed,ct)=>live.StepAsync(ticket,step,observed,ct),
+                (text,frame,plan)=>Dispatcher.InvokeAsync(()=>
+                {
+                    if (!Current() || session!=live || closing) return;
+                    Status(text,true);
+                    if (frame==null || plan==null) return;
+                    TargetPanel.Child=Still.Surface(Still.Bitmap(frame,frame.Bounds,[]),
+                        marker:Scene.Point(frame,plan.Anchor),box:Scene.Region(frame,plan.Box));
+                    TargetPanel.Visibility=Visibility.Visible;
+                }).Task);
+            return await Task.Run(()=>vision.RunAsync(input,consent,token),token);
+        }
         var label=action.Motion==null ? map.Actions.Single(a=>a.Id==action.ActionId).Label : "Camera";
         Status(label+"…",true);
         if (!await live.StepAsync(ticket,action,null,token)) { live.Stop("Command blocked."); return "Stopped."; }

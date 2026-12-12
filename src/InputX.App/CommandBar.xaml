@@ -158,6 +158,7 @@
      </Grid>
     </DockPanel>
    </Border>
+   <Border x:Name="TargetPanel" Visibility="Collapsed" Margin="0,10,0,0" MaxHeight="145" Background="#090F1A" CornerRadius="8" IsHitTestVisible="False"/>
    <Grid x:Name="ProgressPanel" Visibility="Collapsed" Margin="0,10,0,0"><ProgressBar x:Name="Progress" Height="3" IsIndeterminate="True" BorderThickness="0" Foreground="#89EED5" Background="#284458"/></Grid>
    <TextBlock x:Name="Message" Foreground="#C2D4E9" FontSize="14" Margin="1,9,1,1" AutomationProperties.LiveSetting="Polite"/>
    <DockPanel x:Name="Footer" Visibility="Collapsed" Margin="0,7,0,1">
