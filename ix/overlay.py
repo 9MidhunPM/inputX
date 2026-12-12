@@ -1,4 +1,4 @@
-"""One-way, private status display. The overlay cannot issue game commands."""
+"""Private status display. Picture callbacks accept only fixed, session-scoped buttons."""
 import json
 import os
 import socket
@@ -17,6 +17,8 @@ class Overlay:
         self.placement = {}
         self.live = self.armed = self.mic = False
         self.foreground = "-"
+        self.pictures = None
+        self.voice_enabled = True
         self.next_layout = 0.
         self.error = ""
 
@@ -61,6 +63,8 @@ class Overlay:
 
     def sync(self, state, changed):
         """Display availability only over a foreground single-player window."""
+        if self.pictures:
+            self.pictures.sync(state)
         present = state.foreground != "-"
         arrived = self.foreground != state.foreground
         self.live = state.live
@@ -102,7 +106,8 @@ class Overlay:
         elif changed and state.phase == "idle" and state.reason in {"stopped", "disarmed", "manual-input"}:
             self.show("stopped", "Controls released", "Super + Shift + [ to arm again")
         elif state.phase == "idle" and (changed or arrived):
-            self.show("ready", "Super + Shift + [ to arm", "Local speech   ·   Mic off")
+            self.show("ready", "Tap Arm InputX or press Super + Shift + [",
+                      "Local speech   ·   Mic off" if self.voice_enabled else "Picture controls   ·   Offline")
         elif moved or arrived:
             self.show("idle")
 

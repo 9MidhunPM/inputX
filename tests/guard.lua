@@ -191,4 +191,38 @@ exclusive=nil
 tick()
 assert(s.phase=="idle" and s.reason=="overlay-lost" and not s.key and calls[#calls]=="code:25:up")
 s.remove()
+-- A picture menu can own keyboard focus only for this epoch and the verified UI process.
+local picture_source = source:gsub("false %-%- INPUTX_PICTURES", "true -- INPUTX_PICTURES", 1)
+assert(assert(load(picture_source))()=="installed")
+s=__inputx
+local function pictures()
+    w,exclusive=game,nil
+    binds["SUPER + SHIFT + bracketleft"]()
+    s.rpc(s.epoch,"arm")
+    binds["SUPER + F8"]()
+    assert(s.phase=="requested" and s.reason=="pictures")
+    s.rpc(s.epoch,"picturebar","",82)
+    exclusive={mapped=true,keyboard_interactivity=1,namespace="inputx-pictures",pid=82}
+    w=nil
+    tick()
+    assert(s.phase=="bar")
+end
+pictures()
+w=game
+s.rpc(s.epoch,"submit")
+assert(s.phase=="bar")
+exclusive=nil
+s.rpc(s.epoch,"submit")
+assert(s.phase=="running")
+binds["CTRL + SHIFT + F10"]()
+pictures()
+exclusive.pid=90
+tick()
+assert(s.phase=="idle" and s.reason=="focus-lost")
+pictures()
+local abandoned=s.epoch
+binds["CTRL + SHIFT + F10"]()
+s.rpc(abandoned,"submit")
+assert(s.phase=="idle" and not s.key)
+s.remove()
 print("Guard simulation passed")

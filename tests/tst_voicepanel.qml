@@ -5,7 +5,7 @@ import QtTest
 import "../ix"
 
 Item {
-    width: 456; height: 400
+    width: 456; height: 620
     VoicePanel { id: panel }
 
     TestCase {
@@ -44,6 +44,45 @@ Item {
             compare(panel.sample, null)
             verify(panel.listening)
             compare(panel.levels[16], .8)
+        }
+        function test_details_data() { return test_stop_only_data() }
+        function test_details(data) {
+            const message = {mode: "done", armed: true, mic: true, width: data.width,
+                expanded: true, voiceFocus: true, filtering: true, stage: "2/4 Guide me",
+                title: "Make your first pickaxe. Turn two logs into eight planks. Make a crafting table, then place it on a clear patch of ground. Make four sticks and take three more planks to the table. Open the table and craft your pickaxe.",
+                detail: "Listening   ·   Super + Shift + ] to mute"}
+            const sample = Object.assign({}, update.signals, {
+                slot: 2, held: "stone_axe", count: 1, dayTime: 18000, weather: "thunder",
+                durability: {remaining: 7, max: 100}, food: 8, armor: 5,
+                supplies: {logs: 0, planks: 21, sticks: 1, cobblestone: 233, torches: 2304, freeSlots: 16}
+            })
+            panel.receive(message)
+            panel.receive({mode: "signals", signals: sample})
+            waitForRendering(panel)
+            const details = findChild(panel, "details")
+            const strip = findChild(panel, "signalStrip")
+            const shortcut = findChild(panel, "stopShortcut")
+            const status = findChild(panel, "filterStatus")
+            verify(panel.expanded && details.visible && status.visible)
+            compare(status.text, "Voice focus   ·   Noise filter")
+            verify(!status.truncated && !findChild(panel, "feedback").truncated && !shortcut.truncated)
+            verify(shortcut.mapToItem(panel, 0, shortcut.height).y <= strip.y)
+            compare(strip.y + strip.height, details.y)
+            verify(details.y + details.height <= panel.height)
+            compare(findChild(panel, "world").text, "00:00   ·   Thunder   ·   Facing N")
+            compare(findChild(panel, "gear").text, "Slot 2   ·   Stone axe")
+            compare(findChild(panel, "durability").text, "Durability 7%")
+            for (const key in sample.supplies) {
+                compare(findChild(panel, key).text, String(sample.supplies[key]))
+                verify(!findChild(panel, key + "Label").truncated, key + " truncated at " + data.width)
+            }
+            panel.receive(Object.assign({}, message, {mode: "busy", stage: "Walking"}))
+            verify(!details.visible && panel.stopOnly && status.visible)
+            panel.receive(Object.assign({}, message, {mode: "idle", mic: false}))
+            verify(details.visible && !status.visible)
+            panel.receive({mode: "signals", signals: null})
+            verify(!details.visible)
+            compare(panel.height, 42)
         }
         function test_stop_only_data() {
             return [280, 305, 320, 340, 360, 380, 400, 440, 456].map(w => ({tag: w + "px", width: w}))

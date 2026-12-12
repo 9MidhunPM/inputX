@@ -15,7 +15,8 @@ from .profile import ROOT, KEY
 
 GUARD = ROOT / "ix" / "guard.lua"
 BINDINGS = {(65, "BRACKETLEFT"): "InputX arm", (64, "F9"): "InputX bar", (5, "F10"): "InputX stop"}
-VOICE_BIND = {(65, "BRACKETRIGHT"): "InputX voice"}
+PICTURE_BIND = {(64, "F8"): "InputX pictures"}
+VOICE_BIND = PICTURE_BIND | {(65, "BRACKETRIGHT"): "InputX voice"}
 
 
 class Fault(RuntimeError):
@@ -76,9 +77,9 @@ def bar_placement(state):
     return ["-monitor", monitor, "-theme-str", style]
 
 
-def binding_map(voice=False):
+def binding_map(voice=False, pictures=False):
     binds = {}
-    expected = BINDINGS | VOICE_BIND if voice else BINDINGS
+    expected = BINDINGS | (VOICE_BIND if voice else PICTURE_BIND if pictures else {})
     for b in hypr_json("binds"):
         combo = (int(b["modmask"]), b["key"].upper())
         if combo in expected:
@@ -117,8 +118,9 @@ class State:
 
 
 class Guard:
-    def __init__(self, voice=False, live=False, hands_free=False):
+    def __init__(self, voice=False, live=False, hands_free=False, pictures=False):
         self.voice = voice
+        self.pictures = pictures or voice
         self.live = live
         self.hands_free = hands_free
         self.owner = secrets.token_hex(16)
@@ -130,20 +132,22 @@ class Guard:
         if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or not os.environ.get("WAYLAND_DISPLAY"):
             raise Fault("Launch ./inputx in your Hyprland session (Wayland and Hyprland IPC required)")
         run(["luac", "-p", str(GUARD)])
-        if binding_map(self.voice):
-            raise Fault("InputX already running or conflicting shortcut (Super+Shift+[, Super+Shift+], Super+F9, Ctrl+Shift+F10)")
+        if binding_map(self.voice, self.pictures):
+            raise Fault("InputX already running or conflicting shortcut (Super+Shift+[, Super+Shift+], Super+F8, Super+F9, Ctrl+Shift+F10)")
         self.installed = True
         try:
             source = GUARD.read_text().replace("INPUTX_SESSION_TOKEN", self.owner)
             if self.voice:
                 source = source.replace("false -- INPUTX_VOICE", "true -- INPUTX_VOICE")
+            if self.pictures:
+                source = source.replace("false -- INPUTX_PICTURES", "true -- INPUTX_PICTURES")
             if self.hands_free:
                 source = source.replace("false -- INPUTX_HANDS_FREE", "true -- INPUTX_HANDS_FREE")
             result = repl("do\n" + source + "\nend")
             if result != "installed":
                 raise Fault("Could not install temporary bindings. " + result[:300])
-            actual = binding_map(self.voice)
-            expected = BINDINGS | VOICE_BIND if self.voice else BINDINGS
+            actual = binding_map(self.voice, self.pictures)
+            expected = BINDINGS | (VOICE_BIND if self.voice else PICTURE_BIND if self.pictures else {})
             if any(actual.get(combo) != [label] for combo, label in expected.items()):
                 raise Fault(f"Stop/arm shortcut registration failed. Seen {actual}")
             self.rpc()
@@ -170,7 +174,7 @@ class Guard:
                 print(f"Guard lost. Watchdog cleanup requested. {e}", file=sys.stderr)
 
     def rpc(self, epoch=-1, op="poll", key="", ms=0):
-        if op not in {"poll", "arm", "open", "stop", "cancel", "bar", "owner", "submit", "finish",
+        if op not in {"poll", "arm", "open", "stop", "cancel", "bar", "owner", "submit", "finish", "pictures", "picturebar",
                       "resume", "down", "hold", "renew", "up", "use", "listen", "heard", "local", "again", "leap", "next"}:
             raise ValueError("Invalid guard operation")
         if key and key != "Escape" and not KEY.fullmatch(key):
@@ -184,7 +188,7 @@ class Guard:
         elif op == "again":
             if state.epoch != epoch+1 or state.phase != "voice" or state.reason != "listening":
                 raise Cancelled(state.reason)
-        elif epoch >= 0 and state.epoch != epoch and op not in {"cancel", "stop", "open"}:
+        elif epoch >= 0 and state.epoch != epoch and op not in {"cancel", "stop", "open", "pictures"}:
             raise Cancelled(state.reason)
         return state
 

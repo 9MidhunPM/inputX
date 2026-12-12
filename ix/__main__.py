@@ -39,7 +39,7 @@ def _survival(session, cmd):
         if cmd.action == "pickup":
             pick_up_wood(session, bridge)
         else:
-            collect(session, bridge, axe=cmd.after == "axe", selector=cmd.selector)
+            collect(session, bridge, axe=cmd.after == "axe", selector=cmd.selector, species=cmd.species)
     elif cmd.action == "animal":
         from .animal import perform
         perform(session, bridge)
@@ -66,6 +66,8 @@ def _survival(session, cmd):
 
 def execute(session, cmd, image, args):
     p = session.profile
+    if cmd.species and not session.bridge:
+        raise Fault("Tree species need the InputX companion")
     if args.evidence:
         directory = ROOT / ".local" / "evidence"
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -211,9 +213,39 @@ def _settle(bridge):
     raise Fault("I couldn't confirm a safe landing")
 
 
-def act(session, text, image, args):
+def _goal(session, request, image, args):
+    from . import goals
+
+    def run_step(text):
+        command = parse(text)
+        if session.profile != Profile.read():
+            raise Fault("Controls changed. Arm again.")
+        session.check()
+        session.progress(text.capitalize(), "Goal")
+        execute(session, command, image, args)
+        if session.check().key != "-":
+            raise Fault("A control is still held")
+
+    try:
+        session.game_cues = True
+        message = goals.run(session, *request, run_step)
+        if session.overlay:
+            session.overlay.show("done", message, "Open Goals to see your progress", stage="Goal")
+    finally:
+        session.game_cues = False
+        session.marker = session.plan_target = None
+        session.step_label = ""
+        if session.bridge:
+            session.bridge.connection.hud = "-"
+
+
+def act(session, text, image, args, *, goal=None):
+    from . import goals
     translated = False
     try:
+        request = goal or goals.match(text)
+        if request and session.verify_destination is not True:
+            return _goal(session, request, image, args)
         try:
             parts = split_plan(text)
             commands = ([interpret(session, text, image, args.vision)] if len(parts) == 1
@@ -310,7 +342,7 @@ def act(session, text, image, args):
             session.bridge.connection.hud = "-"
     if session.overlay:
         detail = ("Listening   ·   Super + Shift + ] to mute" if session.overlay.mic
-                  else "Super + Shift + ] for voice   ·   Super + F9 to type")
+                  else "Tap Actions   ·   Super + F8 for pictures   ·   Super + F9 to type")
         prefix = f"{count} steps complete   ·   " if count > 1 else ""
         session.overlay.show("done", prefix + (session.result or parts[-1].capitalize()), detail,
                              stage="Luna" if translated else "")
@@ -367,18 +399,26 @@ def run(args):
     with ExitStack() as stack:
         overlay = None
         if args.voice:
-            from .overlay import Overlay
             from .speech import Decoder
             decoder = stack.enter_context(closing(Decoder()))
+        if args.voice or args.pictures:
+            from .overlay import Overlay
             overlay = stack.enter_context(Overlay())
-        continuous = bool(overlay) and not args.single
-        guard = stack.enter_context(Guard(voice=bool(overlay), hands_free=continuous))
+        continuous = args.voice and not args.single
+        guard = stack.enter_context(Guard(voice=args.voice, pictures=args.pictures, hands_free=continuous))
+        if overlay:
+            from .pictures import Pictures
+            pictures = Pictures(overlay, guard)
+            overlay.pictures = pictures
+            overlay.voice_enabled = args.voice
+            stack.callback(pictures.close)
         feed = Feed(overlay)
         stack.callback(feed.remove)
         if args.arm:
             guard.select(args.arm)
         else:
-            voice_hint = "Super+Shift+] for local voice • " if overlay else ""
+            voice_hint = ("Super+F8 for pictures • " if overlay else "") + (
+                "Super+Shift+] for local voice • " if args.voice else "")
             notify("Ready • Super+Shift+[ to arm Minecraft • " + voice_hint + "Super+F9 to type • Ctrl+Shift+F10 to stop")
         while True:
             st = guard.rpc()
@@ -456,11 +496,12 @@ def run(args):
                     if overlay:
                         overlay.place(st)
                         overlay.armed = True
-                        detail = "Local speech ready"
+                        detail = "Tap Actions to choose a picture"
                         if bridge:
                             detail = ("Minecraft signals connected" if bridge.has_signals
                                       else "Update the InputX mod for live signals")
-                        overlay.show("ready", "Super + Shift + ] for voice   ·   Super + F9 to type",
+                        overlay.show("ready", "Tap Actions or press Super + F8" +
+                                     ("   ·   Super + Shift + ] for voice" if args.voice else ""),
                                      detail)
                     else:
                         notify("Armed • Super+F9 for commands • Ctrl+Shift+F10 to stop")
@@ -468,6 +509,7 @@ def run(args):
                 if profile is None or profile != Profile.read():
                     raise Fault("Controls changed. Check bindings and arm again.")
                 session.profile = profile
+                choice = None
                 if st.phase == "voice":
                     if continuous:
                         hands_free(session, decoder, args)
@@ -488,15 +530,22 @@ def run(args):
                         print("Speech unclear. No input sent.", flush=True)
                 else:
                     (capture if inventory_open or table_open else world)(session, "requested")
-                    session.progress("Waiting for your command", "Typing")
-                    text = command_bar(session)
+                    if st.reason == "pictures" and overlay:
+                        session.progress("Checking your surroundings", "Actions")
+                        choice = pictures.choose(session)
+                        text = choice.text if choice else ""
+                        if choice:
+                            session.plan_target, session.tree_signature = choice.pin, choice.signature
+                    else:
+                        session.progress("Waiting for your command", "Typing")
+                        text = command_bar(session)
                     image = capture(session) if inventory_open or table_open else resume(session)
                     if overlay:
                         overlay.place(st)
-                        if not text:
+                        if not text and choice is None:
                             overlay.show("idle")
-                if text:
-                    act(session, text, image, args)
+                if text or choice:
+                    act(session, text, image, args, goal=choice.goal if choice else None)
                 session.check("finish", phase="armed")
                 if args.arm:
                     return
@@ -522,6 +571,7 @@ def main():
     parser = argparse.ArgumentParser(description="InputX • Minecraft Java single-player")
     voice = parser.add_mutually_exclusive_group()
     voice.add_argument("--voice", action="store_true", help="Super+Shift+] toggles hands-free speech with a Wayland overlay")
+    voice.add_argument("--pictures", action="store_true", help="touch and Super+F8 actions without loading speech")
     parser.add_argument("--single", action="store_true", help="Limit voice to one utterance per shortcut")
     parser.add_argument("--setup-voice", action="store_true", help="download and verify the local English speech engine and model")
     parser.add_argument("--vision", action="store_true", help="allow sending selected game images, scene signals and unfamiliar command text to OpenAI")

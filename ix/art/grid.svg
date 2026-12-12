@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+  <g stroke="#102238" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(8 8)">
+      <rect width="36" height="36" rx="9" fill="#38b099"/>
+      <rect x="2" y="2" width="32" height="26" rx="7" fill="#74f2c6" stroke="none"/>
+      <path d="M9 15q0-6 6-6h4" fill="none" stroke="#e1fff8" stroke-width="3.5"/>
+    </g>
+    <g transform="translate(52 8)">
+      <rect width="36" height="36" rx="9" fill="#458edb"/>
+      <rect x="2" y="2" width="32" height="26" rx="7" fill="#84d4ff" stroke="none"/>
+      <path d="M9 15q0-6 6-6h4" fill="none" stroke="#d5f4ff" stroke-width="3.5"/>
+    </g>
+    <g transform="translate(8 52)">
+      <rect width="36" height="36" rx="9" fill="#d78238"/>
+      <rect x="2" y="2" width="32" height="26" rx="7" fill="#ffca68" stroke="none"/>
+      <path d="M9 15q0-6 6-6h4" fill="none" stroke="#fff1c7" stroke-width="3.5"/>
+    </g>
+    <g transform="translate(52 52)">
+      <rect width="36" height="36" rx="9" fill="#7764d3"/>
+      <rect x="2" y="2" width="32" height="26" rx="7" fill="#b0a5ff" stroke="none"/>
+      <path d="M9 15q0-6 6-6h4" fill="none" stroke="#e9e4ff" stroke-width="3.5"/>
+    </g>
+  </g>
+</svg>

@@ -14,10 +14,14 @@ Rectangle {
     readonly property bool stopOnly: mic && working
     readonly property bool compact: notice.mode === "idle"
     readonly property bool armed: notice.armed === true
+    // Keep the crosshair clear during actions. A new sample must never
+    // re-expand the panel before the current command has finished.
+    readonly property bool expanded: notice.expanded === true && armed && !!sample && !working
     readonly property bool luna: notice.source === "Luna"
     readonly property string sourceLabel: !luna ? "Local" : waitSeconds < 2 ? "Luna" : "Luna · " + waitSeconds + " s"
     readonly property bool warning: notice.mode === "error" || notice.mode === "stopped"
     readonly property color mint: "#72f4c4"
+    readonly property color honey: "#ffcf73"
     readonly property color muted: "#b4c2d5"
     readonly property color accent: warning ? "#ffc094" : working ? "#93d4ff" : mint
     readonly property string tag: warning ? (armed ? "Notice" : "Stopped")
@@ -28,7 +32,12 @@ Rectangle {
         ? (notice.title || "").replace(/\s+·\s+[\d.]+ blocks away$/, "") : notice.title || ""
 
     function label(id) {
-        return id.charAt(0).toUpperCase() + id.slice(1).replace(/_/g, " ")
+        return id ? id.charAt(0).toUpperCase() + id.slice(1).replace(/_/g, " ") : ""
+    }
+
+    function clockText(ticks) {
+        const minutes = (360 + Math.floor(ticks * 60 / 1000)) % 1440
+        return String(Math.floor(minutes / 60)).padStart(2, "0") + ":" + String(minutes % 60).padStart(2, "0")
     }
 
     function travelStep(stage) {
@@ -83,14 +92,41 @@ Rectangle {
         elide: Text.ElideRight
     }
 
+    component Gauge: Column {
+        id: gauge
+        required property string caption
+        required property real value
+        required property real limit
+        required property color tint
+        property string suffix: ""
+        spacing: 5
+        Label {
+            width: parent.width
+            font.pixelSize: 12
+            text: gauge.caption + "  " + gauge.value + gauge.suffix
+            color: gauge.tint
+        }
+        Rectangle {
+            width: parent.width
+            height: 4; radius: 2
+            color: "#38495f"
+            Rectangle {
+                height: parent.height; radius: 2
+                width: parent.width * Math.max(0, Math.min(1, gauge.value / gauge.limit))
+                color: gauge.tint
+                Behavior on width { NumberAnimation { duration: 125; easing.type: Easing.OutCubic } }
+            }
+        }
+    }
+
     implicitWidth: Math.min(compact && !sample ? 340 : 456, notice.width ?? 456)
-    implicitHeight: header.height + (compact ? 0 : Math.ceil(body.implicitHeight) + 20)
-                    + (sample ? strip.height : 0)
+    implicitHeight: header.height + filters.height + (compact ? 0 : Math.ceil(body.implicitHeight) + 20)
+                    + (sample ? strip.height : 0) + details.height
     radius: compact && !sample ? 21 : 16
     border.color: warning ? "#aa785c" : mic ? "#76dcb9" : "#556477"
     gradient: Gradient {
         orientation: Gradient.Horizontal
-        GradientStop { position: 0; color: "#fc101e27" }
+        GradientStop { position: 0; color: "#fc101e30" }
         GradientStop { position: 0.54; color: "#fc101722" }
         GradientStop { position: 1; color: "#fc171e2c" }
     }
@@ -224,10 +260,28 @@ Rectangle {
             }
         }
     }
+    Item {
+        id: filters
+        objectName: "voiceFilters"
+        readonly property bool focused: root.mic && root.notice.voiceFocus === true
+        readonly property bool filtering: root.mic && root.notice.filtering === true
+        anchors { top: header.bottom; left: header.left; right: header.right }
+        visible: focused || filtering
+        height: visible ? 23 : 0
+        Label {
+            width: parent.width
+            objectName: "filterStatus"
+            text: [filters.focused ? "Voice focus" : "", filters.filtering ? "Noise filter" : ""]
+                .filter(Boolean).join("   ·   ")
+            color: root.mint
+            horizontalAlignment: Text.AlignRight
+            font.pixelSize: 12
+        }
+    }
     Rectangle {
         id: rail
         visible: !root.compact
-        anchors { top: header.bottom; left: header.left; right: header.right }
+        anchors { top: filters.bottom; left: header.left; right: header.right }
         height: 1
         color: "#364352"
         Rectangle {
@@ -253,13 +307,14 @@ Rectangle {
         anchors { top: rail.bottom; topMargin: 8; left: rail.left; right: rail.right }
         spacing: 6
         Label {
+            objectName: "feedback"
             width: parent.width - (root.listening ? 85 : 0)
             text: root.title
             font.pixelSize: text.length > 38 ? 16 : 18
             font.letterSpacing: -.2
             font.weight: Font.DemiBold
             wrapMode: Text.Wrap
-            maximumLineCount: 10
+            maximumLineCount: 14
         }
         Item {
             visible: !!root.goal
@@ -339,7 +394,8 @@ Rectangle {
     }
     Item {
         id: strip
-        anchors { bottom: parent.bottom; left: header.left; right: header.right }
+        objectName: "signalStrip"
+        anchors { bottom: details.top; left: header.left; right: header.right }
         height: 36
         visible: !!root.sample
         readonly property var hit: root.sample?.crosshair
@@ -382,7 +438,7 @@ Rectangle {
                 font.weight: Font.DemiBold
             }
             Label {
-                visible: strip.width >= 390
+                visible: strip.width >= 390 && !root.expanded
                 text: "  " + (root.sample?.bearing || "")
                 color: root.muted
             }
@@ -395,7 +451,7 @@ Rectangle {
                 const s = root.sample
                 if (!s) return ""
                 if (strip.hazard) return strip.hazard
-                if (strip.narrow && strip.hit) return ""
+                if (root.expanded || (strip.narrow && strip.hit)) return ""
                 return s.held === "air" ? "Empty hand" : "Hand  " + root.label(s.held) + " ×" + s.count
             }
             color: strip.hazard ? "#ffc094" : root.muted
@@ -421,6 +477,96 @@ Rectangle {
             text: !strip.hit ? (root.goal ? "No hit" : "No target") : root.label(strip.hit.id) +
                 (strip.narrow && strip.hazard ? "" : " · " + strip.hit.distance.toFixed(1) + " m")
             color: strip.hit ? "#d0e7ff" : root.muted
+        }
+    }
+    Column {
+        id: details
+        objectName: "details"
+        visible: root.expanded
+        anchors { bottom: parent.bottom; left: header.left; right: header.right }
+        height: visible ? implicitHeight : 0
+        bottomPadding: 12
+        spacing: 10
+        readonly property var s: root.sample
+        readonly property var wear: s?.durability
+        Rectangle { width: parent.width; height: 1; color: "#364352" }
+        Row {
+            id: gauges
+            width: parent.width; spacing: 12
+            visible: details.s?.food !== undefined
+            readonly property real cell: (width - spacing * 2) / 3
+            Gauge {
+                width: gauges.cell; caption: "Food"; limit: 20
+                value: details.s?.food ?? 0; tint: value <= 6 ? "#ff9d9d" : root.honey
+            }
+            Gauge {
+                width: gauges.cell; caption: "Armor"; limit: 20
+                value: details.s?.armor ?? 0; tint: "#adceff"
+            }
+            Gauge {
+                width: gauges.cell; caption: "Air"; limit: 100; suffix: "%"
+                value: details.s ? Math.ceil(100 * Math.max(0, details.s.air) / details.s.maxAir) : 0
+                tint: value < 30 ? "#ff9d9d" : root.mint
+            }
+        }
+        Item {
+            width: parent.width; height: held.height
+            Label {
+                id: held
+                objectName: "gear"
+                anchors { left: parent.left; right: durability.left; rightMargin: 8 }
+                text: !details.s ? "" : (details.s.slot ? "Slot " + details.s.slot + "   ·   " : "") +
+                    (details.s.held === "air" ? "Empty hand" : root.label(details.s.held)
+                    + (details.s.count > 1 ? " ×" + details.s.count : ""))
+            }
+            Label {
+                id: durability
+                objectName: "durability"
+                anchors.right: parent.right
+                text: details.wear ? "Durability " + Math.ceil(100 * details.wear.remaining / details.wear.max) + "%" : ""
+                color: details.wear && details.wear.remaining / details.wear.max < .2 ? root.honey : root.muted
+                font.pixelSize: 12
+            }
+        }
+        Grid {
+            id: stock
+            objectName: "stock"
+            visible: !!details.s?.supplies
+            width: parent.width
+            columns: 3; spacing: 5
+            Repeater {
+                model: ["logs", "planks", "sticks", "cobblestone", "torches", "freeSlots"]
+                Rectangle {
+                    required property string modelData
+                    width: (stock.width - 2 * stock.spacing) / 3
+                    height: 25; radius: 7; color: "#26374c"
+                    Label {
+                        objectName: parent.modelData + "Label"
+                        anchors { left: parent.left; leftMargin: strip.narrow ? 4 : 6; right: count.left; rightMargin: 2; verticalCenter: parent.verticalCenter }
+                        text: parent.modelData === "freeSlots" ? (strip.narrow ? "Free" : "Free slots")
+                            : parent.modelData === "cobblestone" ? "Cobble" : root.label(parent.modelData)
+                        font.pixelSize: strip.narrow ? 11 : 12
+                        color: root.muted
+                    }
+                    Label {
+                        id: count
+                        objectName: parent.modelData
+                        anchors { right: parent.right; rightMargin: strip.narrow ? 4 : 6; verticalCenter: parent.verticalCenter }
+                        text: details.s?.supplies?.[parent.modelData] ?? ""
+                        font { pixelSize: strip.narrow ? 11 : 13; weight: Font.Bold }
+                        color: parent.modelData === "freeSlots" ? root.mint : "#f3f7fc"
+                    }
+                }
+            }
+        }
+        Label {
+            objectName: "world"
+            visible: details.s?.dayTime !== undefined
+            width: parent.width
+            text: !visible ? "" : root.clockText(details.s.dayTime) + "   ·   " + root.label(details.s.weather)
+                + "   ·   Facing " + details.s.bearing
+            color: root.muted
+            font.pixelSize: 12
         }
     }
 }

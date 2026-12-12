@@ -2,6 +2,7 @@
 -- Stop and key-up run inside the compositor even if Python is blocked or has died.
 local owner = "INPUTX_SESSION_TOKEN"
 local voice_enabled = false -- INPUTX_VOICE
+local pictures_enabled = false -- INPUTX_PICTURES
 local hands_free = false -- INPUTX_HANDS_FREE
 if __inputx then return "busy" end
 local s = {owner=owner, epoch=0, phase="idle", reason="ready", handles={}, life=0, ticks=0}
@@ -122,10 +123,10 @@ local function arm()
     s.epoch, s.phase, s.reason = s.epoch + 1, "arming", "selected"
 end
 
-local function open()
+local function open(pictures)
     if (s.phase == "armed" or (hands_free and s.phase == "voice")) and valid() then
         s.overlay = nil
-        s.epoch, s.phase, s.reason = s.epoch + 1, "requested", "selected"
+        s.epoch, s.phase, s.reason = s.epoch + 1, "requested", pictures == true and "pictures" or "selected"
     elseif s.phase == "idle" then
         stop("arm-first")
     end
@@ -156,13 +157,19 @@ local function check()
     if s.phase == "idle" then return end
     if not s.emergency:is_enabled() then stop("stop-disabled") return end
     local shown = false
+    s.picture_shown = false
     for _,l in ipairs(hl.get_layers()) do
         if l.mapped and l.namespace == "inputx-voice" and l.pid == s.overlay
             and l.keyboard_interactivity == 0 then shown = true end
-        if l.mapped and l.keyboard_interactivity == 1 and
-            not (s.phase == "bar" and l.namespace == "rofi" and (not s.bar or l.pid == s.bar)) then
-            stop("focus-lost")
-            return
+        if l.mapped and l.keyboard_interactivity == 1 then
+            if s.phase == "bar" and s.reason == "pictures" and l.namespace == "inputx-pictures"
+                    and l.pid == s.bar then
+                s.picture_shown = true
+            elseif not (s.phase == "bar" and s.reason ~= "pictures" and l.namespace == "rofi"
+                        and (not s.bar or l.pid == s.bar)) then
+                stop("focus-lost")
+                return
+            end
         end
     end
     if s.overlay and not shown then stop("overlay-lost") return end
@@ -214,9 +221,13 @@ function s.rpc(epoch, op, arg, ms)
             end
         elseif op == "arm" and s.phase == "arming" then s.phase = "armed"
         elseif op == "open" and s.phase == "armed" then open()
-        elseif op == "bar" and s.phase == "requested" then s.phase = "bar"
+        elseif op == "pictures" and pictures_enabled then open(true)
+        elseif op == "picturebar" and s.phase == "requested" and s.reason == "pictures" and ms > 0 then
+            s.phase, s.bar = "bar", ms
+        elseif op == "bar" and s.phase == "requested" and s.reason ~= "pictures" then s.phase = "bar"
         elseif op == "owner" and s.phase == "bar" then s.bar = ms
-        elseif op == "submit" and s.phase == "bar" and valid() then s.phase, s.bar = "running", nil
+        elseif op == "submit" and s.phase == "bar" and valid() and not s.picture_shown then
+            s.phase, s.bar = "running", nil
         elseif op == "listen" and s.phase == "voice" and valid() and ms > 0 then
             s.overlay = ms
             check()
@@ -281,6 +292,9 @@ local ok, err = pcall(function()
     if voice_enabled then
         bind("SUPER + SHIFT + bracketright", "voice", voice)
     end
+    if pictures_enabled then
+        bind("SUPER + F8", "pictures", function() open(true) end)
+    end
     watch("window.active", check)
     -- Hand control back on a manual keystroke (including Escape, chat or
     -- inventory). Leave the modifiers, F10 and bracket keys to their binds.
@@ -291,7 +305,7 @@ local ok, err = pcall(function()
             code == 40 or code == 65 or code == 33 or code == 75) then return end
         if (s.phase == "running" or s.phase == "voice") and state == 1
             and code ~= 76 and code ~= 37 and code ~= 105 and code ~= 50 and code ~= 62
-            and code ~= 68 and code ~= 133 and code ~= 134
+            and code ~= 68 and code ~= 133 and code ~= 134 and not (pictures_enabled and code == 74)
             and code ~= 34 and not (voice_enabled and code == 35) then stop("manual-input") end
     end)
     watch("window.close", function(w) if same(w) then stop("closed") end end)
