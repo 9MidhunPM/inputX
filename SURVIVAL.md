@@ -1,6 +1,6 @@
 # Playing Survival with InputX
 
-Use the [InputX 1.5.0 setup](START.md#setup-on-another-arch-machine) in a private Survival world. Start in first person on dry ground with the HUD visible. Leave several inventory slots free and empty your offhand. These commands work offline with `./inputx --voice`.
+Use the [InputX 1.6.0 setup](START.md#setup-on-another-arch-machine) in a private Survival world. Start in first person on dry ground with the HUD visible. Leave several inventory slots free and empty your offhand. These commands work offline with `./inputx --voice`. For [more flexible phrasing through Luna](START.md#using-your-own-words), use `./play`.
 
 Press **Super + Shift + [** to arm, then **Super + Shift + ]** to listen. Give one request at a time, or press **Super + F9** to type. **Ctrl + Shift + F10** releases controls and disarms. Completed changes stay in the world.
 
@@ -11,7 +11,7 @@ Start with **walk to that tree**. Aim at one visible trunk. You can combine requ
 | Step | Say or type | What to expect |
 | --- | --- | --- |
 | 1 | **Mark home** | Stand still where you want to return. Marking again replaces the previous spot in this dimension. |
-| 2 | **Collect some wood from that tree** | Aim at one visible trunk. InputX can clear low leaves or grass, collect up to six logs from that trunk and check your inventory. |
+| 2 | **Mine that tree** or **collect some wood from that tree** | Aim at one visible trunk. Say **mine the closest tree** to choose by distance. InputX can clear low leaves or grass, collect up to six logs from that trunk and check your inventory. |
 | 3 | **Pick up all the wood** | Use this if logs remain on the ground. It looks for reachable loose logs within eight blocks of where you start. |
 | 4 | **Craft a crafting table then place it** | Start with a clear inventory crafting grid. Aim at a clear top face nearby. If needed, InputX looks for suitable nearby ground. |
 | 5 | **Make a pickaxe** | Stay within reach of the table. InputX opens it, makes missing planks and sticks, crafts a wooden pickaxe and closes the table. Three unstripped logs cover the table and pickaxe from scratch. |
@@ -30,11 +30,11 @@ The lower-left Minecraft panel shows the action and step. Mint brackets mark a s
 
 ## Farm animals
 
-Try **look at that sheep** or **walk to that cow**. You can also name a pig or chicken. Aim near a visible adult within twelve blocks. InputX follows the same animal during a short approach and checks that it is within reach. Looking and walking never interact with the animal.
+Type **find the nearest sheep** for direction and distance. **Face that sheep** turns toward the animal you aim at. Say **walk to that sheep** or type **walk to the nearest sheep** to approach one animal until it is within reach. You can also name a cow, pig or chicken. These commands use animals Minecraft renders in your current view, even beyond twelve blocks. They never interact with the animal. Losing sight of the selected animal stops the approach.
 
 Say **kill an animal** once, or use **kill that animal** or **kill a animal**. Give it as a standalone command. Speak all three words distinctly or use **Super + F9** to type it.
 
-Aim at one isolated adult cow, pig, sheep or chicken within reach. With the 1.5.0 companion, InputX can also approach a single eligible animal visible within twelve blocks. If several are visible, point directly at one within reach. Named, leashed, saddled and baby animals are excluded.
+Aim at one isolated adult cow, pig, sheep or chicken within reach. For this separate command, InputX can also approach a single eligible animal visible within twelve blocks. If several are visible, point directly at one within reach. Named, leashed, saddled and baby animals are excluded.
 
 InputX follows the same animal as it moves, rechecks the route and aims again before each hit. It pauses movement if the animal slips out of view and briefly looks for that same animal. It reports success only when Minecraft confirms death. Losing the target, blocked terrain, a changed item or stalled progress can end the command early. Say **stop** or press **Ctrl + Shift + F10** to interrupt.
 

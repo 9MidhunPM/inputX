@@ -27,11 +27,19 @@ For a first Survival run, follow the [guide to marking home, gathering wood, cra
 | Choose a spot | **Walk there**. Point at the top of a walkable solid block. A thin layer of snow, dry grass, ferns or leaf litter can cover it. |
 | Choose a block | **What is that block?**, **look at that block**, **walk to that block**. Aim directly at a visible face. InputX approaches ordinary solid blocks like stone, grass blocks, planks and logs. It skips fluids, hazards, partial shapes and interactive blocks. |
 | Trees | **Find a tree**, **face that tree**, **walk to that tree**, **stop near that tree and look up**. Aim near the desired tree. InputX can also recognize a partially hidden trunk by its connected leaves. Low leaves increase the stopping distance. |
+| Wood | **Mine that tree** gathers logs from the tree you aim at. **Mine the nearest tree** or **mine the closest tree** picks the visible tree with the closest trunk base. The command bar also accepts the typo `mine the cloest tree`. |
+| Farm animals | **Find the nearest sheep** reports direction and distance without moving. **Face that sheep** turns the camera. **Walk to the nearest sheep** approaches it. You can also name a cow, pig or chicken. |
 | See and navigate | **What am I looking at?**, **walk until you reach that house**, **look towards the water**, **approach that chest**, **walk to the door and open it**, **follow the visible path**. Aim near one target. Path following needs a clear, level path. |
 | Doorways | **Open the door**, **enter the house**, **take me back outside**. Stand near a visible wooden door. Leave an empty hotbar slot and an empty offhand for opening. Entry memory lasts only while armed. |
 | Inventory | **Open inventory**, **close inventory**, **select slot nine**, **equip a sapling**, **plant a tree**. Planting needs an existing sapling, suitable ground and a free slot if the sapling is outside the hotbar. |
-| Building | **Place a block** uses a held building block on a clear top face. **Break that block** targets one reachable, supported block away from your feet. Unsafe or uncertain blocks are refused. |
+| Building | **Place a block** uses a held building block on a clear top face. **Break the block** or **mine that block** targets one reachable, supported block away from your feet. Unsafe or uncertain blocks are refused. |
 | Crafting | **Craft planks**, **craft sticks**, **craft a crafting table**, **craft torches**. InputX makes missing planks from unstripped logs and missing sticks from planks. Torches also need coal or charcoal. Close inventory, clear the 2×2 grid and keep spare slots free. Check the grid if interrupted. |
+
+## Using your own words
+
+With `./play`, try **Is there a sheep near me?** If the local parser has no match, the **Luna** badge shows when InputX asks for help. Luna can select supported actions, ask for clarification or explain a limitation. InputX checks the whole plan and discards stale replies. The request still needs a visible target and a safe route for guided travel.
+
+For speech, InputX only considers clear, game-related transcripts for this fallback. If it misses your words, try **Super + F9** to type the request. For local commands only, use `./inputx --voice`.
 
 ## Combining commands
 
@@ -41,7 +49,7 @@ InputX checks the entire instruction before starting. It reads the game again be
 
 ## Terrain and limits
 
-Target selection uses loaded, visible blocks within the effective render distance (up to 160 blocks at 10 chunks). For trees, doors and chests, InputX considers up to 160 visible candidates nearest the crosshair. A direct aim takes priority. For several distant trees with similar aim, walking favors the foreground. A selected target stays fixed throughout the approach.
+Target selection uses loaded, visible blocks within the effective render distance (up to 160 blocks at 10 chunks). For trees, doors and chests, InputX considers up to 160 visible candidates per scan. It favors targets near the crosshair and reserves space for the nearest trees. **That tree** favors direct aim. **Nearest tree** uses distance from your feet to the trunk base, including elevation. A selected target stays fixed throughout the approach.
 
 The companion refreshes a 21 × 21 local map as you move. InputX uses A* for selected ground, solid blocks, trees, ordinary chests and wooden doors. For a house, Luna identifies the building and InputX matches its entrance to a visible door. A single house approach without a matching door can use the older level-ground visual controller. A sequence that needs an entrance stops if InputX cannot identify one.
 
@@ -53,8 +61,8 @@ Navigation cannot cross arbitrary gaps, swim, bridge or dig through obstacles. T
 
 1. Use a regular x86-64 Wayland session with Hyprland's Lua API, Python with Pillow, rofi, grim, Lua, Quickshell, PipeWire, WirePlumber, SpeexDSP and a JDK supporting Java 25. The WebRTC fallback needs `webrtc-audio-processing-1`.
 2. Create a MultiMC instance named **InputX** using Minecraft Java **26.4** with Fabric Loader **0.20.1**. Run it once, then close the game. Check the instance path in `minecraft.toml`. The file reads the game's actual key bindings and camera options. Overrides must match the game.
-3. Run `./fabric/build`. Add `.local/InputX-26.4.jar` to that instance's **Loader mods**. Replace any older InputX jar and restart Minecraft and InputX. Use companion 1.5.0 for render-distance targeting, snow and ice. The build reads the local MultiMC libraries and packages only InputX code. Set `MULTIMC_ROOT` if your libraries are elsewhere.
-4. Run `./inputx --setup-cv` and `./inputx --setup-voice`. The second command installs local Vosk and Silero detection. Run `./inputx --check` to check the desktop, controls and microphone source. `tests/mic-check` checks the source without listening. `tests/mic-trial` prompts you to speak twice for a local 14-second diagnostic with no game input.
+3. Run `./fabric/build`. Add `.local/InputX-26.4.jar` to that instance's **Loader mods**. Replace any older InputX jar and restart Minecraft and InputX. Use companion 1.6.0 for nearest-tree selection in dense forests and guidance to visible farm animals beyond twelve blocks. The build reads the local MultiMC libraries and packages only InputX code. Set `MULTIMC_ROOT` if your libraries are elsewhere.
+4. Run `./inputx --setup-cv` and `./inputx --setup-voice`. The second command installs Vosk, Silero detection and the 148 MB English Whisper model for missed requests. Run `./inputx --check` to check the desktop, controls and microphone source. `tests/mic-check` checks the source without listening. `tests/mic-trial` prompts you to speak twice for a local 14-second diagnostic with no game input.
 5. For Luna, set `OPENAI_API_KEY` through the environment or a private `.env` in the project directory with permissions 600. Start with `./play`. For offline speech and Fabric commands only, run `./inputx --voice`. For typed local controls, run `./inputx`.
 
 ## Live Minecraft signals
@@ -81,7 +89,9 @@ The mod supplies JSON over the existing private socket. InputX writes one owner-
 
 Saved home and staircase coordinates are local to each save and dimension in `.local/homes/` and `.local/mines/`. These records persist after disarming. The [Survival guide](SURVIVAL.md) explains how to use them.
 
-Speech recognition and noise filtering run locally. No microphone audio is uploaded or saved. With vision enabled, eligible navigation text can go to Luna Decisions. Visual requests can send selected Minecraft frames to Luna Responses and Decisions and incur API charges. When signals are available, these image requests also include the held item, bearing, weather, movement and hazard flags, crosshair, terrain ahead and visible creatures. Scene descriptions and visual checks for doors, houses and chests can include the limited landmark list. The summary omits world coordinates, route goals, names, chat, remaining inventory and vital stats. Anything visible in an image can still appear in that image. InputX checks the view and game state again after a response. The model cannot send shell commands or raw input. The latest debug preview is in `.local/preview.png`.
+Speech recognition and noise filtering run locally. Vosk handles immediate commands and stop. When the first pass misses a phrase, InputX can use a broader local transcript and Whisper to recover the words. No microphone audio is uploaded or saved. `./play` enables `--vision`. Eligible navigation text can go to Luna Decisions. Unmatched typed requests and high-confidence, game-related transcripts can go to Luna Responses as text only. The response schema limits plans to predefined actions. InputX never runs model-generated shell commands or raw controls. API calls can incur charges.
+
+Visual tasks can separately send selected Minecraft frames to Luna Responses and Decisions. When signals are available, these image requests also include the held item, bearing, weather, movement and hazard flags, crosshair, terrain ahead and visible creatures. Scene descriptions and visual checks for doors, houses and chests can include the limited landmark list. The summary omits world coordinates, route goals, names, chat, remaining inventory and vital stats. Anything visible in an image can still appear in that image. InputX checks the view and game state again after a response. The latest debug preview is in `.local/preview.png`.
 
 Run `.venv/bin/python -m unittest discover` and `lua tests/guard.lua` for offline checks. Some speech tests need the optional synthetic voice fixture in `tests/voice-fixture`. Desktop QA scripts are opt-in and may control Minecraft, save local test videos or use paid APIs. Keep recordings, models, game files and keys outside Git.
 
