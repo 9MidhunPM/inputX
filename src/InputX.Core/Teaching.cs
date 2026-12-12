@@ -48,6 +48,26 @@ public sealed class Teaching
         Update(Map.Actions.Remove(a).Insert(index, a));
     }
 
+    public void ApplyBoard(Profile proposal)
+    {
+        SafeJson.Require(Board.CanApply(Map,proposal),"Your controls changed. Arrange again.");
+        Map=Profiles.Validate(proposal);
+        tried.Clear();
+    }
+
+    public void ApplyReviewedRows(ImmutableArray<Tile> rows, HashSet<string> chosen, RecordingSink sink, Func<long> next)
+    {
+        Profiles.Validate(Map with { Actions=rows });
+        SafeJson.Require(chosen.Count>0 && chosen.Count==rows.Count(a=>chosen.Contains(a.Id)) &&
+            Map.Actions.All(a=>rows.Any(r=>r.Id==a.Id)) &&
+            rows.All(a=>chosen.Contains(a.Id) ? !a.Verified && a.Source=="reviewed_capture" :
+                Map.Actions.Contains(a)), "Only the checked rows can change.");
+        foreach (var tile in rows.Where(a=>chosen.Contains(a.Id)))
+            SafeJson.Require(sink.Record(next(),tile),"Practice failed. Review again.");
+        Update([..rows.Select(a=>chosen.Contains(a.Id) ? a with {Verified=true}:a)]);
+        tried.Clear();
+    }
+
     public void ApplyOrder(IEnumerable<string> preferred)
     {
         var order = preferred.ToList();
