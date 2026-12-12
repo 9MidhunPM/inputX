@@ -13,11 +13,14 @@ Open the **InputX** instance in MultiMC, enter a private single-player world and
 
 Say **stop** to interrupt while listening. Use the emergency shortcut for an immediate stop. Focus loss disarms InputX. To quit, press Ctrl+C in the launching terminal. Shortcuts exist only while InputX is running. The old GPT-Live switch is disabled.
 
+For a first Survival run, follow the [guide to marking home, gathering wood, crafting tools and mining](SURVIVAL.md). It also covers the in-game markers, farm animals and returning to the surface after an interruption.
+
 ## What to try
 
 | Goal | Examples and limits |
 | --- | --- |
 | Local status | **Check my status**, **what am I holding?**, **what is that block?**, **what is ahead?**, **what is nearby?** These read the Fabric companion without moving or calling Luna. |
+| Survival | **Mark home**, **collect some wood from that tree**, **make a pickaxe**, **mine a staircase down**, **collect twelve cobblestone**, **get back to the surface**, **take me back home**. Check the [materials and limits](SURVIVAL.md) before starting. |
 | Movement | **Jump**, **walk forward for two seconds**, **move backwards**, **sidestep left**, **turn around**, **turn right thirty degrees**, **look up**, **look down**. Timed walks last at most ten seconds. |
 | Choose a spot | **Walk there**. Point the crosshair at the top of a clear, solid block within 24 blocks. |
 | Trees | **Find a tree**, **face that tree**, **walk to that tree**, **stop near that tree and look up**. Start on dry ground with one trunk visible. Low leaves increase the stopping distance. |
@@ -31,21 +34,21 @@ Say **stop** to interrupt while listening. Use the emergency shortcut for an imm
 
 Use **then** between up to five supported steps. You can type longer requests with **Super + F9**. Try **look at that tree then walk to it**, **walk to that house then go inside**, **craft planks then make a crafting table** or **open inventory then close it**. Ask status questions separately.
 
-InputX checks the entire instruction before starting. It reads the game again between steps and checks ingredients before a run of crafting recipes. The first failure ends the request. Completed actions stay in the world. Say **stop** by itself to interrupt or press **Ctrl + Shift + F10**. The whole request expires after 90 seconds.
+InputX checks the entire instruction before starting. It reads the game again between steps and checks ingredients before a run of crafting recipes. The first failure ends the request. Completed actions stay in the world. Say **stop** by itself to interrupt or press **Ctrl + Shift + F10**. The usual 90-second limit extends by 60 seconds for requests that include digging or gathering cobblestone.
 
 ## Terrain and limits
 
-The 1.3 companion supplies a 21 × 21 local map. InputX uses A* for selected ground, trees, ordinary chests and wooden doors. For a house, Luna identifies the building and InputX matches its entrance to a visible door. A single house approach without a matching door can use the older level-ground visual controller. A sequence that needs an entrance stops if InputX cannot identify one.
+The companion supplies a 21 × 21 local map. InputX uses A* for selected ground, trees, ordinary chests and wooden doors. For a house, Luna identifies the building and InputX matches its entrance to a visible door. A single house approach without a matching door can use the older level-ground visual controller. A sequence that needs an entrance stops if InputX cannot identify one.
 
 InputX checks headroom and the width of the player, combines clear straight stretches and looks for a detour when a route changes. It can use straight stairs, slabs and one-block rises or descents with clear landing space. Keep still while it moves. Losing the target, changing focus or stalling stops movement. Direct timed controls like **walk forward** do not plan routes.
 
-Navigation cannot cross arbitrary gaps, swim, bridge, dig through obstacles or search for destinations beyond sight. Crafting covers the four listed recipes. Full-game voice play remains a work in progress.
+Navigation cannot cross arbitrary gaps, swim, bridge or dig through obstacles. The inventory handles four basic recipes. At a crafting table, InputX can also make wooden and stone pickaxes and axes.
 
 ## Setup on another Arch machine
 
 1. Use a regular x86-64 Wayland session with Hyprland's Lua API, Python with Pillow, rofi, grim, Lua, Quickshell, PipeWire, WirePlumber, SpeexDSP and a JDK supporting Java 25. The WebRTC fallback needs `webrtc-audio-processing-1`.
 2. Create a MultiMC instance named **InputX** using Minecraft Java **26.4** with Fabric Loader **0.20.1**. Run it once, then close the game. Check the instance path in `minecraft.toml`. The file reads the game's actual key bindings and camera options. Overrides must match the game.
-3. Run `./fabric/build`. Add `.local/InputX-26.4.jar` to that instance's **Loader mods**. Replace any older InputX jar and restart Minecraft and InputX. Use version 1.3.0 for terrain routing, sequences and live signals. The build reads the local MultiMC libraries and packages only InputX code. Set `MULTIMC_ROOT` if your libraries are elsewhere.
+3. Run `./fabric/build`. Add `.local/InputX-26.4.jar` to that instance's **Loader mods**. Replace any older InputX jar and restart Minecraft and InputX. Use the 1.4.3 companion for Survival commands, farm animal guidance and in-game markers. The build reads the local MultiMC libraries and packages only InputX code. Set `MULTIMC_ROOT` if your libraries are elsewhere.
 4. Run `./inputx --setup-cv` and `./inputx --setup-voice`. The second command installs local Vosk and Silero detection. Run `./inputx --check` to check the desktop, controls and microphone source. `tests/mic-check` checks the source without listening. `tests/mic-trial` prompts you to speak twice for a local 14-second diagnostic with no game input.
 5. For Luna, set `OPENAI_API_KEY` through the environment or a private `.env` in the project directory with permissions 600. Start with `./play`. For offline speech and Fabric commands only, run `./inputx --voice`. For typed local controls, run `./inputx`.
 
@@ -53,7 +56,7 @@ Navigation cannot cross arbitrary gaps, swim, bridge, dig through obstacles or s
 
 Arm InputX and point at a nearby block. The overlay shows the block name and distance next to the crosshair icon. **Local** and **Luna** indicate who is handling the current stage. A warning takes priority over the held item. The strip disappears after 1.8 seconds without a fresh sample, including during longer requests. The microphone and command display work independently. During longer Luna stages the badge shows elapsed seconds.
 
-With the 1.3 mod, guided travel can show an arrow and the horizontal distance to the selected block. The arrow points toward the goal even while the route takes a detour. For a house, the goal can be its wooden door.
+Guided travel can show an arrow and the horizontal distance to the selected block. The arrow points toward the goal even while the route takes a detour. For a house, the goal can be its wooden door. The Fabric mod can also draw a temporary action panel and brackets around a target inside Minecraft.
 
 **What is that block?** reads the exact in-reach hit. **What am I looking at?** asks Luna to describe the wider scene and needs vision enabled. **What is ahead?** samples only the next three blocks along the center of your heading. A clear sample can miss gaps at the edges or moving creatures. **What is nearby?** reports up to four visible creatures within twelve blocks. Crowds may hide others.
 
@@ -71,11 +74,13 @@ The mod supplies JSON over the existing private socket. InputX writes one owner-
 
 ## Privacy and tests
 
+Saved home and staircase coordinates are local to each save and dimension in `.local/homes/` and `.local/mines/`. These records persist after disarming. The [Survival guide](SURVIVAL.md) explains how to use them.
+
 Speech recognition and noise filtering run locally. No microphone audio is uploaded or saved. With vision enabled, eligible navigation text can go to Luna Decisions. Visual requests can send selected Minecraft frames to Luna Responses and Decisions and incur API charges. When signals are available, these image requests also include the held item, bearing, weather, movement and hazard flags, crosshair, terrain ahead and visible creatures. Scene descriptions and visual checks for doors, houses and chests can include the limited landmark list. The summary omits world coordinates, route goals, names, chat, remaining inventory and vital stats. Anything visible in an image can still appear in that image. InputX checks the view and game state again after a response. The model cannot send shell commands or raw input. The latest debug preview is in `.local/preview.png`.
 
 Run `.venv/bin/python -m unittest discover` and `lua tests/guard.lua` for offline checks. Some speech tests need the optional synthetic voice fixture in `tests/voice-fixture`. Desktop QA scripts are opt-in and may control Minecraft, save local test videos or use paid APIs. Keep recordings, models, game files and keys outside Git.
 
-Run `./fabric/build --test` for headless terrain tests against the installed game libraries. Preview the overlay with simulated readings and run its tests using Qt 6 on Arch.
+Run `./fabric/build --test` for headless terrain, excavation, workbench and HUD tests against the installed game libraries. Preview the overlay with simulated readings and run its tests using Qt 6 on Arch.
 
 ```sh
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qml6 tests/overlay-preview.qml

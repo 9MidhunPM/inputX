@@ -4,7 +4,9 @@ Control Minecraft Java with local English speech or a floating command bar on Ar
 
 Run `./play` after [setting up the instance](START.md). Focus Minecraft in first person. Press **Super + Shift + [** to arm and **Super + Shift + ]** to listen. Try **jump**, **face that tree**, then **walk to that tree**. **Ctrl + Shift + F10** releases controls and disarms.
 
-With the 1.3 companion you can aim at clear ground and say **walk there**. InputX plans a route across the nearby terrain and checks each movement against fresh game observations. It can detour, use stairs, jump up one block and step down onto a clear landing.
+Aim at clear ground and say **walk there**. InputX plans a route across the nearby terrain and checks each movement against fresh game observations. It can detour, use stairs, jump up one block and step down onto a clear landing.
+
+The [Survival guide](SURVIVAL.md) walks through marking home, gathering logs, making tools at a crafting table, mining a shallow staircase and getting back to the surface with the 1.4 companion.
 
 Try **look at that tree then walk to it**, **walk to that house then go inside**, or **craft planks then make a crafting table**. Give up to five steps in one request. The overlay shows the active step. The house command needs Luna and one visible wooden entrance.
 
