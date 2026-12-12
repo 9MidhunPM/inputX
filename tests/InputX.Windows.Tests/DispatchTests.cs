@@ -181,6 +181,22 @@ public class DispatchTests
     }
 
     [Fact]
+    public void LateCommandCompletionCannotLiftTheNextPress()
+    {
+        var old=Permit(200);
+        Assert.Equal(Delivery.Holding,executor.Send(old));
+        rig.Alarm!();
+        var current=Permit(240);
+        Assert.Equal(Delivery.Holding,executor.Send(current));
+        executor.Release(old);
+        Assert.True(executor.Holding);
+        Assert.Equal(3,rig.Writes.Count);
+        executor.Release(current);
+        Assert.False(executor.Holding);
+        Assert.Equal(4,rig.Writes.Count);
+    }
+
+    [Fact]
     public void FailedReleaseLatchesFault()
     {
         executor.Send(Permit(150));

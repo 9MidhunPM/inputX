@@ -125,7 +125,7 @@ internal sealed class SerialExecutor(IApprovalPolicy policy, IOutputPort port, I
         Lift();
     }
     public void Lift() { lock (gate) ReleaseCore(); }
-    private void Release(Permit p) { lock (gate) if (ReferenceEquals(active, p)) ReleaseCore(); }
+    internal void Release(Permit p) { lock (gate) if (ReferenceEquals(active, p)) ReleaseCore(); }
 
     private void ReleaseCore()
     {

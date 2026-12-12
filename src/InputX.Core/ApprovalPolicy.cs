@@ -156,9 +156,14 @@ public sealed class ApprovalPolicy(IClock clock) : IApprovalPolicy
         }
     }
 
-    public void EndCommand(CommandTicket ticket)
+    public bool EndCommand(CommandTicket ticket)
     {
-        lock (gate) if (ticket==command) command=null;
+        lock (gate)
+        {
+            if (command==null || command!=ticket) return false;
+            command=null;
+            return true;
+        }
     }
 
     private Tile? Resolve(string id) => profile?.Actions.SingleOrDefault(a => a.Verified && a.Id == id);

@@ -73,6 +73,19 @@ public sealed class CommandTests
     }
 
     [Fact]
+    public void AStaleCommandCannotEndItsReplacement()
+    {
+        var policy=new ApprovalPolicy(new ManualClock());
+        policy.Configure(Window,Original,PlayMode.Assist,true);
+        Assert.True(policy.Arm(true,true));
+        var old=policy.BeginCommand(policy.Generation)!;
+        Assert.True(policy.EndCommand(old));
+        var current=policy.BeginCommand(policy.Generation)!;
+        Assert.False(policy.EndCommand(old));
+        Assert.NotNull(policy.Step(current,new(Forward.Id)));
+    }
+
+    [Fact]
     public void CommandsRequireOptInAnActiveTicketAndFiniteLimits()
     {
         var clock=new ManualClock();

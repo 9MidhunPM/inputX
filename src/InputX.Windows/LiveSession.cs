@@ -73,8 +73,7 @@ public sealed class LiveSession : IDisposable
     }
     public void EndCommand(CommandTicket ticket)
     {
-        policy.EndCommand(ticket);
-        focus.Finish();
+        lock (gate) if (policy.EndCommand(ticket)) focus.Finish();
     }
     public async Task<bool> StepAsync(CommandTicket ticket, GameStep step, long? sceneTime, CancellationToken token)
     {
@@ -92,7 +91,7 @@ public sealed class LiveSession : IDisposable
         {
             // The independent deadline releases the key even if this continuation or WPF stalls.
             await Task.Delay(permit.Tile!.Binding.DurationMs,token).ConfigureAwait(false);
-            executor.Lift();
+            executor.Release(permit);
         }
         return !token.IsCancellationRequested && Ready && Armed && Generation==permit.Generation && Foreground;
     }
@@ -119,6 +118,7 @@ public sealed class LiveSession : IDisposable
             if (invalid && !Armed) return;
             if (lost) invalid = true;
             executor.Stop();
+            focus.Finish();
         }
         Stopped?.Invoke(executor.Faulted ? "Input fault. Check for stuck keys. Restart after checking." : reason);
     }
