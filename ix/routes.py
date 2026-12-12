@@ -19,6 +19,14 @@ def _identity(door):
     return door["x"], door["y"], door["z"], door["axis"]
 
 
+def planned_door(session):
+    """Both house and door commands select the lower half of the entrance."""
+    match getattr(session, "plan_target", None):
+        case ("door" | "house", coords):
+            return coords
+    return None
+
+
 def _along(door, n):
     if door["axis"] == "x":
         return door["x"] + n, door["z"]
@@ -139,7 +147,7 @@ class Route:
     crossing: list
 
 
-def _select(view, entering, memory):
+def _select(view, entering, memory, expected=None):
     origin = _cell(view)
     position = _tile(view, origin)[0]
     if position not in (".", "i", "d"):
@@ -149,6 +157,8 @@ def _select(view, entering, memory):
     choices = []
     for door in view["doors"]:
         if not door["wood"] or not door["visible"]:
+            continue
+        if expected is not None and _identity(door)[:3] != expected:
             continue
         if not entering and memory.entry and _identity(door) != memory.entry:
             continue
@@ -175,6 +185,8 @@ def _select(view, entering, memory):
             continue
         choices.append((angle, Route(door, path, crossing)))
     if not choices:
+        if expected is not None:
+            raise Fault("I can't confirm a safe route through the selected door")
         if not entering and memory.entry:
             raise Fault("I can't confirm the way back through your last door")
         raise Fault("I need a clear wooden doorway with safe ground on both sides")
@@ -190,7 +202,7 @@ def traverse(session, bridge, entering):
     memory = session.memory
     view = bridge.read("near")
     memory.observe(view)
-    route = _select(view, entering, memory)
+    route = _select(view, entering, memory, planned_door(session) if entering else None)
     door = route.door
     remaining = 30
 

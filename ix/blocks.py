@@ -5,6 +5,7 @@ import math
 from .commands import Command
 from .desktop import Fault
 from .plant import _slot
+from .routes import planned_door
 
 
 def _point(obj):
@@ -86,6 +87,9 @@ def _door(session, bridge):
                  hit["x"] == d["x"] and hit["z"] == d["z"] and hit["y"] in (d["y"], d["y"]+1)), None)
     if not door:
         raise Fault("I need a wooden door within reach")
+    expected = planned_door(session)
+    if expected is not None and _point(door) != expected:
+        raise Fault("The crosshair moved to a different door")
     if door["open"]:
         session.report("The door is already open")
         return
@@ -148,9 +152,48 @@ def _ingredients(inventory, target):
             raise Fault(f"I need {needed} wooden planks to make " + ("a crafting table" if needed == 4 else "sticks"))
 
 
-def _craft(session, bridge, target):
-    session.progress("Making " + _label(target), "Crafting")
-    before = bridge.read()
+def craft_plan(state, requests):
+    """Reserve materials through the entire run, including missing intermediates."""
+    inventory = _inventory(state)
+    logs = sum(n for k,n in inventory.items() if k.endswith("_log") and not k.startswith("stripped_"))
+    planks = sum(n for k,n in inventory.items() if k.endswith("_planks"))
+    sticks = inventory["stick"]
+    fuel = inventory["coal"] + inventory["charcoal"]
+    batches = []
+
+    def make(product):
+        nonlocal logs, planks, sticks, fuel
+        if product == "planks":
+            if not logs:
+                raise Fault("I need one unstripped log to make planks")
+            logs -= 1
+            planks += 4
+        elif product in {"stick", "crafting_table"}:
+            needed = 2 if product == "stick" else 4
+            if planks < needed:
+                make("planks")
+            planks -= needed
+            if product == "stick":
+                sticks += 4
+        elif product == "torch":
+            if not fuel:
+                raise Fault("I need coal or charcoal for torches")
+            if not sticks:
+                make("stick")
+            sticks -= 1
+            fuel -= 1
+        else:
+            raise Fault("Unknown recipe")
+        batches.append(product)
+
+    for request in requests:
+        make(request)
+    if "air" not in state["items"]:
+        raise Fault("Free an inventory slot before crafting")
+    return batches
+
+
+def _craft_batch(session, bridge, target, before):
     inventory = _inventory(before)
     _ingredients(inventory, target)
     session.check()
@@ -173,7 +216,24 @@ def _craft(session, bridge, target):
             or after["world"] != before["world"] or after["tick"] <= before["tick"]):
         raise Fault("I couldn't confirm the crafted items. Check your inventory")
     label = {"stick":"sticks", "torch":"torches"}.get(product, _label(product))
-    session.report(f"Made {count} {label}")
+    return after, f"Made {count} {label}"
+
+
+def _craft(session, bridge, target):
+    before = bridge.read()
+    batches = craft_plan(before, [target])
+    for index, product in enumerate(batches):
+        if index:
+            current = bridge.read()
+            if (current["world"] != before["world"] or current["tick"] <= before["tick"]
+                    or _inventory(current) != _inventory(before)):
+                raise Fault("Inventory changed between recipes. Check your items")
+            before = current
+        label = {"stick": "sticks", "torch": "torches"}.get(product, _label(product))
+        detail = f"   ·   {index+1}/{len(batches)}" if len(batches) > 1 else ""
+        session.progress("Making " + label + detail, "Crafting")
+        before, message = _craft_batch(session, bridge, product, before)
+    session.report(message)
 
 
 def perform(session, bridge, cmd):

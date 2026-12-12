@@ -3,7 +3,7 @@ from copy import deepcopy
 import unittest
 from unittest.mock import Mock
 
-from ix.blocks import perform
+from ix.blocks import craft_plan, perform
 from ix.commands import Command, parse
 from ix.desktop import Cancelled, Fault
 
@@ -104,6 +104,22 @@ class Interactions(unittest.TestCase):
         with self.assertRaises(Fault):
             self.act("open the door")
 
+    def test_open_requires_same_selected_door_including_lower_half_y(self):
+        self.state["hit"].update(id="oak_door", y=65)
+        door = dict(x=0,y=64,z=2,wood=True,open=False,visible=True)
+        self.state["doors"] = [door]
+        for kind in ("door", "house"):
+            for coords in ((1,64,2), (0,65,2), (0,64,3)):
+                with self.subTest(kind=kind, coords=coords):
+                    self.session.plan_target = (kind, coords)
+                    with self.assertRaises(Fault):
+                        self.act("open the door")
+                    self.bridge.use_door.assert_not_called()
+        self.session.plan_target = ("house", (0,64,2))
+        self.bridge.use_door.side_effect = lambda _: door.update(open=True)
+        self.act("open the door")
+        self.bridge.use_door.assert_called_once()
+
     def test_hotbar_and_sapling_selection_without_placement(self):
         self.bridge.select.side_effect = lambda n: self.state.update(selected=n)
         self.act("select slot nine")
@@ -144,6 +160,56 @@ class Interactions(unittest.TestCase):
         self.bridge.craft.return_value = dict(craft="done",product="oak_planks",count=4)
         with self.assertRaises(Fault):
             self.act("craft planks")
+        self.bridge.craft.assert_called_once()
+        self.session.report.assert_not_called()
+
+    def test_one_request_can_make_missing_sticks_and_planks(self):
+        self.state["items"][10:12] = ["oak_log","charcoal"]
+        self.state["counts"][10:12] = [1,1]
+        batches = []
+        def recipe(state, target):
+            batches.append(target)
+            product = "oak_planks" if target == "planks" else target
+            items, counts = self.state["items"], self.state["counts"]
+            if target == "planks":
+                items[10], counts[10] = product,4
+            elif target == "stick":
+                counts[10] -= 2
+                items[12], counts[12] = product,4
+            else:
+                counts[12] -= 1
+                items[11], counts[11] = product,4
+            return dict(craft="done", product=product, count=4)
+        self.bridge.craft.side_effect = recipe
+        self.act("make torches")
+        self.assertEqual(batches, ["planks","stick","torch"])
+        self.session.report.assert_called_once_with("Made 4 torches")
+
+    def test_crafting_run_reserves_materials_and_reuses_leftovers(self):
+        self.state["items"][9:11] = ["oak_log","coal"]
+        self.state["counts"][9:11] = [1,2]
+        self.assertEqual(craft_plan(self.state,["stick","torch","torch"]),
+                         ["planks","stick","torch","torch"])
+        with self.assertRaises(Fault):
+            craft_plan(self.state,["crafting_table","stick"])
+        self.state["counts"][9] = 2
+        self.assertEqual(craft_plan(self.state,["crafting_table","stick"]),
+                         ["planks","crafting_table","planks","stick"])
+
+    def test_changed_inventory_between_batches_aborts_the_rest(self):
+        self.state["items"][9],self.state["counts"][9] = "oak_log",1
+        def recipe(state, target):
+            self.state["items"][9],self.state["counts"][9] = "oak_planks",4
+            return dict(craft="done",product="oak_planks",count=4)
+        self.bridge.craft.side_effect = recipe
+        read = self.bridge.read.side_effect
+        def changed():
+            if self.bridge.read.call_count == 3:
+                self.state["counts"][9] += 1
+            return read()
+        self.bridge.read.side_effect = changed
+        with self.assertRaisesRegex(Fault, "between recipes"):
+            self.act("craft sticks")
         self.bridge.craft.assert_called_once()
         self.session.report.assert_not_called()
 

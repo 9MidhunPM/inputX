@@ -103,6 +103,27 @@ class Traversal(unittest.TestCase):
             traverse(self.session,room,False)
         self.assertEqual(room.walks, [])
 
+    def test_enter_uses_selected_door_even_when_another_is_straight_ahead(self):
+        room = Room()
+        room.view["doors"].append(dict(room.door, x=1))
+        room.tiles[5][6] = "D"
+        room.view["x"] = 1.5
+        self.session.plan_target = ("house", (0,64,0))
+        traverse(self.session, room, True)
+        self.assertEqual(self.memory.entry, (0,64,0,"z"))
+        room.use_door.assert_called_once_with(room.door)
+
+    def test_enter_never_substitutes_a_different_door(self):
+        for kind in ("house", "door"):
+            for coords in ((1,64,0), (0,65,0), (0,64,1)):
+                with self.subTest(kind=kind, coords=coords):
+                    self.session.plan_target = (kind, coords)
+                    room = Room()
+                    with self.assertRaises(Fault):
+                        traverse(self.session, room, True)
+                    self.assertFalse(room.walks)
+                    room.use_door.assert_not_called()
+
     def test_unsafe_or_invisible_entry_never_starts(self):
         for change in ("invisible","iron","obstacle","height","no roof","behind","ambiguous"):
             with self.subTest(change=change):
