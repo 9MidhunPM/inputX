@@ -1,0 +1,88 @@
+using InputX.Core;
+
+namespace InputX.Windows;
+
+public sealed class LiveSession : IDisposable
+{
+    private readonly ApprovalPolicy policy;
+    private readonly SerialExecutor executor;
+    private readonly SafetyLoop listener;
+    private readonly Targets targets;
+    private readonly Timer watchdog;
+    private readonly Lock gate = new();
+    private volatile bool invalid;
+    private int disposed, checking;
+    public TargetLease Lease { get; }
+    public bool Armed => policy.Armed;
+    public bool Ready => !invalid && !executor.Faulted && listener.Ready;
+    public bool Faulted => executor.Faulted;
+    public bool Holding => executor.Holding;
+    public bool Foreground => targets.Foreground(Lease);
+    public long Generation => policy.Generation;
+    public event Action<string>? Stopped;
+    public event Action? Switch;
+    public LiveSession(IClock clock, Targets targets, TargetLease lease, Profile profile, PlayMode mode, int stopKey, int switchKey=0)
+    {
+        Lease = lease;
+        this.targets = targets;
+        policy = new(clock);
+        policy.Configure(lease,profile,mode);
+        executor = new(policy, new Win32Output(targets, () => Ready),clock,new Deadline());
+        listener = new(lease,stopKey,switchKey,Revoke,SwitchPress);
+        watchdog = new(_ => Watch(),null,16,16);
+    }
+    private void Watch()
+    {
+        if (invalid || Interlocked.Exchange(ref checking,1) != 0) return;
+        try
+        {
+            if (!targets.Matches(Lease)) Revoke("Window or layout changed. Select it again.", true);
+            else if (executor.Faulted) Revoke("Input fault. Check for held keys.",true);
+            else if (Armed && Native.GetForegroundWindow() != Lease.Window) Stop("Focus lost. Input is off.");
+        }
+        finally { Volatile.Write(ref checking,0); }
+    }
+    private void SwitchPress()
+    {
+        if (executor.Holding) { Stop("Switch stopped the hold."); return; }
+        if (Foreground && Ready) Switch?.Invoke();
+    }
+
+    public bool Arm()
+    {
+        lock (gate) return Ready && policy.Arm(listener.Ready, Foreground);
+    }
+    public Delivery Direct(string id) => Send(policy.Direct(id));
+    public Request BeginRequest() => policy.BeginRequest();
+    public void Cancel() => policy.CancelRequest();
+    public bool Preview(Request request,string id) => policy.Preview(request,id);
+    public Delivery Confirm(Request request) => Send(policy.Confirm(request));
+
+    private Delivery Send(Permit? permit)
+    {
+        if (permit == null) return Delivery.Blocked;
+        var result = executor.Send(permit);
+        if (result is Delivery.Blocked or Delivery.Fault)
+            Revoke("Blocked. Check focus, held keys and pointer location.",result == Delivery.Fault);
+        return result;
+    }
+    public void Lift() => executor.Lift();
+    public void Stop(string reason) => Revoke(reason,false);
+    private void Revoke(string reason,bool lost)
+    {
+        lock (gate)
+        {
+            if (invalid && !Armed) return;
+            if (lost) invalid = true;
+            executor.Stop();
+        }
+        Stopped?.Invoke(executor.Faulted ? "Input fault. Check for stuck keys. Restart after checking." : reason);
+    }
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed,1) != 0) return;
+        Revoke("Disarmed.",true);
+        watchdog.Dispose();
+        listener.Dispose();
+    }
+}
