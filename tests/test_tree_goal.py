@@ -89,6 +89,24 @@ class TreeGoal(unittest.TestCase):
         preview.assert_called_once()
         self.assertFalse(scene.actions)
 
+    def test_leaf_grazing_the_crosshair_gets_one_lower_aim_attempt(self):
+        for clear in (True, False):
+            scene = Scene(trunk(z=5,aim=.45))
+            scene.supports_routes = True
+            self.session.plan_target = None
+            def after(view):
+                if clear and len(scene.actions) == 2:
+                    view["hit"] = dict(x=0,y=0,z=5,id="oak_log")
+                else:
+                    view["hit"] = dict(x=0,y=1,z=3,id="oak_leaves")
+            scene.after = after
+            if clear:
+                self.execute(scene, "face that tree")
+            else:
+                with self.assertRaisesRegex(Fault,"crosshair"):
+                    self.execute(scene, "face that tree")
+            self.assertEqual(scene.actions, ["face","face"])
+
     def test_low_canopy_stops_earlier_and_every_step_is_checked(self):
         for aim, limit in ((1.5,3.25), (.45,5.25)):
             scene = Scene(trunk(6, 27, aim))

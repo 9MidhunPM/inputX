@@ -122,10 +122,16 @@ def perform(session, bridge, cmd, image, debug):
     if (cmd.target != "tree" or cmd.action not in {"face", "find", "approach"}
             or cmd.after and (cmd.action != "approach" or cmd.after != "up")):
         raise Fault("Unsupported tree command")
-    session.progress("Finding the tree", "Vision")
+    session.progress("Finding the tree", "Scanning")
     view = bridge.read("trees")
     tree = _select(view)
     identity = tuple(tree[k] for k in ("x", "y", "z", "height"))
+    routed = getattr(bridge, "supports_routes", False) is True
+    if routed:
+        pin = ("tree", identity[:3])
+        if session.plan_target and session.plan_target != pin:
+            raise Fault("The selected tree changed between steps")
+        session.plan_target = pin
     if debug or cmd.action == "find":
         target = _projection(view, tree, image.size, session.profile.fov)
         preview(image, target, "tree")
@@ -154,14 +160,49 @@ def perform(session, bridge, cmd, image, debug):
         if _angle(view, tree) > .7:
             raise Fault("I couldn't confirm the tree at the crosshair")
 
-    align()
-    if cmd.action == "face":
-        session.report("Facing the tree")
-        return
+    def verify_bark():
+        nonlocal tree
+        # A ray grazing the underside of a leaf can be clear geometrically
+        # yet land on the leaf after camera rounding. Aim slightly lower
+        # and verify the real crosshair before reporting alignment.
+        hit = view.get("hit")
+        if hit and hit["id"].endswith("_leaves"):
+            lower = max(tree["y"]+.10, tree["aim"]-.18)
+            bridge.face(tree["x"]+.5, lower, tree["z"]+.5)
+            observe()
+            tree = dict(tree, aim=lower)
+            hit = view.get("hit")
+        if _angle(view, tree) > .8 or hit and not (
+                hit["x"] == tree["x"] and hit["z"] == tree["z"]
+                and tree["y"] <= hit["y"] < tree["y"]+tree["height"]
+                and hit["id"].endswith(("_log", "_stem", "_wood", "_hyphae"))):
+            raise Fault("I couldn't confirm the tree at the crosshair")
 
     def clearance():
         # Stop outside low foliage before it obscures the trunk.
         return 5.25 if tree["aim"] - tree["y"] < 1.25 else 3.25
+
+    if routed and cmd.action == "approach":
+        from .travel import approach
+        view = approach(session, bridge, tree, "tree", clearance())
+        tree = dict(tree, aim=view["focus"]["aim"])
+        verify_bark()
+        if debug:
+            frame = world(session)
+            preview(frame, _projection(view, tree, frame.size, session.profile.fov), "tree")
+        if cmd.after == "up":
+            session.progress("Looking up at the tree", "Aiming")
+            bridge.rotate(view["yaw"], max(-89., view["pitch"] - session.profile.look))
+            session.report("Stopped near the tree and looked up")
+        else:
+            session.report("Stopped near the tree")
+        return
+    align()
+    if cmd.action == "face":
+        if routed:
+            verify_bark()
+        session.report("Facing the tree")
+        return
 
     def verify():
         nonlocal displayed

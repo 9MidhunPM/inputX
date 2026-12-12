@@ -41,6 +41,14 @@ def perform(session, cmd, image, debug):
     if cmd.action == "find":
         session.report(f"{cmd.target.capitalize()} at ({x}, {y})   ·   .local/preview.png")
         return
+    if (cmd.target == "house" and cmd.action in {"approach", "face"}
+            and session.bridge and session.bridge.supports_routes is True):
+        from .travel import landmark
+        if landmark(session, cmd, frame, target.box):
+            return
+        if session.step_label:
+            from .desktop import Fault
+            raise Fault("Aim at a house with one visible wooden entrance")
     if cmd.action == "follow" and cmd.target == "path":
         from .path import follow
         follow(session, api, frame, target, debug)
