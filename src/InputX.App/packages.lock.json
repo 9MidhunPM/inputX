@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0-windows10.0.22621": {
+      "inputx.ai": {
+        "type": "Project",
+        "dependencies": {
+          "InputX.Core": "[0.1.0, )"
+        }
+      },
+      "inputx.core": {
+        "type": "Project"
+      },
+      "inputx.windows": {
+        "type": "Project",
+        "dependencies": {
+          "InputX.Core": "[0.1.0, )"
+        }
+      }
+    }
+  }
+}

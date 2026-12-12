@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/InputX.AI/InputX.AI.csproj" />
+    <Project Path="src/InputX.App/InputX.App.csproj" />
+    <Project Path="src/InputX.Core/InputX.Core.csproj" />
+    <Project Path="src/InputX.Windows/InputX.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/InputX.AI.Tests/InputX.AI.Tests.csproj" />
+    <Project Path="tests/InputX.Core.Tests/InputX.Core.Tests.csproj" />
+    <Project Path="tests/InputX.InputReceiver/InputX.InputReceiver.csproj" />
+    <Project Path="tests/InputX.Windows.Tests/InputX.Windows.Tests.csproj" />
+  </Folder>
+</Solution>
