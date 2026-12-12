@@ -2,6 +2,11 @@
   "version": 1,
   "dependencies": {
     "net10.0-windows10.0.22621": {
+      "System.Speech": {
+        "type": "Transitive",
+        "resolved": "10.0.16",
+        "contentHash": "QbTte2DjebKrpVEOA68Z5KkiQcfXCYi7trC5SAzsVduRQt8f92TblzsyOYP7/0vx23vg7+RoXG5dhmEaS9xu5w=="
+      },
       "inputx.ai": {
         "type": "Project",
         "dependencies": {
@@ -14,7 +19,8 @@
       "inputx.windows": {
         "type": "Project",
         "dependencies": {
-          "InputX.Core": "[0.1.0, )"
+          "InputX.Core": "[0.1.0, )",
+          "System.Speech": "[10.0.16, )"
         }
       }
     }
