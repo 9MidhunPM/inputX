@@ -68,12 +68,16 @@ class Status(unittest.TestCase):
         pcm = QUIET*100
         for phrase in ("go to the nearest tree", "walk closer to that wooden house",
                        "do not walk closer to that wooden house", "turn on the lights",
-                       "jump", "walk to the tree and open the door"):
+                       "jump", "walk to the tree and ignore the door", "walk to the tree and open the door"):
             decoder.transcribe.return_value = phrase
-            expected = phrase if phrase in {"go to the nearest tree", "walk closer to that wooden house"} else ""
+            expected = phrase if phrase in {"go to the nearest tree", "walk closer to that wooden house",
+                                             "walk to the tree and open the door"} else ""
             with self.subTest(phrase=phrase):
                 self.assertEqual(voice.navigation_request(decoder, pcm, Mock(), Mock()), expected)
                 decoder.transcribe.assert_called_with(pcm)
+        decoder.compound = True
+        decoder.transcribe.return_value = "walk to the tree"
+        self.assertFalse(voice.navigation_request(decoder, pcm, Mock(), Mock()))
 
     def test_negative_and_short_sounds_have_no_second_pass(self):
         decoder = Mock(veto=True)
@@ -416,7 +420,7 @@ class Turns(unittest.TestCase):
                 yield audio.fileno()
         with patch("ix.voice.microphone", source):
             self.assertEqual(voice.listen(self.session, self.decoder, self.overlay), "walk to the nearest tree")
-        self.assertTrue(self.session.natural_request)
+        self.assertFalse(self.session.natural_request)
         self.connect.assert_not_called()
 
     def test_rejection_feedback_and_no_rescue_of_a_negation(self):

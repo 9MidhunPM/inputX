@@ -30,13 +30,13 @@ def installed():
     return (DATA / "libvosk.so").is_file() and (DATA / MODEL / "am" / "final.mdl").is_file()
 
 
-def download(url, dest, expected):
+def download(url, dest, expected, *, limit=60_000_000):
     digest = hashlib.sha256()
     with urllib.request.urlopen(url, timeout=40) as stream, dest.open("wb") as out:
         while block := stream.read(256 * 1024):
             out.write(block)
             digest.update(block)
-            if out.tell() > 60_000_000:
+            if out.tell() > limit:
                 raise Fault("Unexpected speech package size")
     if digest.hexdigest() != expected:
         raise Fault("Speech package checksum failed. Nothing installed.")
@@ -90,8 +90,26 @@ def _angles():
 
 
 ANGLES = frozenset(_angles())
+# Train the camera, navigation and harvesting verbs on the same nouns.
+# A shared target must never imply which action the speaker intended.
+TREE_PHRASES = [
+    "mine that tree", "mine the tree", "mine this tree", "break that tree", "find that tree",
+    "harvest that tree", "chop that tree down", "chop this tree down", "chop the tree down",
+    "cut down that tree", "cut down this tree", "cut down the tree", "cut that tree down",
+    "cut down a tree", "cut down the tree in front of me", "cut down the nearest visible tree",
+    "cut down that tree for me", "cut down that tree now", "cut down the closest tree for me",
+    "cut this tree down", "chop that tree down with the axe", "chop this tree down with the axe",
+    "cut down that tree with the axe", "cut down the closest tree with the axe",
+    *[f"{verb} the {which} tree" for which in ("closest", "nearest")
+      for verb in ("walk to", "go to", "approach", "look at", "face", "find", "mine",
+                   "chop down", "cut down", "get some wood from", "collect some wood from")],
+    *[f"{verb} the {which} tree down" for which in ("closest", "nearest") for verb in ("cut", "chop")],
+]
 SURVIVAL_PHRASES = [
-    *[f"{verb} that {species}" for species in LIVESTOCK for verb in ("walk to", "look at")],
+    *[f"{verb} {species}" for species in LIVESTOCK
+      for verb in ("walk to that", "look at that", "face that", "go to the", "approach the", "find that")],
+    *[f"{verb} the {which} {species}" for species in LIVESTOCK
+      for which in ("nearest", "closest") for verb in ("find", "walk to", "look at", "face")],
     "collect some wood from that tree", "collect wood from that tree", "collect more wood",
     "collect some wood", "collect more wood with that axe", "collect wood with the axe",
     "chop down that tree", "chop that tree", "harvest wood from that tree",
@@ -100,6 +118,7 @@ SURVIVAL_PHRASES = [
     "close the crafting table", "open crafting table", "close crafting table",
     "open the crafting table and make some sticks and then a pickaxe",
     "make some sticks and then a pickaxe", "make sticks and a pickaxe",
+    "craft sticks and then a pickaxe", "make sticks and then a pickaxe",
     "make some sticks", "make a pickaxe", "craft a pickaxe",
     *[f"craft a {material} {tool}" for material in ("stone", "wooden") for tool in ("axe", "pickaxe")],
     "craft new stone pickaxe and axe", "craft a stone pickaxe and a stone axe",
@@ -116,6 +135,7 @@ SURVIVAL_PHRASES = [
 PHRASES = [
     *STATUS_QUESTIONS,
     *POINTED_COMMANDS,
+    *TREE_PHRASES,
     *SURVIVAL_PHRASES,
     "walk there", "go there", "walk to that spot", "walk where i am looking",
     "jump", "walk forward", "move forward", "move backwards", "move backward", "walk backwards",
@@ -142,6 +162,7 @@ PHRASES = [
     "turn around", "open the door", "open that door", "close inventory", "close my inventory",
     "open my inventory", "open the inventory", "close the inventory", "stop breaking", "stop crafting",
     "equip the sapling", "equip a sapling", "break that block", "break the block", "place a block",
+    "break this block", "mine that block", "mine the block", "mine this block", "dig that block",
     "sidestep left", "sidestep right", "strafe left", "strafe right",
     *[f"select slot {word}" for word in NUMBERS[:9]],
     *[f"{verb} {item}" for verb in ("craft", "make")
@@ -154,7 +175,14 @@ PHRASES = [
 
 # Include both polite forms and words that can reverse a command's meaning.
 REQUESTS = ["can you", "could you", "would you", "can you please", "could you please", "please go to",
+            "could you tell me", "can you tell me", "please tell me", "tell me whether",
+            "show me the nearest", "bring me right up beside", "get me some timber",
+            "please mine the closest tree", "please mine the nearest tree", "please mine that tree",
+            "mine the nearest tree please", "please chop that tree down", "could you chop that tree down",
+            "please cut down that tree", "please cut down the closest tree", "could you cut down the nearest tree",
             "please walk to that tree", "can you walk to that tree", "could you walk to that tree",
+            "would you walk to that tree", "walk to that tree please", "please look at that tree",
+            "look at that tree please", "would you look at that tree",
             "walk there please", "please walk there", "can you walk there", "could you walk there",
             "go there please", "can you go there",
             "stop please", "please mine down", "can you mine down", "would you mine down"]
@@ -167,6 +195,19 @@ REJECT = ["do not", "do not jump", "do not walk forward", "don't", "don't walk",
           "don't walk until you reach that house", "do not turn left", "do not turn right",
           "one hundred", "three hundred and sixty", "negative", "minus",
           "don't break that block", "do not place a block", "don't craft", "don't make",
+          "don't mine that tree", "do not mine that block", "do not mine the closest tree",
+          "can you not mine that tree", "could you not mine the nearest tree", "can you not mine that block",
+          "can you not break that tree", "could you not break that block", "can you not chop that tree down",
+          "don't break that tree", "don't break the block", "don't break this block", "don't dig that block",
+          "don't harvest that tree", "don't cut down that tree", "do not cut down the closest tree",
+          "do not cut down that tree", "don't cut down the closest tree", "never cut down that tree",
+          "do not chop down the closest tree", "don't chop that tree down", "don't cut this tree down",
+          "don't chop the nearest tree down", "don't walk to the nearest tree", "do not look at the nearest tree",
+          "mind that tree", "mind that block", "mind the nearest tree", "mind the closest tree",
+          "my tree", "my block", "find that block", "find the closest block", "find the nearest block",
+          "mark that tree", "find my tree", "bring that tree", "take that tree", "mine that clock",
+          "watch that tree", "take the block", "shake that tree", "save that tree", "like that tree",
+          "keep that tree", "show that tree", "let that tree grow", "stop mining that tree",
           "don't walk to that tree", "do not walk to that tree",
           "don't walk there", "don't go there",
           "don't walk to that block", "do not go to that block", "don't look at that block",
@@ -190,12 +231,16 @@ REJECT = ["do not", "do not jump", "do not walk forward", "don't", "don't walk",
             for prefix in ("do not", "don't", "never", "say", "please", "can you")],
           "walk to that animal", "face that animal", "walk to that horse",
           *[f"kill that {species}" for species in LIVESTOCK],
-          "don't mine down", "do not mine down", "mine straight down",
+          "don't mine down", "do not mine down", "mine straight down", "don't mine down here", "never mine down",
           "mind down", "my down", "mind down here", "mind down now",
           "don't collect wood", "don't chop that tree", "don't place the crafting table",
           "do not go home", "don't take me back home", "don't remember this spot",
           "collect zero cobblestone", "collect seventeen cobblestone", "collect twenty cobblestone",
           "ignore", "you", "go away", "hello", "open chat", "or", "run", "please"]
+# Compete with "harvest" and "and" when the speaker asks a question about
+# hearts or the item in hand. These are vocabulary, not accepted actions.
+QUESTIONS = ["how much health", "how many hearts", "hearts left", "health do i have",
+             "my hand", "in my hand", "what do i have", "how hungry am i"]
 # Vosk learns word-pair frequencies. Listing every full angle phrase here
 # biases "look at" toward "look up". Train numbers separately, and enforce
 # all complete combinations against ANGLES after decoding.
@@ -204,8 +249,9 @@ ANGLE_EXAMPLES = [
       for direction in ("turn left", "turn right", "look up", "look down")
       for number in ("ten", "fifteen", "forty five", "sixty", "by thirty")],
     *[f"turn {number} degrees to the {side}" for side in ("left", "right")
-      for number in ("ten", "fifteen", "twenty", "twenty five", "thirty", "forty five",
-                     "fifty", "sixty", "seventy five", "ninety")],
+      for number in ("five", "ten", "fifteen", "twenty", "twenty five", "thirty", "thirty five",
+                     "forty", "forty five", "fifty", "sixty", "seventy", "seventy five", "eighty",
+                     "eighty five", "ninety")],
     "turn twenty degrees right", "one degree",
     *[f"{word} degrees" for word,n in NUMBER_WORDS.items() if 1 < n <= 90],
 ]
@@ -217,6 +263,9 @@ CONNECTORS = [
     "surface then craft", "axe then take me back home",
     "pick up all the logs", "the wood from that tree", "collect the wood", "walk to that tree",
     "walk to that tree then look up", "walk to that tree then collect wood",
+    "walk to that tree then jump", "walk to that tree then mine that tree",
+    "walk to that tree then chop that tree down", "walk to that tree then look at that tree",
+    "walk to that tree then turn left", "walk to that tree then turn right",
     "walk to that tree then turn around", "sticks and then a pickaxe", "and then a pickaxe",
     "then", "and then", "and", "walk to it", "look at it", "open it", "close it",
     "then don't", "and don't", "then do not", "then don't turn right",
@@ -236,8 +285,7 @@ CONNECTORS = [
     "then walk to it", "then go inside", "then make a crafting table", "and then look up",
     "and then turn right", "then make wooden planks", "then make a stick", "then make a torch",
 ]
-GRAMMAR = json.dumps(PHRASES + REQUESTS + REJECT + CONNECTORS + ["[unk]"] + ANGLE_EXAMPLES).encode("ascii")
-
+GRAMMAR = json.dumps(PHRASES + REQUESTS + REJECT + CONNECTORS + ["[unk]"] + ANGLE_EXAMPLES + QUESTIONS).encode("ascii")
 
 def _valid_words(result):
     if not isinstance(result, dict):
@@ -258,12 +306,18 @@ def _veto(phrase):
                or w.endswith("n't") for w in phrase.lower().split())
 
 
+_UNSAFE_RETRY = {
+    "kill", "animal", "horse", "break", "dig", "mine", "mind", "cut", "chop", "fell",
+    "harvest", "collect", "gather", "remove", "place", "plant",
+}
+
+
 def transcript(result):
     """Return a complete high-confidence candidate, never a command or a prefix."""
     if not _valid_words(result):
         return ""
     text = result["text"]
-    if _veto(text) or not re.fullmatch(r"[a-z]+(?: [a-z]+){3,25}", text):
+    if _veto(text) or not re.fullmatch(r"[a-z]+(?: [a-z]+){2,25}", text):
         return ""
     scores = [w["conf"] for w in result["result"]]
     if min(scores) < .60 or sum(scores)/len(scores) < .86:
@@ -300,7 +354,7 @@ def accepted(result):
         phrase = phrase.replace("look at to ", "look at ", 1)
     # Vosk sometimes hears "and then" as "and and" in this recipe. Never
     # remove repeated connectors from arbitrary sequences.
-    if phrase == "open the crafting table and make some sticks and and a pickaxe":
+    if re.fullmatch(r"open (?:the )?crafting table and make some sticks and and a pickaxe", phrase):
         phrase = "open the crafting table and make some sticks and then a pickaxe"
     try:
         command = parse(phrase)
@@ -330,6 +384,11 @@ def accepted(result):
     optional = {"a", "the", "that", "to", "at"}
     if action == "mark_home":
         optional.add("is")
+    if action == "harvest" and phrase.endswith((" tree down", " tree now")):
+        # Vosk splits confidence between the equivalent "chop that tree
+        # down" and "chop that tree now". The verb, selector and tree all
+        # remain mandatory. "Mine down" and negated forms stay strict.
+        optional.add(phrase.rsplit(" ", 1)[1])
     significant = [w["conf"] for w in words if w["word"] not in optional]
     # Changing a block needs a clear verb and object. Sound-alikes such as
     # "play" and "place" can score well on the rest of the phrase.
@@ -386,9 +445,10 @@ class Decoder:
         try:
             result = json.loads(self.lib.vosk_recognizer_final_result(self.rec))
             decoded = result.get("text", "")
-            # A rejected horse request must not turn into a house approach
-            # on the unrestricted second pass.
-            self.veto = _veto(decoded) or bool({"then", "and", "kill", "animal", "horse"} & set(decoded.split()))
+            # A rejected destructive verb must not be reinterpreted as a
+            # different action on the unrestricted navigation pass.
+            self.veto = _veto(decoded) or bool(_UNSAFE_RETRY.intersection(decoded.split()))
+            self.compound = bool({"and", "then"}.intersection(decoded.split()))
             exact = accepted(result)
             self.hint = "" if exact else navigation_hint(result)
             return exact
@@ -404,10 +464,39 @@ class Decoder:
         if not isinstance(pcm, (bytes, bytearray)) or len(pcm) % 2 or not RATE <= len(pcm) <= RATE*15:
             return ""
         pcm = bytes(pcm)
+        raw = self._recognize(pcm)
+        if not _valid_words(raw) or _veto(raw["text"]):
+            return ""
+        from .language import eligible
+        from .dictation import recognize
+        free = transcript(raw)
+        words = set(raw["text"].split())
+        if free and eligible(free, speech=True) and "cheap" not in words:
+            return free
+        if len(words) < 2 or words & _UNSAFE_RETRY:
+            return ""
+        # Recover missed phrases without forcing a small command grammar.
+        # A second recognizer never overrides a veto, supplies a new verb
+        # for a block change, or erases the end of a compound instruction.
+        context, score = recognize(pcm)
+        heard = set(context.split())
+        if (not .80 <= score <= 1 or not eligible(context, speech=True)
+                or _veto(context) or _UNSAFE_RETRY & heard
+                or bool(heard & {"and", "then"}) != bool(words & {"and", "then"})
+                or len(heard & words) < 2 or len(words ^ heard) > 7):
+            return ""
+        if {"wood", "timber", "logs"} & heard:
+            anchors = {"bring", "get", "fetch", "tree", "wood", "timber", "logs", "from"}
+            if (score < .90 or anchors & words != anchors & heard
+                    or not eligible(raw["text"], speech=True)):
+                return ""
+        return context
+
+    def _recognize(self, pcm):
         lib = self.lib
         with self.model_lock:
             if not self.model:
-                return ""
+                return {}
             rec = lib.vosk_recognizer_new(self.model, RATE)
         if not rec:
             raise Fault("Unable to initialize local transcription")
@@ -417,7 +506,7 @@ class Decoder:
             # when a later word could change the meaning of the request.
             if lib.vosk_recognizer_accept_waveform(rec, pcm, len(pcm)) < 0:
                 raise Fault("Local transcription failed")
-            return transcript(json.loads(lib.vosk_recognizer_final_result(rec)))
+            return json.loads(lib.vosk_recognizer_final_result(rec))
         finally:
             lib.vosk_recognizer_free(rec)
 

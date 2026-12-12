@@ -524,7 +524,7 @@ def main():
     voice.add_argument("--voice", action="store_true", help="Super+Shift+] toggles hands-free speech with a Wayland overlay")
     parser.add_argument("--single", action="store_true", help="Limit voice to one utterance per shortcut")
     parser.add_argument("--setup-voice", action="store_true", help="download and verify the local English speech engine and model")
-    parser.add_argument("--vision", action="store_true", help="allow sending selected game images, scene signals and navigation requests to OpenAI")
+    parser.add_argument("--vision", action="store_true", help="allow sending selected game images, scene signals and unfamiliar command text to OpenAI")
     parser.add_argument("--debug", action="store_true", help="save the latest target preview locally")
     parser.add_argument("--arm", metavar="ID", help="explicitly arm the focused Minecraft window for one rofi command and exit")
     parser.add_argument("--evidence", action="store_true", help="save local before/after game frames in .local/evidence")
@@ -534,8 +534,10 @@ def main():
     args = parser.parse_args()
     if args.setup_voice:
         from .speech import install, Decoder
+        from .dictation import install as install_dictation
         try:
             install()
+            install_dictation()
             decoder = Decoder()
             decoder.start()
             decoder.close()
