@@ -4,6 +4,12 @@ Control Minecraft Java with local English speech or a floating command bar on Ar
 
 Run `./play` after [setting up the instance](START.md). Focus Minecraft in first person. Press **Super + Shift + [** to arm and **Super + Shift + ]** to listen. Try **jump**, **face that tree**, then **walk to that tree**. **Ctrl + Shift + F10** releases controls and disarms.
 
-Speech recognition runs on your computer. Complex navigation and visual requests can send command text and selected game frames to Luna. Use `./inputx --voice` to keep everything offline.
+With the 1.3 companion you can aim at clear ground and say **walk there**. InputX plans a route across the nearby terrain and checks each movement against fresh game observations. It can detour, use stairs, jump up one block and step down onto a clear landing.
+
+Try **look at that tree then walk to it**, **walk to that house then go inside**, or **craft planks then make a crafting table**. Give up to five steps in one request. The overlay shows the active step. The house command needs Luna and one visible wooden entrance.
+
+With the updated Fabric mod, the overlay shows health, the crosshair target and warnings about terrain ahead. Ask **what is nearby?** or **what am I holding?** for a local answer. The latest [Minecraft signals](START.md#live-minecraft-signals) are available in `.local/minecraft.json` while armed.
+
+Speech recognition runs on your computer. Complex navigation and visual requests can send command text, selected game frames and a limited scene summary to Luna. Use `./inputx --voice` to keep everything offline.
 
 [Setup, controls, privacy and limitations](START.md)
