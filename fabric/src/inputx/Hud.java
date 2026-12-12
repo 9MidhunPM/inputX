@@ -13,22 +13,22 @@ public final class Hud {
     private static final int MINT = 0xFF72F4C4, BLUE = 0xFF93D4FF, INK = 0xFF0A1420;
     private static final long LEASE = 1_800_000_000L, LIMIT = 12_000_000_000L;
     private static Cue current;
-    private static long started, last;
+    private static long started, last, revisedUntil;
 
     private Hud() {}
 
-    record Cue(String stage, String title, Vec3 goal, int step, int total) {}
+    record Cue(String stage, String title, Vec3 goal, int step, int total, RouteTrail route) {}
     record Marker(int x, int y, String direction) {}
 
     static Cue parse(String payload) {
         if (payload == null || payload.length() > 150 || payload.equals("-")) return null;
         String[] a = payload.split(" ", -1);
-        if (a.length != 2 && a.length != 5) return null;
+        if (a.length != 2 && a.length != 5 && a.length != 6) return null;
         if (a[0].length() > 26 || a[1].length() > 64) return null;
         for (int i = 0; i <= 1; i++)
             if (!a[i].matches("[a-zA-Z0-9_.,/+()!?'%#-]+")) return null;
         Vec3 point = null;
-        if (a.length == 5) {
+        if (a.length >= 5) {
             for (int i = 2; i <= 4; i++) {
                 if (!a[i].matches("-?[0-9]{1,8}[.][0-9]{3}") || Math.abs(Double.parseDouble(a[i])) > 30_000_000)
                     return null;
@@ -42,16 +42,28 @@ public final class Hud {
             total = stage.charAt(2) - '0';
             if (step > total) return null;
         }
-        return new Cue(stage, a[1].replace('_', ' '), point, step, total);
+        RouteTrail route = a.length == 6 ? RouteTrail.decode(a[5]) : null;
+        if (a.length == 6 && route == null) return null;
+        return new Cue(stage, a[1].replace('_', ' '), point, step, total, route);
     }
 
     public static void update(Minecraft mc, String payload) {
-        current = LocalView.available(mc) ? parse(payload) : null;
-        started = last = System.nanoTime();
+        Cue next = LocalView.available(mc) ? parse(payload) : null;
+        long now = System.nanoTime();
+        if (next == null || next.route == null || current == null || current.route == null
+                || !fresh(now-started, now-last) || next.step != current.step
+                || !next.goal.equals(current.goal)) {
+            revisedUntil = 0;
+        } else if (next.route.divertedFrom(current.route)) {
+            revisedUntil = now + 1_450_000_000L;
+        }
+        current = next;
+        started = last = now;
     }
 
     public static void clear() {
         current = null;
+        revisedUntil = 0;
     }
 
     static boolean fresh(long lifetime, long silence) {
@@ -112,14 +124,17 @@ public final class Hud {
         int width = Math.min(172, g.guiWidth()/2 - 14);
         int x = 7, y = g.guiHeight() - 91;
         String info = "";
+        boolean revised = now < revisedUntil;
         g.nextStratum();
         if (cue.goal != null) {
             var camera = mc.gameRenderer.mainCamera();
             if (!camera.isInitialized() || camera.entity() != mc.player || camera.isDetached()) return;
             Vec3 delta = cue.goal.subtract(camera.position());
-            Vector4f clip = new Vector4f((float)delta.x, (float)delta.y, (float)delta.z, 1f);
-            camera.getViewRotationProjectionMatrix(new Matrix4f()).transform(clip);
+            Matrix4f matrix = camera.getViewRotationProjectionMatrix(new Matrix4f());
+            Vector4f clip = RouteTrail.clip(matrix, delta);
             Marker marker = project(clip, g.guiWidth(), g.guiHeight());
+            if (cue.route != null) cue.route.draw(g, matrix, camera.position(), marker, now, revised);
+            if (marker.x == 0) RouteTrail.edge(g, clip, marker.direction);
             bracket(g, marker);
             double distance = Math.hypot(delta.x, delta.z);
             info = marker.direction + " " + (distance < 100 ? Math.round(distance * 10)/10.0 + "" :
@@ -129,12 +144,19 @@ public final class Hud {
         // Lower-left placement leaves the voice panel, hotbar and hearts clear.
         g.fill(x+1, y+1, x+width+1, y+30, 0x79061119);
         g.fill(x, y, x+width, y+29, 0xEB101E27);
-        g.fill(x, y, x+2, y+29, MINT);
+        g.fill(x, y, x+2, y+29, revised ? 0xFFFFBF6C : MINT);
+        if (cue.route != null && now-started < 520_000_000L) {
+            // Briefly trace the top edge as fresh floor data arrives.
+            int head = (int)((now-started)*(width+22)/520_000_000L);
+            g.fill(x+Math.max(0,head-22), y, x+Math.min(width,head), y+1,
+                   revised ? 0xFFFFBF6C : 0xC072F4C4);
+        }
         int right = x + width - 6, offset = mc.font.width(info);
         String stage = fit(mc.font, cue.stage.toUpperCase(Locale.ROOT), width - 17 - offset);
         g.text(mc.font, stage, x+7, y+4, BLUE, false);
         if (!info.isEmpty()) g.text(mc.font, info, right-offset, y+4, MINT, false);
-        g.text(mc.font, fit(mc.font, cue.title, width-13), x+7, y+16, 0xFFF3F7FC, false);
+        String title = revised ? "New route - " + cue.title : cue.title;
+        g.text(mc.font, fit(mc.font, title, width-13), x+7, y+16, revised ? 0xFFFFBF6C : 0xFFF3F7FC, false);
         if (cue.total > 0) {
             for (int i = 0; i < cue.total; i++) {
                 int left = x+3 + i*(width-3)/cue.total;

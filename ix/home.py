@@ -177,7 +177,7 @@ def go_home(session, bridge):
         distance = math.dist(goal, _at(view))
         stage = {"jump":"Jumping up", "drop":"Going down", "step":"Stepping", "walk":"Walking"}
         if hasattr(session, "waypoint"):
-            session.waypoint(seg.x, seg.y, seg.z)
+            session.waypoint(*goal)
         session.progress(f"Home   ·   {distance:.1f} blocks away", stage[seg.kind])
         start = _at(view)
 
@@ -187,5 +187,5 @@ def go_home(session, bridge):
                 return []
             return _route(current, goal, trail)
 
-        view = _move(session, bridge, sample, view, seg, onward)
+        view = _move(session, bridge, sample, view, seg, onward, path=route)
     raise Fault("Reached the walking limit. Say “take me home” to continue")

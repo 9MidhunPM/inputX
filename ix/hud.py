@@ -1,5 +1,7 @@
 """Attach one optional, short-lived display update to the next game request."""
+import base64
 import re
+import struct
 
 
 def _field(value, limit):
@@ -24,3 +26,37 @@ def publish(bridge, title, stage, waypoint=None):
     action = _field(stage, 26) or "InputX"
     detail = _field(title, 64) or "Working"
     bridge.connection.hud = f"{action} {detail}{point}"
+
+
+def preview(bridge, view, path, cue=None):
+    """Attach the validated local path to a pending cue, without extra ticks.
+
+    The marker stays at the destination. Only the observed part of the path
+    is drawn. Older companions continue receiving the original five fields.
+    """
+    if view.get("hudRouteVersion") != 1 or not path:
+        return
+    if cue is None:
+        cue = bridge.connection.hud
+    if not cue or len(cue.split()) != 5:
+        return
+    # Anchor to this observation, not the player's position at render time.
+    # A 21x21 terrain window fits signed 1/8-block offsets. Elevation is
+    # encoded in sixteenths so that thin snow and slabs keep their height.
+    origin = tuple(round(view[axis]*16) for axis in "xyz")
+    data = bytearray(struct.pack(">iii", *origin))
+    for seg in path[:8]:
+        offset = (round((seg.x*16-origin[0])/2), round(seg.y*16-origin[1]),
+                  round((seg.z*16-origin[2])/2))
+        if any(v < -128 or v > 127 for v in offset):
+            break
+        data.extend(struct.pack("bbb", *offset))
+    if len(data) == 12:
+        return
+    route = base64.urlsafe_b64encode(data).decode("ascii")
+    stage, title, goal = cue.split(" ", 2)
+    # Keep the single-line protocol below its existing 150-byte HUD budget.
+    room = 150 - len(stage) - len(goal) - len(route) - 3
+    if room > 0:
+        bridge.connection.hud = f"{stage} {title[:room]} {goal} {route}"
+        return cue

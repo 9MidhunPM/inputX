@@ -4,6 +4,7 @@ import math
 import time
 
 from .desktop import Fault
+from .hud import preview
 from .terrain import plan, validate
 
 
@@ -30,7 +31,7 @@ def _safe(view):
         raise Fault("Stop on dry ground, out of danger, before walking")
 
 
-def _move(session, bridge, sample, start, seg, onward=None):
+def _move(session, bridge, sample, start, seg, onward=None, *, path=None):
     """Renew the owned key each observed tick, then let momentum settle."""
     from .terrain import ice_coast
     dx, dz = seg.x-start["x"], seg.z-start["z"]
@@ -40,6 +41,7 @@ def _move(session, bridge, sample, start, seg, onward=None):
     ux, uz = dx/length, dz/length
     yaw = math.degrees(math.atan2(-dx, dz))
     pitch = max(-12., min(16., start["pitch"]))
+    cue = preview(bridge, start, path or [seg])
     bridge.rotate(yaw, pitch)
     view = sample()
     if not view["grounded"] or math.dist(_at(view),_at(start)) > .08:
@@ -105,6 +107,8 @@ def _move(session, bridge, sample, start, seg, onward=None):
                             and validate(view,view,point)):
                         seg, start, remaining = point, view, ahead
                         extend = ahead > 6
+                        if cue:
+                            preview(bridge, view, path, cue)
             coast = friction if friction is not None else min(.40, max(.10, speed * 1.65))
             if jump and not view["grounded"]:
                 coast = min(.50, max(.30, speed * 3.0))
@@ -208,7 +212,7 @@ def approach(session, bridge, target, subject, radius):
         session.waypoint(*_aim(view["focus"]))
         session.progress(f"{label}   ·   {distance:.1f} blocks away", stage)
         print(f"{stage} • {math.hypot(seg.x-view['x'], seg.z-view['z']):.2f} blocks • {distance:.1f} to goal", flush=True)
-        view = _move(session,bridge,sample,view,seg,route_from)
+        view = _move(session,bridge,sample,view,seg,route_from,path=route)
         moves += 1
     raise Fault("I couldn't finish within the route limit")
 

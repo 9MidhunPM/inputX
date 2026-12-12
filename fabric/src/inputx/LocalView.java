@@ -204,6 +204,7 @@ public final class LocalView {
         out.addProperty("terrainVersion", 1);
         out.addProperty("survivalVersion", 1);
         out.addProperty("livestockVersion", 1);
+        out.addProperty("hudRouteVersion", 1);
         return out;
     }
 
