@@ -11,8 +11,10 @@ public sealed class PlayVisionTests : IFrameSource
     private int stills,calls,marks,sends;
     private bool current=true;
     private bool cut;
+    private bool failed;
     public Task<Frame> CaptureAsync(TargetLease target,CancellationToken token)
     {
+        if (failed) throw new InvalidOperationException("Private capture detail");
         Assert.Equal(lease,target);
         byte[] data=new byte[240*144*4];
         new Random(cut && stills>0 ? 123 : 3).NextBytes(data);
@@ -44,6 +46,15 @@ public sealed class PlayVisionTests : IFrameSource
             "Do not move","Walk to the door but don't open it","Walk forever","Walk to the exit and then open chat"})
             await Runner().RunAsync(text,true,default);
         Assert.Equal((0,0,0,0),(stills,calls,marks,sends));
+    }
+
+    [Fact]
+    public async Task AFailedCaptureAbortsBeforeUploadWithoutLeakingNativeDetails()
+    {
+        failed=true;
+        var error=await Assert.ThrowsAsync<CaptureUnavailableException>(()=>Runner().RunAsync("Find the sign",true,default));
+        Assert.DoesNotContain("Private",error.ToString());
+        Assert.Equal((0,0,0),(calls,marks,sends));
     }
 
     [Fact]

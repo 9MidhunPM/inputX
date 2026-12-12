@@ -368,6 +368,7 @@ internal sealed partial class CommandBar : Window
                 Status(result+"   ·   "+shortcut);
         }
         catch (OperationCanceledException) { if (session==live) live.Stop("Command cancelled or timed out."); }
+        catch (CaptureUnavailableException) { if (session==live) live.Stop("No current game picture. Try a visible, windowed game. Input is off."); }
         catch (Exception) { if (session==live) live.Stop("Couldn’t verify the command. Input is off."); }
         finally
         {

@@ -169,7 +169,8 @@ internal sealed partial class Shell
         string reason=result.Problem switch
         {
             Problem.Access=>"Check account access to GPT-6 Luna.",Problem.Limit=>"Request limit reached. Wait or continue locally.",
-            Problem.Timeout=>"The request timed out.",Problem.Invalid=>"Couldn’t verify the answer.",_=>"Cloud help is unavailable."
+            Problem.Rejected=>"OpenAI rejected the request.",Problem.Timeout=>"The request timed out.",
+            Problem.Invalid=>"Couldn’t verify the answer.",_=>"Cloud help is unavailable."
         };
         Page("Continue locally",reason,Row(Btn("My controls",ControlsPage,"controls",Tone.Primary),Btn("Change",change,"edit")));
     }

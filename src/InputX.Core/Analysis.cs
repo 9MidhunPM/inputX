@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 namespace InputX.Core;
 
 public enum Analysis { Discover, Arrange, Explain, Suggest, Navigate, Decide }
-public enum Problem { None, Access, Consent, Limit, Busy, Cancelled, Timeout, Invalid, Offline }
+public enum Problem { None, Access, Consent, Limit, Busy, Cancelled, Timeout, Invalid, Offline, Rejected }
 public sealed record RowDraft(string Label,string BindingText,string Evidence,string Status)
 {
     [JsonIgnore] public string? Candidate => Status == "visible" && !string.IsNullOrWhiteSpace(Label) &&

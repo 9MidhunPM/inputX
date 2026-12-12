@@ -41,7 +41,7 @@ public sealed partial class PlayVision
             Require(++checkpoints<=4,"Visual check limit reached. Stopped.");
             await owner.Show("Checking the target…",view,plan,token);
             var result=await owner.Ask(view,plan.Target,plan.Anchor,token,plan.After,plan.Kind=="face").ConfigureAwait(false);
-            if (result.Decision is not { } d || result.Problem!=Problem.None) throw new Interrupted(Failure(result.Problem));
+            if (result.Decision is not { } d || result.Problem!=Problem.None) throw new Interrupted(Failure(result.Problem,true));
             await Recheck().ConfigureAwait(false);
             Require(d.Visible>=.8 && d.SideConfidence>=.56 && d.Side!="unclear","I lost sight of the target.");
             bool consistent=d.Side switch

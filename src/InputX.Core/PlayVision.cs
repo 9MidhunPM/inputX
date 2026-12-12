@@ -1,5 +1,7 @@
 namespace InputX.Core;
 
+public sealed class CaptureUnavailableException() : Exception("A current game view is unavailable.");
+
 /// A single submitted intent. Model output never contains timing, OS inputs or a queue.
 public sealed partial class PlayVision(IClock clock, TargetLease lease, Profile profile, IFrameSource frames,
     IPlanner planner, Func<bool> current, Func<Frame,CancellationToken,Task<byte[]>> encode,
@@ -16,11 +18,17 @@ public sealed partial class PlayVision(IClock clock, TargetLease lease, Profile 
     private async Task<Frame> Capture(CancellationToken token)
     {
         Check(token);
-        using var raw=await frames.CaptureAsync(lease,token).ConfigureAwait(false);
-        Check(token);
-        SafeJson.Require(raw.Id>lastFrame && raw.Fresh(lease,clock.Milliseconds),"The current view could not be verified.");
-        lastFrame=raw.Id;
-        return Scene.Client(raw);
+        try
+        {
+            using var raw=await frames.CaptureAsync(lease,token).ConfigureAwait(false);
+            Check(token);
+            SafeJson.Require(raw.Id>lastFrame && raw.Fresh(lease,clock.Milliseconds),"The current view could not be verified.");
+            lastFrame=raw.Id;
+            return Scene.Client(raw);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested || !current()) { throw; }
+        catch (Exception e) when (e is InvalidDataException or InvalidOperationException or OperationCanceledException or
+            UnauthorizedAccessException or System.Runtime.InteropServices.COMException) { throw new CaptureUnavailableException(); }
     }
 
     private async Task<Answer> Ask(Frame picture, string request, Mark? mark,CancellationToken token,string after="none",bool facing=false)
@@ -40,12 +48,14 @@ public sealed partial class PlayVision(IClock clock, TargetLease lease, Profile 
         finally { Array.Clear(png); }
     }
 
-    private static string Failure(Problem reason) => reason switch
+    private static string Failure(Problem reason,bool checkpoint=false) => reason switch
     {
         Problem.Limit=>"Request limit reached. Use a local command.",
         Problem.Access=>"Check Luna access in Edit controls → Access.",
+        Problem.Rejected=>checkpoint ? "OpenAI rejected the Decisions request. Stopped." :
+            "OpenAI rejected the visual request. Stopped.",
         Problem.Timeout=>"Luna timed out. Movement stopped.",
-        Problem.Invalid=>"Couldn’t verify the visual response.",
+        Problem.Invalid=>checkpoint ? "Couldn’t verify the movement decision." : "Couldn’t verify the visual response.",
         _=>"Luna unavailable. Local commands still work."
     };
 

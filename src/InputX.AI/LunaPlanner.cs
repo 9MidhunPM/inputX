@@ -67,6 +67,7 @@ public sealed class LunaPlanner(HttpClient client,IClock clock,Func<string?> cre
             if (!response.IsSuccessStatusCode) return new(response.StatusCode switch
             {
                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden=>Problem.Access,
+                HttpStatusCode.BadRequest or HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity=>Problem.Rejected,
                 HttpStatusCode.TooManyRequests=>Problem.Limit,
                 _=>Problem.Offline
             });
