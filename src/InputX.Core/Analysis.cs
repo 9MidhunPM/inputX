@@ -23,7 +23,7 @@ public sealed record NormalBox(double Left,double Top,double Right,double Bottom
 public sealed record VisualPlan(string Kind,string Target,string Evidence,double Confidence,NormalBox Box,
     Mark Anchor,string ActionId,string After);
 public sealed record VisualDecision(double Visible,string Side,double SideConfidence,double Near,double Blocked,
-    string Next,double NextConfidence);
+    string Next,double NextConfidence,double Ready=0);
 
 /// Only these exact fields can be reviewed for a single request. The local catalogue is projected, never serialized.
 public sealed class Payload
@@ -33,9 +33,14 @@ public sealed class Payload
     public ImmutableArray<string> Ids { get; }
     public string Text { get; }
     public ImmutableArray<byte> Png { get; }
-    public Payload(Analysis task, IEnumerable<Tile> catalog, string request,string goal, ImmutableArray<byte> png, Mark? point=null)
+    public string After { get; }
+    public Payload(Analysis task, IEnumerable<Tile> catalog, string request,string goal, ImmutableArray<byte> png,
+        Mark? point=null,string after="none")
     {
         Task=task;
+        SafeJson.Require(after=="none" || task==Analysis.Decide && after is "interact" or "look_up" or "enter",
+            "Unknown visual check.");
+        After=after;
         SafeJson.Require(Enum.IsDefined(task) && SafeJson.Text(request,300,true) && SafeJson.Text(goal,120,true),"Check the request length.");
         var actions = catalog.Where(a=>a.Verified).Select(a=>new { id=a.Id,label=a.Label }).ToArray();
         Ids=[..actions.Select(a=>a.id)];

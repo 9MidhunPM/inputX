@@ -105,6 +105,32 @@ public sealed class VisionTests
     }
 
     [Theory]
+    [InlineData("interact")]
+    [InlineData("enter")]
+    [InlineData("look_up")]
+    public async Task ASecondActionNeedsIndependentVisualEvidenceInTheSameRequest(string after)
+    {
+        Payload Check()=>new Payload(Analysis.Decide,[],"the opening","",[..Image],new(.5,.5),after).Approve();
+        var network=new Network(Decision());
+        var model=new LunaPlanner(new(network),new Time(),()=>Guid.NewGuid().ToString("N"));
+        Assert.Equal(Problem.Invalid,(await model.PlanAsync(Check(),default)).Problem);
+        using var body=JsonDocument.Parse(network.Body);
+        var questions=body.RootElement.GetProperty("questions");
+        Assert.Equal(6,questions.GetArrayLength());
+        Assert.Equal("ready",questions[5].GetProperty("name").GetString());
+        string withReady=Decision().Replace("\"answers\":[","\"answers\":[{\"name\":\"ready\",\"type\":\"predicate\",\"probability\":0.91},");
+        var checkedModel=new LunaPlanner(new(new Network(withReady)),new Time(),()=>Guid.NewGuid().ToString("N"));
+        Assert.Equal(.91,(await checkedModel.PlanAsync(Check(),default)).Decision?.Ready);
+    }
+
+    [Fact]
+    public void OnlyFixedFollowUpsAreAllowedInVisualChecks()
+    {
+        Assert.Throws<InvalidDataException>(()=>new Payload(Analysis.Decide,[],"subject","",[..Image],new(.5,.5),"press"));
+        Assert.Throws<InvalidDataException>(()=>new Payload(Analysis.Navigate,[],"subject","",[..Image],null,"enter"));
+    }
+
+    [Theory]
     [InlineData("visible","near")]
     [InlineData("predicate","refusal")]
     [InlineData("0.99","1.4")]
