@@ -18,6 +18,7 @@ import net.minecraft.world.phys.EntityHitResult;
 
 /** The crosshair alone can select a mob. Tracking can never authorize an action. */
 final class Animal {
+    static final AnimalPin<Mob> pin = new AnimalPin<>();
     private static WeakReference<Mob> observed = new WeakReference<>(null);
     private static WeakReference<Mob> last = new WeakReference<>(null);
     private static long observedAt, lastAt;
@@ -34,7 +35,26 @@ final class Animal {
                 && !mc.options.keyAttack.isDown() && !mc.gameMode.isDestroying();
     }
 
-    private static boolean eligible(Minecraft mc, Mob mob) {
+    static void reset() {
+        pin.clear();
+        observed.clear();
+        last.clear();
+        held = null;
+    }
+
+    static JsonObject lock(Minecraft mc, long tick, long requested, int entity, int stamp) {
+        JsonObject out = new JsonObject();
+        // Pinning never reuses permission from a preceding crosshair sample.
+        observed.clear();
+        last.clear();
+        held = null;
+        var current = mc.level.getEntity(entity);
+        out.addProperty("locked", pin.lock(tick, requested, entity, stamp,
+                current instanceof Mob mob && mob.isAlive() && !mob.isRemoved() ? mob : null));
+        return out;
+    }
+
+    static boolean eligible(Minecraft mc, Mob mob) {
         var type = mob.getType();
         return (type == EntityTypes.COW || type == EntityTypes.PIG
                 || type == EntityTypes.SHEEP || type == EntityTypes.CHICKEN)
@@ -78,7 +98,8 @@ final class Animal {
     }
 
     /** Guidance only. Seeing a mob here never grants permission to interact. */
-    static JsonObject visible(Minecraft mc) {
+    static JsonObject visible(Minecraft mc, long tick) {
+        pin.begin(tick);
         JsonObject out = Terrain.read(mc, new String[]{"terrain"});
         Livestock.add(mc, out);
         JsonArray list = new JsonArray();
@@ -94,35 +115,47 @@ final class Animal {
         var frustum = mc.gameRenderer.mainCamera().getCullFrustum();
         for (Mob mob : candidates) {
             var center = mob.getBoundingBox().getCenter();
-            if (frustum.pointInFrustum(center.x, center.y, center.z) && player.hasLineOfSight(mob))
+            if (frustum.pointInFrustum(center.x, center.y, center.z) && player.hasLineOfSight(mob)) {
                 list.add(describe(mob));
+                pin.offer(mob.getId(), mob);
+            }
         }
         return out;
     }
 
     /** Only the previously selected, still visible animal, including its death animation. */
-    static void track(Minecraft mc, JsonObject out) {
+    static void track(Minecraft mc, JsonObject out, long tick) {
+        Mob target = pin.target();
+        if (target != null && target.level() == mc.level && mc.level.getEntity(target.getId()) == target) {
+            JsonObject current = Livestock.pinned(mc,out,target);
+            if (current != null) {
+                out.add("pinnedAnimal",current);
+                pin.sighted(tick);
+            }
+        }
         Mob mob = last.get();
         if (mob == null || System.nanoTime()-lastAt > 6_000_000_000L || !gameplay(mc)
                 || !eligible(mc,mob) || mc.level.getEntity(mob.getId()) != mob
                 || mc.player.distanceToSqr(mob) > 49 || !mc.player.hasLineOfSight(mob)) return;
         var c = mob.getBoundingBox().getCenter();
-        if (mc.gameRenderer.mainCamera().getCullFrustum().pointInFrustum(c.x,c.y,c.z))
+        if (target == mob ? out.has("pinnedAnimal")
+                : mc.gameRenderer.mainCamera().getCullFrustum().pointInFrustum(c.x,c.y,c.z))
             out.add("trackedAnimal",describe(mob));
     }
 
-    static JsonObject read(Minecraft mc) {
+    static JsonObject read(Minecraft mc, long tick) {
+        pin.begin(tick);
         JsonObject out = Observe.read(mc,"state");
         observed.clear();
         boolean allowed = gameplay(mc);
         out.addProperty("animalMode",allowed);
         if (!allowed) return out;
-        track(mc,out);
         Mob mob = selected(mc);
         out.addProperty("entityHit",mc.hitResult instanceof EntityHitResult);
         if (mob == null) return out;
+        pin.offer(mob.getId(), mob);
         out.add("animal",describe(mob));
-        if (ready(mc,mob)) {
+        if ((pin.target() == null || pin.target() == mob) && ready(mc,mob)) {
             observed = new WeakReference<>(mob);
             observedAt = System.nanoTime();
             slot = mc.player.getInventory().getSelectedSlot();
@@ -137,7 +170,8 @@ final class Animal {
         JsonObject out = new JsonObject();
         Mob mob = observed.get();
         observed.clear();
-        boolean ok = mob != null && entity == mob.getId() && System.nanoTime()-observedAt < 185_000_000L
+        boolean ok = mob != null && (pin.target() == null || pin.target() == mob)
+                && entity == mob.getId() && System.nanoTime()-observedAt < 185_000_000L
                 && gameplay(mc) && selected(mc) == mob && ready(mc,mob)
                 && slot == mc.player.getInventory().getSelectedSlot()
                 && ItemStack.isSameItemSameComponents(held, mc.player.getMainHandItem());

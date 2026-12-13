@@ -121,12 +121,12 @@ def matches_player(profile, pcm, guard):
 
 def _command_speech(text):
     """Display filter for unattended listening only. Never authorizes a command."""
-    from .commands import parse, request_text
+    from .commands import FOLLOW_UPS, parse, request_text
     from .language import eligible
     phrase = request_text(text.replace("[unk]", "").strip())
     for denial in ("do not ", "don't ", "never ", "no ", "not "):
         phrase = phrase.removeprefix(denial)
-    if eligible(phrase, speech=True):
+    if phrase in FOLLOW_UPS or eligible(phrase, speech=True):
         return True
     try:
         parse(phrase)
@@ -151,25 +151,43 @@ def navigation_request(decoder, pcm, guard, overlay, *, diagnostic=None):
     if getattr(decoder, "veto", False) is True or not RATE * 2 <= len(pcm) <= RATE * 2 * MAX_SECONDS:
         return ""
     from .intents import candidate
-    from .language import eligible
+    from .language import eligible, goal_authority
+    from .commands import animal_command, animal_intent
     compound = getattr(decoder, "compound", False) is True
     if overlay:
         overlay.show("busy", "Checking your request", "Recognizing speech on this device", stage="Voice")
     text = _infer(decoder.transcribe, pcm, guard)
     if diagnostic:
         diagnostic(text)
-    if not text or len(text.split()) < 3:
+    if not text or len(text.split()) < 3 or animal_command(text) or animal_intent(text):
         return ""
     if compound and not {"and", "then"}.intersection(text.split()):
         return ""  # Never act on a fragment of the primary utterance.
+    goal = goal_authority(text)
+    if goal and goal.mode != "guide":
+        return ""  # No independent full-turn confirmation in the legacy fallback.
     return text if candidate(text) or eligible(text, speech=True) else ""
 
 
+def _natural_reading(decoder, pcm):
+    """Recheck with a fixed wider vocabulary, independent of the proposed transcript."""
+    import json
+    from .speech import GRAMMAR
+    context = ["that same one", "to that same", "the same one", "towards the same",
+               "need something", "something to mine", "something to dig", "mine rock", "mine stone",
+               "stone with", "can we", "are we", "we have", "my first night", "the first night",
+               "first night", "prepare for my", "survive the night", "get ready for", "get me closer", "a tool",
+               "tool to mine", "we need", "something to mind", "which tool", "a tool for mining",
+               "show how", "help me get", "to survive", "survival basics"]
+    grammar = json.dumps(json.loads(GRAMMAR) + context).encode("ascii")
+    return decoder._recognize(pcm, grammar)
+
+
 def resolve_turn(decoder, pcm, local, guard, overlay, *, direct=False, menu=False, diagnostic=None,
-                 partial=""):
+                 partial="", luna=False, held=False):
     """Use the same whole-turn checks in hands-free and one-shot mode."""
-    from .hearing import Heard, choose
-    from .speech import _veto
+    from .hearing import Heard, choose, cobble_spelling, resource_recheck, retry_natural
+    from .speech import _valid_words, _veto
     # Stop-only polling may reuse the streaming decoder during inference.
     # Snapshot all of the original final result before yielding to the guard.
     heard = getattr(decoder, "heard", "")
@@ -184,6 +202,16 @@ def resolve_turn(decoder, pcm, local, guard, overlay, *, direct=False, menu=Fals
     if local == "stop":
         return finish(Heard(local))
     if decoder.enhanced is not True:
+        from .commands import FOLLOW_UPS, animal_command
+        from .speech import accepted
+        interaction = animal_command(local) if local else None
+        if (interaction and interaction.target) or FOLLOW_UPS.get(local) in {"kill", "hit"}:
+            # Older installations lack Parakeet. Check the whole recording
+            # again without the command grammar, preserving the stop guard.
+            other = accepted(_infer(decoder._recognize, pcm, guard))
+            if not other:
+                return finish(Heard(reason="I couldn't confirm the animal command. Try Super + F9."))
+            return finish(choose(heard, local, other, direct=direct, fuzzy=not luna), other)
         if local or menu:
             return finish(Heard(local))
         if isinstance(hint, str) and hint:
@@ -199,13 +227,64 @@ def resolve_turn(decoder, pcm, local, guard, overlay, *, direct=False, menu=Fals
     if overlay:
         overlay.show("busy", "Checking command", "Recognizing speech on this device", stage="Voice")
     spoken = _infer(recognize if local else decoder.transcribe, pcm, guard)
+    # Noise filtering can reduce the initial verb score. When the full
+    # dictation agrees word for word, check the original held audio against
+    # competing verbs and materials. Keep the normal block-change threshold.
+    if (direct and not menu and not local and heard == spoken and confidence >= .60
+            and heard in {"mine the dirt blocks", "mine dirt blocks", "dig the dirt blocks"}):
+        from .speech import _MINING_GRAMMAR, accepted
+        check = _infer(lambda clip: decoder._recognize(clip, _MINING_GRAMMAR), pcm, guard)
+        if accepted(check) == heard:
+            local = heard
+    retry_agrees = True
+    if not menu and (speed := resource_recheck(heard, local, spoken, confidence, mining_match)):
+        from .parakeet import recheck
+        again = _infer(lambda clip: recheck(clip, speed), pcm, guard)
+        from .commands import request_text
+        if _veto(again) or request_text(again) == local:
+            spoken = again
+        elif again != spoken:
+            retry_agrees = False
+        if "cobble" in local and cobble_spelling(again) != local and request_text(again) != local:
+            # A conflicting second reading cannot corroborate a spelling.
+            mining_match = False
+    if luna and not menu and retry_agrees and (not local or local != spoken):
+        from .speech import verify_wood, wood_retry
+        candidate = wood_retry(heard, spoken, confidence, direct=direct)
+        if candidate:
+            strong = confidence >= .98 and heard.partition(" ")[0] == spoken.partition(" ")[0]
+            if _infer(lambda clip: verify_wood(decoder, clip, candidate, strong_first_pass=strong), pcm, guard):
+                local = spoken = candidate
     if diagnostic:
         diagnostic(spoken)
-    result = choose(heard, local, spoken, direct=direct, confidence=confidence, mining_match=mining_match)
-    if menu and result.natural:
+    result = choose(heard, local, spoken, direct=direct, confidence=confidence,
+                    mining_match=mining_match, fuzzy=not luna)
+    if (luna and not menu and not result.text and not _veto(heard)
+            and spoken in {"select wood", "select logs", "connect wood", "connect logs", "select some wood"}):
+        return finish(Heard(reason="To gather logs, say “get some wood”. To equip one, name its slot."), spoken)
+    if not (result.text or menu or luna or _veto(heard) or _veto(spoken)):
+        # A second reading that favors game words, as in "collect word" for
+        # "collect wood". It must sound like the first and pass the same checks.
+        from .parakeet import biased
+        from .understand import resemble
+        other = _infer(biased, pcm, guard)
+        if other and other != spoken and not _veto(other) and resemble(other, spoken) >= .6:
+            second = choose(heard, local, other, direct=direct, confidence=confidence, mining_match=mining_match)
+            if second.text:
+                result, spoken = second, other
+    if direct and not (local or menu or result.text or hint) and retry_natural(heard, spoken):
+        other = _infer(lambda clip: _natural_reading(decoder, clip), pcm, guard)
+        if _valid_words(other) and other["text"] == spoken:
+            score = min(w["conf"] for w in other["result"])
+            if score >= .90:
+                result = choose(other["text"], "", spoken, direct=True, confidence=score, fuzzy=not luna)
+    if menu and result.natural and not luna:
         return finish(Heard(), spoken)
     if hint and result.text == hint:
         return finish(Heard(hint, natural=True, verify=True), spoken)
+    if luna:
+        from .hearing import for_luna
+        result = for_luna(result, heard, spoken, held=held)
     return finish(result, spoken)
 
 
@@ -227,6 +306,8 @@ def listen(session, decoder, overlay, live=False):
     decoder.prepare()
     session.wait(.12, phase="voice")
     session.check("listen", ms=overlay.proc.pid, phase="voice")
+    from .animal import voice_snapshot
+    voice_snapshot(session)
     with ExitStack() as resources:
         decoder.start()
         resources.callback(decoder.reset)
@@ -283,7 +364,8 @@ def listen(session, decoder, overlay, live=False):
         if player and not matches_player(player, pcm, guard):
             return ""
         menu = getattr(session, "inventory_open", False) is True or getattr(session, "table_open", False) is True
-        result = resolve_turn(decoder, pcm, local, guard, overlay, direct=True, menu=menu, partial=partial)
+        result = resolve_turn(decoder, pcm, local, guard, overlay, direct=True, menu=menu, partial=partial,
+                              luna=getattr(session, "luna", False) is True)
         guard()
         session.natural_request = result.natural
         session.verify_destination = result.verify

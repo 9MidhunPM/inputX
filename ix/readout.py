@@ -55,6 +55,20 @@ def describe(signals, target):
             item += f" · Durability {durability['remaining']}/{durability['max']}"
         return f"{item} · {slot}"
 
+    if target == "scene":
+        # Crosshair and walking direction are different, especially when
+        # looking up. Never label a nearby animal as the selected target.
+        hit = signals["crosshair"]
+        if hit:
+            first = describe(signals, "focus")
+        elif signals["entities"]:
+            first = describe({"entities": signals["entities"][:1]}, "nearby")
+        else:
+            first = "Nothing under the crosshair"
+        if hit and signals["ahead"]["kind"] in {"unknown", "clear", "blocked"}:
+            return first
+        return f"{first}   ·   {describe(signals, 'ahead')}"
+
     if target == "focus":
         hit = signals["crosshair"]
         if not hit:

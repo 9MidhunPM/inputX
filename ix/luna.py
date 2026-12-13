@@ -14,7 +14,7 @@ import time
 from PIL import Image, ImageChops, ImageStat
 from .desktop import Fault
 from .profile import ROOT
-from .screen import world
+from .screen import capture, world
 
 MODEL = "gpt-6-luna"
 MAX_AGE = 12.0
@@ -365,7 +365,12 @@ class Perception:
         print(f"{endpoint} • {time.monotonic()-started:.2f} s", flush=True)
         if scene and not _same_scene(scene, bridge.read(query)):
             raise Fault("Minecraft state changed while waiting. Discarded stale result.")
-        latest = world(self.session)
+        # Text-only commands can also close a menu opened by InputX. Keep
+        # the image local and compare the same menu, without resuming play.
+        menu = isinstance(payload.get("input"), str) and (
+            getattr(self.session, "inventory_open", False) is True
+            or getattr(self.session, "table_open", False) is True)
+        latest = capture(self.session) if menu else world(self.session)
         if (time.monotonic() - started > MAX_AGE or not unchanged(frame, latest)
                 or (roi is not None and not unchanged(frame, latest, roi))):
             raise Fault("View changed while waiting. Discarded stale result.")

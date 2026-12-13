@@ -27,7 +27,10 @@ class TableSpeech(unittest.TestCase):
                         result = choose(text, local, TABLE, direct=True)
                         self.assertEqual(parse(result.text), Command("break", target="crafting_table"))
                         self.assertFalse(result.natural)
-                        self.assertFalse(choose(text, "", TABLE, confidence=1.).text)
+                        # Both full readings name the table, even if the grammar's word scores were low.
+                        self.assertEqual(parse(choose(text, "", TABLE, confidence=1.).text),
+                                         Command("break", target="crafting_table"))
+                        self.assertFalse(choose(text, "", TABLE, confidence=.4).text)
 
     def test_dropped_target_or_different_action_rejects_the_whole_request(self):
         for other in ("break this", "break that block", "mine", "break this dirt",

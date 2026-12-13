@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import json
 import html
+import math
 import os
 from pathlib import Path
 import re
@@ -17,6 +18,7 @@ GUARD = ROOT / "ix" / "guard.lua"
 BINDINGS = {(64, "F9"): "InputX bar", (5, "F10"): "InputX stop"}
 PICTURE_BIND = {(64, "F8"): "InputX pictures"}
 VOICE_BIND = PICTURE_BIND | {(65, "BRACKETRIGHT"): "InputX voice"}
+PHONE_BIND = {(65, "BRACKETLEFT"): "InputX phone"}
 
 
 class Fault(RuntimeError):
@@ -77,9 +79,11 @@ def bar_placement(state):
     return ["-monitor", monitor, "-theme-str", style]
 
 
-def binding_map(voice=False, pictures=False):
+def binding_map(voice=False, pictures=False, phone=False):
     binds = {}
     expected = BINDINGS | (VOICE_BIND if voice else PICTURE_BIND if pictures else {})
+    if phone:
+        expected.update(PHONE_BIND)
     for b in hypr_json("binds"):
         combo = (int(b["modmask"]), b["key"].upper())
         if combo in expected:
@@ -118,8 +122,9 @@ class State:
 
 
 class Guard:
-    def __init__(self, voice=False, live=False, hands_free=False, pictures=False):
+    def __init__(self, voice=False, live=False, hands_free=False, pictures=False, phone=False):
         self.voice = voice
+        self.phone = phone
         self.pictures = pictures or voice
         self.live = live
         self.hands_free = hands_free
@@ -132,8 +137,23 @@ class Guard:
         if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or not os.environ.get("WAYLAND_DISPLAY"):
             raise Fault("Launch ./inputx in your Hyprland session (Wayland and Hyprland IPC required)")
         run(["luac", "-p", str(GUARD)])
-        if binding_map(self.voice, self.pictures):
-            raise Fault("InputX already running or conflicting shortcut (Super+Shift+], Super+F8, Super+F9, Ctrl+Shift+F10)")
+        occupied = binding_map(self.voice, self.pictures, self.phone)
+        if self.phone and all(occupied.get(key) == [label] for key,label in BINDINGS.items()):
+            # Never interrupt a different launcher or steal its guard. Wait for
+            # the operator to close it before installing the temporary shortcuts.
+            if sys.stdin.isatty() and sys.stdout.isatty():
+                print("InputX is running. Press Ctrl+C in its original terminal to close that launcher.",
+                      flush=True)
+                print("Keep Minecraft open. This terminal will continue when the shortcuts are free.",
+                      flush=True)
+                while all(occupied.get(key) == [label] for key,label in BINDINGS.items()):
+                    time.sleep(.4)
+                    occupied = binding_map(self.voice, self.pictures, self.phone)
+        if occupied:
+            shortcuts = "Super+Shift+], Super+F8, Super+F9, Ctrl+Shift+F10"
+            if self.phone:
+                shortcuts += ", Super+Shift+["
+            raise Fault(f"InputX already running or conflicting shortcut ({shortcuts})")
         self.installed = True
         try:
             source = GUARD.read_text().replace("INPUTX_SESSION_TOKEN", self.owner)
@@ -143,11 +163,15 @@ class Guard:
                 source = source.replace("false -- INPUTX_PICTURES", "true -- INPUTX_PICTURES")
             if self.hands_free:
                 source = source.replace("false -- INPUTX_HANDS_FREE", "true -- INPUTX_HANDS_FREE")
+            if self.phone:
+                source = source.replace("false -- INPUTX_PHONE", "true -- INPUTX_PHONE")
             result = repl("do\n" + source + "\nend")
             if result != "installed":
                 raise Fault("Could not install temporary bindings. " + result[:300])
-            actual = binding_map(self.voice, self.pictures)
+            actual = binding_map(self.voice, self.pictures, self.phone)
             expected = BINDINGS | (VOICE_BIND if self.voice else PICTURE_BIND if self.pictures else {})
+            if self.phone:
+                expected.update(PHONE_BIND)
             if any(actual.get(combo) != [label] for combo, label in expected.items()):
                 raise Fault(f"InputX shortcut registration failed. Seen {actual}")
             self.rpc()
@@ -174,11 +198,17 @@ class Guard:
                 print(f"Guard lost. Watchdog cleanup requested. {e}", file=sys.stderr)
 
     def rpc(self, epoch=-1, op="poll", key="", ms=0):
-        if op not in {"poll", "arm", "open", "stop", "cancel", "bar", "owner", "submit", "finish", "pictures", "picturebar",
+        if op in {"phone-ready", "phone-run", "phone-close"}:
+            if not self.phone:
+                raise ValueError("Phone control is off")
+        elif op not in {"poll", "arm", "open", "stop", "cancel", "bar", "owner", "submit", "finish", "pictures", "picturebar",
                       "voice-on", "voice-off",
                       "resume", "down", "hold", "renew", "up", "use", "listen", "heard", "local", "again", "leap", "next"}:
             raise ValueError("Invalid guard operation")
-        if op in {"pictures", "voice-on"} and key:
+        if op == "phone-run":
+            if not re.fullmatch("[0-9a-f]+", key) or type(ms) is not int or ms <= 0 or epoch < 0:
+                raise ValueError("Invalid local phone target")
+        elif op in {"pictures", "voice-on"} and key:
             if not re.fullmatch("[0-9a-f]+", key):
                 raise ValueError("Invalid window ID")
         elif key and key != "Escape" and not KEY.fullmatch(key):
@@ -186,7 +216,11 @@ class Guard:
         code = (f'if __inputx and __inputx.owner == "{self.owner}" then '
                 f'return __inputx.rpc({int(epoch)}, "{op}", "{key}", {int(ms)}) end')
         state = State.decode(repl(code))
-        if op == "next":
+        if op == "phone-run":
+            if (state.epoch != epoch or state.phase != "running" or state.reason != "phone"
+                    or not state.focused or state.window != key or state.foreground != key or state.pid != ms):
+                raise Cancelled("Phone arm changed")
+        elif op == "next":
             if state.epoch != epoch+1 or state.phase != "running" or state.reason != "next":
                 raise Cancelled(state.reason)
         elif op == "again":
@@ -202,6 +236,7 @@ class Session:
     def __init__(self, guard, state, overlay=None):
         self.guard, self.state = guard, state
         self.deadline = time.monotonic() + 90
+        self.hard_deadline = None
         self.profile = None
         self.evidence = None
         self.overlay = overlay
@@ -217,6 +252,7 @@ class Session:
         self.verify_destination = False
         self.step_label = ""
         self.plan_target = None
+        self.animal_aim = None
 
     def waypoint(self, x, y, z):
         self.marker = (x,y,z)
@@ -236,7 +272,10 @@ class Session:
             notify(message)
 
     def check(self, op="poll", key="", ms=0, phase="running", *, observe=True):
-        if time.monotonic() >= self.deadline:
+        now = time.monotonic()
+        if self.hard_deadline is not None and now >= self.hard_deadline:
+            raise Fault("Demo time limit reached. Controls released.")
+        if now >= self.deadline:
             raise Fault("Command expired")
         # The compositor guards the microphone layer. A typed command with
         # the HUD enabled must also stop if Quickshell exits mid-command.
@@ -265,12 +304,28 @@ class Session:
             raise ValueError("Invalid key duration")
         if seconds > .55 and not travel:
             raise ValueError("Only travel keys can be held for long intervals")
+        # Check long, direct walks at renewal time. The route follower
+        # handles its own short strides and validates every landing.
+        previous = (self.bridge.read() if travel and seconds > .55 and self.bridge
+                    and self.bridge.has_signals is True else None)
         end = time.monotonic() + seconds
         self.check("hold" if travel else "down", key, min(700, int(seconds * 1000) + 130))
         try:
             while (remaining := end - time.monotonic()) > .55:
                 self.wait(.36)
-                self.check("renew", key, min(700, int((end-time.monotonic())*1000) + 130))
+                if previous is not None:
+                    current = self.bridge.read()
+                    if current["world"] != previous["world"] or current["tick"] <= previous["tick"]:
+                        raise Fault("The world changed. Movement stopped.")
+                    if current["tick"] - previous["tick"] >= 4:
+                        if (current["grounded"] and previous["grounded"] and
+                                math.hypot(current["x"] - previous["x"], current["z"] - previous["z"]) < .04):
+                            raise Fault("The way is blocked. Try turning or choosing a destination.")
+                        previous = current
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    break
+                self.check("renew", key, min(700, int(remaining*1000) + 130))
             self.wait(max(0, remaining))
         finally:
             # Even an expired Python command can release its own key. The
@@ -281,8 +336,9 @@ class Session:
 def command_bar(session):
     placement = bar_placement(session.state)
     session.check("bar", phase="bar")
+    prompt = "Luna" if getattr(session, "luna", False) is True else "InputX"
     args = ["rofi", "-no-config", "-theme", str(ROOT / "ix" / "bar.rasi"), "-dmenu",
-            "-p", "InputX", "-format", "f", "-no-show-icons", "-no-sort", "-disable-history", *placement]
+            "-p", prompt, "-format", "f", "-no-show-icons", "-no-sort", "-disable-history", *placement]
     with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
         try:
             session.check("owner", ms=proc.pid, phase="bar")

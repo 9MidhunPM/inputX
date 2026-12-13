@@ -526,6 +526,13 @@ local typed=pending("typed")
 verified(typed,"requested","selected")
 s.rpc(typed,"bar")
 assert(s.phase=="bar")
+s.rpc(typed,"owner","",83)
+exclusive={mapped=true,keyboard_interactivity=1,namespace="rofi",pid=83}
+assert(s.rpc(typed,"poll"):match("|no|off|"))
+s.rpc(typed,"submit")
+assert(s.phase=="bar")
+exclusive=nil
+assert(s.rpc(typed,"poll"):match("|yes|off|"))
 s.rpc(typed,"submit")
 assert(s.phase=="running")
 s.rpc(typed,"finish")

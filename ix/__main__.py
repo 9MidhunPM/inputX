@@ -19,12 +19,12 @@ SURVIVAL = {"harvest", "pickup", "place_table", "open_table", "close_table", "to
             "mine", "diamonds", "ore_view", "quarry", "surface", "animal", "livestock", "mark_home", "home"}
 
 
-def _survival(session, cmd):
+def _survival(session, cmd, image, args):
     bridge = session.bridge
     if not bridge or bridge.supports_survival is not True:
         raise Fault("Install the InputX 1.4 mod and restart Minecraft")
     if session.table_open and cmd.action not in {"close_table", "tools", "craft"}:
-        raise Fault("Say close the crafting table first")
+        raise Fault("Close the crafting table first")
     if cmd.action in {"mark_home", "home"}:
         from .home import mark, go_home
         (mark if cmd.action == "mark_home" else go_home)(session, bridge)
@@ -41,8 +41,18 @@ def _survival(session, cmd):
                 if not current_route(session, bridge.read("state")):
                     raise Fault("I couldn't find an active staircase. Which way should I dig?")
             mine(session, bridge, continuous=True)
+        elif cmd.action == "quarry":
+            def prepare():
+                _goal(session, ("pickaxe", "do"), image, args, prerequisite=True)
+                if session.profile != Profile.read():
+                    raise Fault("Controls changed. Try again.")
+            mine(session, bridge, int(cmd.target), more=cmd.after == "more", prepare=prepare)
+        elif cmd.target:
+            if cmd.target not in {"1", "2", "3", "4"}:
+                raise Fault("Ask to dig down one to four steps")
+            mine(session, bridge, steps=int(cmd.target))
         else:
-            mine(session, bridge, int(cmd.target) if cmd.action == "quarry" else None)
+            mine(session, bridge)
     elif cmd.action in {"harvest", "pickup"}:
         from .harvest import collect, pick_up_wood
         if cmd.action == "pickup":
@@ -51,7 +61,7 @@ def _survival(session, cmd):
             collect(session, bridge, axe=cmd.after == "axe", selector=cmd.selector, species=cmd.species)
     elif cmd.action == "animal":
         from .animal import perform
-        perform(session, bridge)
+        perform(session, bridge, cmd.target, cmd.selector, once=cmd.after == "hit")
     elif cmd.action == "livestock":
         from .animal import approach, find
         if cmd.after == "find":
@@ -110,7 +120,7 @@ def execute(session, cmd, image, args):
         image.save(directory / f"{cmd.action}-before.png")
     if session.inventory_open:
         if cmd.action != "close":
-            raise ValueError("Say close inventory first")
+            raise ValueError("Close the inventory first")
         session.bridge.connection.request("inventory")
         session.check("resume")
         session.wait(.18)
@@ -120,16 +130,19 @@ def execute(session, cmd, image, args):
     elif cmd.action == "close":
         raise ValueError("Open the inventory with InputX first")
     elif cmd.action in SURVIVAL or session.table_open is True:
-        _survival(session, cmd)
-    elif cmd.action == "status":
+        _survival(session, cmd, image, args)
+    elif cmd.action == "status" or cmd.action == "describe" and not args.vision and session.bridge:
         from .readout import describe
-        if cmd.target == "focus" and session.bridge and session.bridge.supports_routes is True:
+        target = "scene" if cmd.action == "describe" else cmd.target
+        if target in {"focus", "scene"} and session.bridge and session.bridge.supports_routes is True:
             sample = session.bridge.read("pointed").get("signals")
         else:
             sample = session.bridge.read().get("signals") if session.bridge else None
         if sample is None:
             raise Fault("Install the updated InputX mod in MultiMC for live status")
-        session.report(describe(sample, cmd.target))
+        if target in {"ahead", "focus", "scene"}:
+            session.reading = sample.get("ahead" if target == "ahead" else "crosshair")
+        session.report(describe(sample, target))
     elif cmd.action in {"strafe_left", "strafe_right"}:
         session.press(p.strafe[int(cmd.action == "strafe_right")], cmd.seconds, travel=True)
     elif cmd.action in p.keys:
@@ -145,7 +158,8 @@ def execute(session, cmd, image, args):
                 session.bridge.feed.remove()
             if session.overlay:
                 session.overlay.signals(None)
-            session.report("Inventory open   ·   Say close inventory")
+            session.report("Inventory open   ·   Actions → Close bag" if session.overlay else
+                           "Inventory open   ·   Close it to return to the game")
     elif session.bridge and cmd.action in {"left", "right", "up", "down"}:
         v = session.bridge.read()
         dx = {"left": -1, "right": 1}.get(cmd.action, 0) * (cmd.degrees or p.turn)
@@ -188,6 +202,11 @@ def execute(session, cmd, image, args):
         from .travel import landmark
         if not landmark(session, cmd, image):
             raise Fault(f"Aim closer to one visible {cmd.target}")
+    elif cmd.action == "scan_trees":
+        if not session.bridge:
+            raise Fault("Open the InputX instance to look around for trees")
+        from .tree_goal import scan
+        scan(session, session.bridge)
     elif session.bridge and cmd.target == "tree":
         from .tree_goal import perform
         perform(session, session.bridge, cmd, image, args.debug)
@@ -253,7 +272,7 @@ def _settle(bridge):
     raise Fault("I couldn't confirm a safe landing")
 
 
-def _goal(session, request, image, args):
+def _goal(session, request, image, args, *, prerequisite=False):
     from . import goals
 
     def run_step(text):
@@ -266,55 +285,101 @@ def _goal(session, request, image, args):
         if session.check().key != "-":
             raise Fault("A control is still held")
 
+    previous_label = getattr(session, "step_label", "")
+    previous_cues = getattr(session, "game_cues", False)
     try:
         session.game_cues = True
-        message = goals.run(session, *request, run_step)
-        if session.overlay:
-            session.overlay.show("done", message, "Open Goals to see your progress", stage="Goal")
+        message = goals.run(session, *request, run_step, prerequisite=prerequisite)
+        if session.overlay and not prerequisite:
+            session.overlay.show("done", message, "Actions → Goals", stage="Goal")
     finally:
-        session.game_cues = False
+        session.game_cues = previous_cues
         session.marker = session.plan_target = None
-        session.step_label = ""
+        session.step_label = previous_label if prerequisite else ""
         if session.bridge:
             session.bridge.connection.hud = "-"
 
 
-def act(session, text, image, args, *, goal=None):
+def _requested_goal(session, request, image, args, *, picture=False):
+    """Both local and Luna selections must resume the right save's objective."""
+    if not picture and request in {("", "status"), ("", "continue")}:
+        from .resource_goals import current
+        pending = current(session)
+        if pending:
+            if request[1] == "continue":
+                return f"get {pending['count']} diamonds"
+            session.report(pending["text"])
+            if session.overlay:
+                session.overlay.show("done", pending["text"], "Super + F9   ·   Continue my task", stage="Goal")
+            return None
+    _goal(session, request, image, args)
+    return None
+
+
+def _understood(session, text):
+    """Fix a typo or a misheard word in a deliberate request before anything else reads it."""
+    from .understand import correct
+    fixed = correct(text)
+    if not fixed:
+        return text
+    print(f"Understood “{text}” as “{fixed}”", flush=True)
+    session.progress(f"Understood as “{fixed}”", "Typing")
+    return fixed
+
+
+def act(session, text, image, args, *, goal=None, picture=False):
     from . import goals
     translated = False
+    snapshot = getattr(session, "voice_animals", None)
+    session.voice_animals = None
+    button = picture or goal or getattr(getattr(session, "state", None), "reason", "") == "phone"
     try:
-        text = resolve_follow_up(session, text)
-        request = goal or goals.match(text)
-        if request and session.verify_destination is not True:
-            if not goal and request in {("", "status"), ("", "continue")}:
-                from .resource_goals import current
-                pending = current(session)
-                if pending:
-                    if request[1] == "status":
-                        session.report(pending["text"])
-                        if session.overlay:
-                            session.overlay.show("done", pending["text"], "Say continue my task", stage="Goal")
-                        return
-                    text = f"get {pending['count']} diamonds"
-                    session.natural_request = False
-                    request = None
-            if request:
-                return _goal(session, request, image, args)
-        try:
-            parts = split_plan(text)
-            commands = ([interpret(session, text, image, args.vision)] if len(parts) == 1
-                        else [parse(part) for part in parts])
-        except Unrecognized:
-            # Only an unmatched request can fall through. Never ask a second
-            # model to overrule a failed safety check or uncertain decision.
-            if (not args.vision or session.inventory_open or session.table_open is True
-                    or session.verify_destination is True):
-                raise
-            from .language import eligible, translate
-            if not eligible(text, speech=session.natural_request is True):
-                raise ValueError("Please give a single clear Minecraft request.") from None
+        if getattr(args, "luna", False) is True and not button:
+            from .luna_mode import decide
             translated = True
-            parts = translate(session, image, text)
+            parts = decide(session, image, text)
+        else:
+            previous_target = getattr(getattr(session, "memory", None), "last_target", None)
+            text = resolve_follow_up(session, text)
+            if not (button or session.natural_request) and session.verify_destination is not True:
+                text = _understood(session, text)
+            request = goal or goals.match(text)
+            if request and session.verify_destination is not True:
+                text = _requested_goal(session, request, image, args, picture=bool(goal))
+                if not text:
+                    return
+                session.natural_request = False
+            try:
+                parts = split_plan(text)
+                commands = ([interpret(session, text, image, args.vision)] if len(parts) == 1
+                            else [parse(part) for part in parts])
+            except Unrecognized as error:
+                # Never ask a second model to overrule a failed safety check.
+                if (not args.vision or session.inventory_open or session.table_open is True
+                        or session.verify_destination is True or button):
+                    from .understand import suggest
+                    hint = suggest(text, spoken=session.natural_request is True)
+                    if hint:
+                        raise Unrecognized(f"Did you mean “{hint}”? Try saying or typing it again.") from error
+                    raise
+                from .language import translate
+                translated = True
+                parts = translate(session, image, text, previous=previous_target)
+        if translated:
+            from .game_tools import Goal, Recipe
+            if isinstance(parts, Recipe):
+                from .recipe_check import check_recipe
+                message = check_recipe(session, parts.item)
+                session.report(message)
+                if session.overlay:
+                    session.overlay.show("done", message, "Recipe check   ·   No items used", stage="Luna")
+                return True
+            if isinstance(parts, Goal):
+                request = (parts.objective, parts.mode)
+                pending = _requested_goal(session, request, image, args)
+                if not pending:
+                    return
+                parts = [pending]
             commands = [parse(part) for part in parts]
         if len(parts) > 1:
             if any(c.action in {"ore_view", "diamonds"} for c in commands):
@@ -351,6 +416,9 @@ def act(session, text, image, args, *, goal=None):
         raise Cancelled("Stopped")
     count = len(parts)
     try:
+        if count == 1 and isinstance(snapshot, tuple):
+            from .animal import bind_spoken_target
+            bind_spoken_target(session, commands[0], snapshot)
         for i, (part, cmd) in enumerate(zip(parts, commands)):
             # Keep commands and markers out of the game images sent to Luna.
             visual = (cmd.action in {"describe", "follow"} or
@@ -402,10 +470,13 @@ def act(session, text, image, args, *, goal=None):
             session.bridge.connection.hud = "-"
     if session.overlay:
         detail = ("Listening   ·   Super + Shift + ] to mute" if session.overlay.mic
-                  else "Tap Actions   ·   Super + F8 for pictures   ·   Super + F9 to type")
+                  else "Tap Actions or press Super + F8")
+        if getattr(session.state, "reason", "") == "phone":
+            detail = "Choose on your phone   ·   Ctrl + Shift + F10 to stop"
         prefix = f"{count} steps complete   ·   " if count > 1 else ""
         session.overlay.show("done", prefix + (session.result or parts[-1].capitalize()), detail,
                              stage="Luna" if translated else "")
+    return True
 
 
 def hands_free(session, decoder, args):
@@ -451,11 +522,19 @@ def hands_free(session, decoder, args):
                 session.poll_stop = None
 
 
+_PAIR_AGAIN = object()
+
+
 def run(args):
     profile = None
     bridge = memory = None
     inventory_open = table_open = False
     last = -1
+    luna = getattr(args, "luna", False) is True
+    if luna:
+        print("Luna test • Every typed and spoken request goes to OpenAI. Audio stays local.\n"
+              "Stop is local. No offline fallback. Restart without --luna to return to normal.",
+              flush=True)
     with ExitStack() as stack:
         overlay = None
         if args.voice:
@@ -469,8 +548,12 @@ def run(args):
         if args.voice or args.pictures:
             from .overlay import Overlay
             overlay = stack.enter_context(Overlay())
+            overlay.luna = luna
+            overlay.showcase = getattr(args, "showcase", False) is True
         continuous = args.voice and not args.single
-        guard = stack.enter_context(Guard(voice=args.voice, pictures=args.pictures, hands_free=continuous))
+        origin = getattr(args, "companion", None)
+        guard = stack.enter_context(Guard(voice=args.voice, pictures=args.pictures, hands_free=continuous,
+                                          phone=bool(origin)))
         if overlay:
             from .pictures import Pictures
             pictures = Pictures(overlay, guard)
@@ -479,6 +562,11 @@ def run(args):
             stack.callback(pictures.close)
         feed = Feed(overlay)
         stack.callback(feed.remove)
+        if origin:
+            from .phone import serve
+            from .phone_terminal import PrivateTerminal
+            terminal = PrivateTerminal()
+            serve(origin, guard, overlay, feed, act)
         if args.arm:
             guard.select(args.arm)
         else:
@@ -493,6 +581,10 @@ def run(args):
                     feed.remove()
                 bridge = memory = None
                 inventory_open = table_open = False
+                if origin and st.phase == "idle" and st.foreground == "-" and terminal.requested():
+                    # Tear down the old guard and callbacks before the next
+                    # pairing. No pending choice or arm can cross this boundary.
+                    return _PAIR_AGAIN
             elif st.phase == "armed" and bridge:
                 try:
                     if inventory_open:
@@ -530,6 +622,7 @@ def run(args):
                 time.sleep(.10 if st.phase == "idle" else .065)
                 continue
             session = Session(guard, st, overlay)
+            session.luna = luna
             session.memory, session.bridge = memory, bridge
             session.inventory_open = inventory_open
             session.table_open = table_open
@@ -610,7 +703,7 @@ def run(args):
                         choice = pictures.choose(session)
                         text = choice.text if choice else ""
                         if choice:
-                            session.plan_target, session.tree_signature = choice.pin, choice.signature
+                            choice.bind(session)
                     else:
                         session.progress("Waiting for your command", "Typing")
                         text = command_bar(session)
@@ -627,8 +720,11 @@ def run(args):
                     session.check("finish", phase="armed")
                     guard.rpc(session.state.epoch, "voice-on")
                     continue
-                if text or choice:
-                    act(session, text, image, args, goal=choice.goal if choice else None)
+                if choice and choice.showcase and overlay.showcase:
+                    from .showcase import play
+                    play(session, choice.showcase, lambda cmd: execute(session, cmd, image, args))
+                elif text or choice:
+                    act(session, text, image, args, goal=choice.goal if choice else None, picture=choice is not None)
                 session.check("finish", phase="armed")
                 if args.arm:
                     return
@@ -653,17 +749,25 @@ def run(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="InputX • Minecraft Java single-player")
+    parser = argparse.ArgumentParser(description="InputX • Minecraft Java single-player", allow_abbrev=False)
     voice = parser.add_mutually_exclusive_group()
     voice.add_argument("--voice", action="store_true", help="Super+Shift+] toggles hands-free speech with a Wayland overlay")
     voice.add_argument("--pictures", action="store_true", help="touch and Super+F8 actions without loading speech")
+    voice.add_argument("--showcase", action="store_true", help="offer a locally confirmed five-minute Survival demo")
     voice.add_argument("--enroll-voice", action="store_true", help="learn your voice locally from four prompted phrases")
     voice.add_argument("--forget-voice", action="store_true", help="delete the local player voice profile")
     voice.add_argument("--voice-status", action="store_true", help="check player voice focus without opening the mic")
     voice.add_argument("--test-voice", action="store_true", help="try voice commands locally without controlling Minecraft")
     parser.add_argument("--single", action="store_true", help="Limit voice to one utterance per shortcut")
+    parser.add_argument("--companion", metavar="HTTPS_ORIGIN", nargs="?", const=True,
+                        help="pair with the supplied or locally configured site, then arm with Super+Shift+[")
+    parser.add_argument("--check-companion", metavar="HTTPS_ORIGIN", nargs="?", const=True,
+                        help="test the seven hosted Companion routes in an isolated session without Minecraft")
     voice.add_argument("--setup-voice", action="store_true", help="download and verify local speech and speaker models")
     parser.add_argument("--vision", action="store_true", help="allow sending selected game images, scene signals and unfamiliar command text to OpenAI")
+    parser.add_argument("--luna", action="store_true",
+                        help="test Luna on every typed and spoken request this session, including simple controls. "
+                             "Sends text to OpenAI, enables --vision and keeps Stop local")
     parser.add_argument("--debug", action="store_true", help="save the latest target preview locally")
     parser.add_argument("--arm", metavar="ID", help="run one rofi command on the specified focused Minecraft window and exit")
     parser.add_argument("--evidence", action="store_true", help="save local before/after game frames in .local/evidence")
@@ -671,6 +775,34 @@ def main():
     parser.add_argument("--probe", action="store_true", help="test local single-player window capture and pointer setup without moving")
     parser.epilog = "First run ./inputx --setup-voice for local speech."
     args = parser.parse_args()
+    if args.showcase:
+        if any(value not in (False, None) for name, value in vars(args).items() if name != "showcase"):
+            parser.error("Run ./showcase by itself for the offline presentation.")
+        args.pictures = True
+    if args.luna:
+        if (args.check or args.probe or args.setup_voice or args.enroll_voice or args.forget_voice
+                or args.voice_status or args.test_voice):
+            parser.error("--luna needs an interactive game session")
+        args.vision = True
+    if args.check_companion is not None:
+        if any(value not in (False, None) for key, value in vars(args).items() if key != "check_companion"):
+            parser.error("Run --check-companion by itself to keep the server check isolated")
+        from .phone_api import launch_origin
+        from .phone_check import run as check_companion
+        try:
+            url = launch_origin(args.check_companion, ROOT)
+        except ValueError as error:
+            parser.error(str(error))
+        return check_companion(url)
+    if args.companion is not None:
+        if (args.arm is not None or args.setup_voice or args.enroll_voice or args.forget_voice
+                or args.test_voice or args.voice_status or args.probe or args.check):
+            parser.error("--companion requires an interactive launch with local arming")
+        from .phone_api import launch_origin
+        try:
+            args.companion = launch_origin(args.companion, ROOT)
+        except ValueError as error:
+            parser.error(str(error))
     if args.enroll_voice or args.forget_voice or args.voice_status or args.test_voice:
         from . import speaker
         try:
@@ -722,7 +854,10 @@ def main():
     signal.signal(signal.SIGTERM, interrupt)
     signal.signal(signal.SIGHUP, interrupt)
     try:
-        return run(args)
+        while True:
+            result = run(args)
+            if result is not _PAIR_AGAIN:
+                return result
     except KeyboardInterrupt:
         return 0
     except (Fault, OSError, ValueError) as e:

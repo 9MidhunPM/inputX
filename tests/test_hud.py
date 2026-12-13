@@ -25,6 +25,21 @@ class Hud(unittest.TestCase):
             publish(self.bridge, "Making sticks   ·   1/2", "Crafting", point)
             self.assertEqual(self.bridge.connection.hud, "Crafting Making_sticks_-_1/2")
 
+    def test_long_directions_keep_whole_words_when_trail_needs_space(self):
+        title = "Walk to the nearest spruce tree and collect enough logs for your crafting table"
+        publish(self.bridge, title, "2/3 Walking", (1234567, 65, -1000000))
+        cue = self.bridge.connection.hud
+        view = dict(hudRouteVersion=1, x=1234567, y=64, z=-1000000)
+        path = [Segment(view["x"]+i,view["z"],64,"walk") for i in range(1,9)]
+        preview(self.bridge, view, path)
+        trail = self.bridge.connection.hud
+        self.assertLess(len(trail.split()[1]), len(cue.split()[1]))
+        for payload in (cue, trail):
+            caption = payload.split()[1].replace("_", " ")
+            self.assertTrue(caption.endswith("..."))
+            self.assertTrue(title.startswith(caption[:-3] + " "))
+            self.assertLessEqual(len(payload), 150)
+
     def test_route_matches_game_fixture_without_changing_goal(self):
         view = dict(hudRouteVersion=1, x=-1.5, y=64, z=.5)
         path = [Segment(.5,.5,64,"walk"), Segment(.5,1.5,65,"jump")]

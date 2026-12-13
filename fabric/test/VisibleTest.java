@@ -154,6 +154,43 @@ public final class VisibleTest implements BlockGetter {
         check(aim(tree) == null,"A nearer trunk occludes the same-species tree");
     }
 
+    private void tracking() {
+        blocks.clear();
+        var pin = new Terrain.TreeTrack();
+        BlockPos tree = new BlockPos(10,0,70);
+        trunk(tree, 6);
+        var hidden = new JsonObject();
+        hidden.addProperty("visible", false);
+        pin.observe(this, tree, false, hidden);
+        check(!hidden.has("id"), "Never identify a new hidden target");
+        var seen = new JsonObject();
+        pin.observe(this, tree, true, seen);
+        check(seen.get("height").getAsInt() == 6, "Measure visible trunk");
+        pin.observe(this, tree, false, hidden);
+        check(hidden.get("tracked").getAsBoolean() && !hidden.get("visible").getAsBoolean()
+                && hidden.get("id").getAsString().equals("spruce_log")
+                && hidden.get("height").getAsInt() == 6, "Hidden identity, no invented sight");
+        hidden = new JsonObject();
+        blocks.remove(tree.above(5));
+        pin.observe(this, tree, false, hidden);
+        trunk(tree, 6);
+        pin.observe(this, tree, false, hidden);
+        check(!hidden.has("tracked"), "Changed or restored trunk requires new visible selection");
+        pin.observe(this, tree, true, seen);
+        trunk(tree.east(), 6);
+        pin.observe(this, tree.east(), false, hidden);
+        check(!hidden.has("tracked"), "No neighboring substitution");
+        pin.observe(this, tree, true, seen);
+        pin.clear();
+        pin.observe(this, tree, false, hidden);
+        check(!hidden.has("tracked"), "No tracking across reset");
+        blocks.remove(tree.above());
+        pin.observe(this, tree, true, seen);
+        check(seen.get("height").getAsInt() == 1, "A visible stump reports the lost height");
+        pin.observe(this, tree, false, hidden);
+        check(!hidden.has("tracked"), "No tracking from a stump");
+    }
+
     public static void main(String[] args) {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
@@ -167,6 +204,7 @@ public final class VisibleTest implements BlockGetter {
         test.ridge();
         test.crowded();
         test.mixedForest();
+        test.tracking();
         System.out.println("InputX visible tree checks passed (" + test.checks + ")");
     }
 }

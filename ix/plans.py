@@ -4,6 +4,7 @@ import re
 import time
 
 from .commands import Command, FOLLOW_UPS, LIVESTOCK, parse, request_text
+from .intent_match import more_pieces
 
 
 _JOIN = re.compile(r"\b(?:and then|then|and)\b")
@@ -17,12 +18,25 @@ class LastTarget:
     world: int
     pin: tuple
     tree_signature: tuple | None
+    animal_aim: tuple | None = None
+
+
+@dataclass(frozen=True)
+class LastCobble:
+    expires: float
+    world: int
 
 
 def remember_target(session, command):
     """A successful local observation can name the next turn's subject."""
     pin = getattr(session, "plan_target", None)
     memory = getattr(session, "memory", None)
+    if command.action == "quarry" or command == Command("status", target="cobblestone"):
+        if memory is not None and session.bridge:
+            world = getattr(getattr(session.bridge, "connection", None), "world", None)
+            if type(world) is int:
+                memory.last_target = LastCobble(time.monotonic()+20, world)
+        return
     if (not session.bridge or memory is None or not isinstance(pin, tuple) or len(pin) != 2
             or pin[0] != command.target):
         return
@@ -31,32 +45,60 @@ def remember_target(session, command):
         signature = getattr(session, "tree_signature", None)
         if not isinstance(signature, tuple):
             return
-    elif command.target not in LIVESTOCK or command.action != "livestock":
+    elif command.target not in LIVESTOCK or not (command.action == "livestock" or
+                                                command.action == "animal" and command.after == "hit"):
         return
     world = session.bridge.connection.world
     if type(world) is int:
-        memory.last_target = LastTarget(time.monotonic()+20, world, pin, signature)
+        aim = getattr(session, "animal_aim", None) if command.target in LIVESTOCK else None
+        memory.last_target = LastTarget(time.monotonic()+20, world, pin, signature, aim)
 
 
-def resolve_follow_up(session, text):
+def take_reference(session):
     """Consume the last reference even on a failed or unrelated new request."""
     memory = getattr(session, "memory", None)
     last = getattr(memory, "last_target", None)
-    if isinstance(last, LastTarget):
+    if isinstance(last, (LastTarget, LastCobble)):
         memory.last_target = None
+        return last
+
+
+def resolve_follow_up(session, text):
+    return resolve_reference(session, text, take_reference(session))
+
+
+def resolve_reference(session, text, last):
+    """Check the reference against the current world after any online wait."""
     phrase = request_text(" ".join(text.casefold().split()).rstrip(".?!"))
+    count = more_pieces(phrase)
+    if count is not None:
+        if (not isinstance(last, LastCobble) or time.monotonic() >= last.expires
+                or getattr(getattr(session.bridge, "connection", None), "world", None) != last.world
+                or session.natural_request is True or session.verify_destination is True):
+            raise ValueError("What should I collect? Try “get some cobblestone”.")
+        return f"collect {count} more cobblestone"
     verb = FOLLOW_UPS.get(phrase)
     if not verb:
         return text
+    if verb in {"kill", "hit"} and (not isinstance(last, LastTarget)
+            or last.pin[0] not in LIVESTOCK or text.strip().endswith("?")):
+        raise ValueError("Name one farm animal first, such as “find the nearest sheep”.")
+    if session.natural_request is True or session.verify_destination is True:
+        raise ValueError("Name the tree or animal first, then say look at it or walk to it.")
+    bind_reference(session, last)
+    return f"{verb} that {last.pin[0]}"
+
+
+def bind_reference(session, last):
+    """Bind the consumed reference only after any online wait has finished."""
     if (not isinstance(last, LastTarget) or time.monotonic() >= last.expires
-            or not session.bridge or session.bridge.connection.world != last.world
-            or session.natural_request is True or session.verify_destination is True):
+            or not session.bridge or session.bridge.connection.world != last.world):
         raise ValueError("Name the tree or animal first, then say look at it or walk to it.")
     # The ordinary action must still find this exact entity or trunk in a
     # fresh observation. Never repeat the nearest-target search.
     session.plan_target = last.pin
     session.tree_signature = last.tree_signature
-    return f"{verb} that {last.pin[0]}"
+    session.animal_aim = last.animal_aim
 
 
 def _resolve(phrase: str, previous: Command | None) -> str:
@@ -94,7 +136,8 @@ def _canonical(phrase: str, command: Command) -> str:
     if command.action == "select":
         return f"select slot {command.target}"
     if command.action == "quarry":
-        return f"collect {command.target} cobblestone"
+        extra = " more" if command.after == "more" else ""
+        return f"collect {command.target}{extra} cobblestone"
     if 0 < command.degrees <= 90:
         verb = "turn" if command.action in {"left", "right"} else "look"
         return f"{verb} {command.action} {command.degrees} degrees"
@@ -231,7 +274,7 @@ def accepted_sequence(result: dict) -> str:
             weakest = min(weakest, score)
             if token in LIVESTOCK or token in {
                     "break", "place", "block", "mine", "dig", "harvest", "chop", "collect", "gather",
-                    "cut", "remove", "fell", "wood", "logs"}:
+                    "cut", "remove", "fell", "wood", "logs", "cobble", "cobblestone", "cobblestones"}:
                 strict = True
             if weakest < (.90 if strict else .85):
                 return ""

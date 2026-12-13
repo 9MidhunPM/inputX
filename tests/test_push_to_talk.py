@@ -89,6 +89,27 @@ class Decode(unittest.TestCase):
         noise.return_value.close.assert_called_once()
         resolve.assert_not_called()
 
+    def test_existing_quiet_margins_are_used_once_without_trimming_internal_pauses(self):
+        pcm = CLIP + bytes(9600)
+        audio = bytearray()
+        self.assertFalse(ptt._prepare(pcm, Mock(), audio))
+        self.assertEqual(audio, pcm)
+        # A quiet first word is still part of the input even when above
+        # the silence threshold by only a few samples.
+        audio.clear()
+        quiet = b"\x0c\x00" * 320 + pcm
+        self.assertFalse(ptt._prepare(quiet, Mock(), audio))
+        self.assertEqual(audio, bytes(6400) + quiet + bytes(9600))
+
+    def test_single_word_margins_keep_every_nonzero_sample_and_every_pause(self):
+        parts = b"\0\x01" + bytes(32000) + WORD + b"\x01\0"
+        padded = bytearray(bytes(16000) + parts + bytes(32000))
+        ptt._word_context(padded)
+        self.assertEqual(padded, bytes(6400) + parts + bytes(9600))
+        unpadded = bytearray(WORD)
+        ptt._word_context(unpadded)
+        self.assertEqual(unpadded, WORD)
+
     def test_silence_cannot_trigger_an_action(self):
         self.assertFalse(self.decode(bytes(32000))[0])
         self.decoder.start.assert_not_called()

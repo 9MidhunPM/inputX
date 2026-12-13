@@ -20,6 +20,32 @@ QUESTIONS = {
 
 
 class Questions(unittest.TestCase):
+    def test_offline_scene_uses_one_fabric_observation_and_keeps_vision_opt_in(self):
+        session = Mock(inventory_open=False, table_open=False)
+        session.profile.keys = {}
+        session.bridge.supports_routes = True
+        hit = dict(id="oak_log", distance=7.5)
+        session.bridge.read.return_value = dict(signals=dict(
+            crosshair=hit, ahead=dict(kind="drop", distance=1.0), entities=[]))
+        cmd = parse("What am I looking at?")
+        with patch("ix.vision.perform") as cloud:
+            execute(session, cmd, None, Mock(evidence=False, vision=False))
+            cloud.assert_not_called()
+            session.bridge.read.assert_called_once_with("pointed")
+            session.report.assert_called_once_with("Oak log · 7.5 blocks away   ·   Drop · 1 block ahead")
+            self.assertEqual(session.reading, hit)
+            session.press.assert_not_called()
+            execute(session, cmd, None, Mock(evidence=False, vision=True, debug=False))
+            cloud.assert_called_once_with(session, cmd, None, False)
+
+    def test_offline_scene_distinguishes_nearby_creatures_from_a_crosshair_hit(self):
+        sample = dict(crosshair=None, ahead=dict(kind="clear", distance=3), entities=[])
+        self.assertIn("Nothing under the crosshair", describe(sample, "scene"))
+        sample["entities"].append(dict(side="left", id="sheep", distance=5))
+        self.assertIn("Sheep on the left", describe(sample, "scene"))
+        sample["crosshair"] = dict(id="stone", distance=3)
+        self.assertEqual(describe(sample, "scene"), "Stone · 3.0 blocks away")
+
     def test_status_takes_one_local_sample_without_input(self):
         session = Mock(inventory_open=False, natural_request=False)
         session.bridge.read.return_value = dict(signals=dict(held="air", slot=2))

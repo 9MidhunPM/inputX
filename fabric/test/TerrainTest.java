@@ -16,6 +16,7 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.SegmentableBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
@@ -160,6 +161,45 @@ public final class TerrainTest implements BlockGetter {
             blocks.remove(floor.below());
             check(Terrain.groundAim(this, floor, eye, context, List.of()) == null, "Lost beach support");
         }
+    }
+
+    private void canopy() {
+        blocks.clear();
+        BlockPos floor = BlockPos.ZERO.below();
+        BlockState leaf = Blocks.OAK_LEAVES.defaultBlockState();
+        Terrain.Cell top = new Terrain.Cell('.', 0, 4, null, false);
+        // A forest spawn at the outermost supported edge of a crown.
+        for (int i = 0; i < 6; i++)
+            blocks.put(floor.east(i), leaf.setValue(LeavesBlock.DISTANCE, 6-i));
+        blocks.put(floor.east(6), Blocks.OAK_LOG.defaultBlockState());
+        column(top);
+        column(null, new AABB(BlockPos.ZERO));
+        put(1, Blocks.STONE);
+        column(null);
+        blocks.remove(BlockPos.ZERO.above());
+        put(0, Blocks.FIRE);
+        column(null);
+        blocks.remove(BlockPos.ZERO);
+        blocks.remove(floor.east(6));
+        column(null); // Stale distances after the tree was cut.
+        blocks.put(floor.east(6), Blocks.OAK_LOG.defaultBlockState());
+        blocks.remove(floor.east(3));
+        column(null);
+        blocks.clear();
+        blocks.put(floor, leaf.setValue(LeavesBlock.DISTANCE, LeavesBlock.DECAY_DISTANCE));
+        column(null);
+        BlockState permanent = leaf.setValue(LeavesBlock.PERSISTENT, true);
+        blocks.put(floor, permanent);
+        column(top);
+        blocks.put(floor, permanent.setValue(LeavesBlock.WATERLOGGED, true));
+        column(null);
+        blocks.put(floor, permanent);
+        put(0, Blocks.SAND);
+        column(null);
+        blocks.clear();
+        blocks.put(target, permanent);
+        check(Terrain.pointedRay(this, eye, Vec3.atCenterOf(target), context, end -> false) == null,
+                "Leaf support does not enable pointed-block interactions");
     }
 
     private void winter() {
@@ -354,6 +394,7 @@ public final class TerrainTest implements BlockGetter {
         TerrainTest test = new TerrainTest();
         test.surfaces();
         test.beach();
+        test.canopy();
         test.winter();
         test.landmarks();
         test.ground();

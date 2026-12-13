@@ -5,7 +5,7 @@ import QtTest
 import "../ix"
 
 Item {
-    width: 456; height: 620
+    width: 536; height: 620
     VoicePanel { id: panel }
 
     TestCase {
@@ -27,6 +27,38 @@ Item {
             panel.receive({mode: "off"})
             panel.gameWidth = 0
             panel.gameHeight = 0
+        }
+        function test_demo_progress_countdown_and_stop() {
+            const chapter = findChild(panel, "demoChapter")
+            const title = findChild(panel, "chapterTitle")
+            const clock = findChild(panel, "demoClock")
+            for (const width of [288, 456, 536]) {
+                panel.receive({mode: "busy", title: "Walking to the next viewpoint", armed: true,
+                    outcome: "Walking to the next viewpoint", verdict: "working", width: width,
+                    voiceEnabled: false, chapter: {label: "Explore and hunt", number: 4, total: 4, seconds: 65}})
+                panel.receive(update)
+                tryCompare(chapter, "visible", true)
+                compare(panel.sourceLabel, "Demo")
+                compare(clock.text, "1:05")
+                compare(title.text, "4/4    Explore and hunt")
+                verify(!title.truncated)
+                verify(title.x + title.width <= clock.x)
+            }
+            tryCompare(clock, "text", "1:04", 1800)
+            panel.receive({mode: "stopped", title: "Controls released"})
+            verify(!chapter.visible)
+            compare(panel.sourceLabel, "Local")
+            compare(panel.demoSeconds, 0)
+        }
+        function test_distant_tree_is_separate_from_interaction_reach() {
+            panel.receive({mode: "done", title: "Facing the oak tree canopy", armed: true})
+            panel.receive({mode: "signals", signals: Object.assign({}, update.signals,
+                {crosshair: null, ahead: {kind: "clear"}})})
+            const reach = findChild(panel, "reachText")
+            tryCompare(reach, "text", "Nothing in reach")
+            verify(!reach.truncated)
+            panel.receive(update)
+            verify(reach.text.includes("Oak log"))
         }
         function test_result_persists_until_next_command() {
             const phrase = "look at a sheep"
@@ -227,6 +259,18 @@ Item {
             verify(!hint.visible && !trace.visible)
             compare(mic.text, "Mic off")
         }
+        function test_luna_test_mode_tracks_actual_requests() {
+            panel.receive({mode: "ready", width: 280, source: "Local", lunaTest: true})
+            compare(panel.sourceLabel, "Luna test")
+            verify(!panel.luna && !panel.mic)
+            panel.receive({mode: "busy", width: 280, source: "Luna", lunaTest: true})
+            compare(panel.sourceLabel, "Luna")
+            verify(panel.luna && panel.working)
+            panel.receive({mode: "ready", width: 280, source: "Phone"})
+            compare(panel.sourceLabel, "Phone")
+            panel.receive({mode: "ready", width: 280, source: "Local"})
+            compare(panel.sourceLabel, "Local")
+        }
         function test_expiry() {
             panel.receive({mode: "busy", width: 280, armed: true, source: "Luna",
                            stage: "Verifying", title: "Checking the crosshair on the tree",
@@ -274,6 +318,37 @@ Item {
             panel.receive({mode: "done", armed: true})
             panel.receive(move)
             compare(panel.goal, null)
+        }
+        function test_picture_navigation_data() {
+            return [280, 340, 380, 456, 536].map(w => ({tag: w + "px", width: w}))
+        }
+        function test_picture_navigation(data) {
+            panel.gameWidth = data.width === 536 ? 1920 : data.width + 28
+            panel.gameHeight = 600
+            panel.receive({mode: "busy", width: data.width, armed: true, voiceEnabled: false,
+                           stage: "Walking", title: "House", outcome: "House", verdict: "working",
+                           detail: "Tap Stop or press Ctrl + Shift + F10"})
+            const view = destination(117.5)
+            view.signals.ahead = {kind: "blocked", distance: 2.5}
+            panel.receive(view)
+            waitForRendering(panel)
+            const direction = findChild(panel, "goalDirection")
+            const name = findChild(panel, "goalName")
+            const risk = findChild(panel, "context")
+            verify(!findChild(panel, "micState").visible)
+            verify(!findChild(panel, "heardText").visible)
+            verify(!findChild(panel, "feedback").visible)
+            verify(!name.truncated && !risk.truncated)
+            verify(risk.text.includes("Obstacle") && risk.text.includes("2.5"))
+            compare(name.text, "Oak door")
+            verify(direction.text.includes("Right") && direction.text.includes("117.5"))
+            compare(findChild(panel, "goalArrow").rotation, 37)
+            verify(!findChild(panel, "stopShortcut").truncated)
+            verify(panel.aside || panel.height <= panel.centreLimit)
+            panel.receive(update)
+            verify(!findChild(panel, "destination").visible)
+            compare(direction.text, "")
+            compare(name.text, "")
         }
         function test_collapse() {
             panel.receive({mode: "done", armed: true, title: "Facing the tree"})

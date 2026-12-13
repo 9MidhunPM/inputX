@@ -82,14 +82,19 @@ final class Visible {
                 && camera.getCullFrustum().pointInFrustum(target.x,target.y,target.z);
     }
 
-    boolean obstructed(Vec3 surface) {
+    boolean loaded(Vec3 surface) {
         // A missing intermediate chunk would otherwise look like clear air.
         var end = BlockPos.containing(surface);
         var origin = BlockPos.containing(eye);
         for (int x = Math.min(origin.getX(),end.getX())>>4; x <= Math.max(origin.getX(),end.getX())>>4; x++)
             for (int z = Math.min(origin.getZ(),end.getZ())>>4; z <= Math.max(origin.getZ(),end.getZ())>>4; z++)
-                if (mc.level.getChunkSource().getChunkNow(x,z) == null) return true;
-        return blocked(eye,surface) || !camera.position().equals(eye) && blocked(camera.position(),surface);
+                if (mc.level.getChunkSource().getChunkNow(x,z) == null) return false;
+        return true;
+    }
+
+    boolean obstructed(Vec3 surface) {
+        return !loaded(surface) || blocked(eye,surface)
+               || !camera.position().equals(eye) && blocked(camera.position(),surface);
     }
 
     private boolean blocked(Vec3 from, Vec3 surface) {

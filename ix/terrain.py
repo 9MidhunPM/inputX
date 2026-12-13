@@ -6,6 +6,10 @@ import math
 from .desktop import Fault
 
 
+class StartBlocked(Fault):
+    """The current map cannot establish a walkable starting position."""
+
+
 @dataclass(frozen=True)
 class Segment:
     x: float
@@ -14,9 +18,39 @@ class Segment:
     kind: str
 
 
+class RouteHistory:
+    """Remember intermediate destinations for just one approach, never walkable tiles."""
+
+    def __init__(self):
+        self.waypoint = None
+        self.observations = set()
+
+    def remember(self, grid, height, waypoint):
+        self.observations.add((grid.x0, grid.z0, grid.x1, grid.z1, height))
+        self.waypoint = (waypoint, grid.floor[waypoint]) if waypoint else None
+
+    def explored(self, grid, cell, margin):
+        """Was the area beyond this edge already inside an earlier scan?"""
+        x, z = cell
+        y = grid.floor[cell]
+        # Look one column past the map, including the braking margin on ice.
+        if x == grid.x0 + margin:
+            x = grid.x0 - 1
+        elif x == grid.x1 - margin:
+            x = grid.x1 + 1
+        if z == grid.z0 + margin:
+            z = grid.z0 - 1
+        elif z == grid.z1 - margin:
+            z = grid.z1 + 1
+        # A vertical limit that used to be inside a previous four-block
+        # scan is not a new way down just because the player jumped up.
+        return any(x0 <= x <= x1 and z0 <= z <= z1 and abs(y-h) < 3.875
+                   for x0, z0, x1, z1, h in self.observations)
+
+
 _FACING = {(1, 0): "east", (0, 1): "south", (-1, 0): "west", (0, -1): "north"}
 _DIRECTIONS = (*_FACING, (1, 1), (-1, 1), (-1, -1), (1, -1))
-_EXTRA = {"walk": 0, "step": .25, "jump": 2., "drop": 1.25}
+_EXTRA = {"walk": 0, "step": .25, "jump": 2., "drop": 1.25, "terrace": 1.5}
 
 
 def _cell(point):
@@ -52,7 +86,8 @@ def _swept(a, b, radius=.3):
 
 
 class _Grid:
-    def __init__(self, view):
+    def __init__(self, view, *, terraces=False):
+        self.terraces = terraces
         self.floor, self.ceiling = {}, {}
         self.x0, self.z0 = view["x0"], view["z0"]
         rows = view["terrain"]
@@ -113,6 +148,33 @@ class _Grid:
                    y-1 <= self.floor[c] <= y+.125 and self.ceiling[c] >= y+1.8
                    for c in _swept(point, _center(cell)))
 
+    def retreat(self, point, y, anchor):
+        """Move inward on a tile already supporting part of the player's feet."""
+        if anchor not in self.floor or anchor not in _swept(point, point):
+            return False
+        height = self.floor[anchor]
+        if abs(height-y) > .125:
+            return False
+        # The footprint must keep overlapping this tile all the way in.
+        # An unknown column might be a hazard, not merely a lower step.
+        return all(c in self.floor and c not in self.stairs and c not in self.ice
+                   and height-1 <= self.floor[c] <= height
+                   and self.ceiling[c] >= max(y, height)+1.8
+                   for c in _swept(point, _center(anchor)))
+
+    def start(self, point, y):
+        origin = _cell(point)
+        if origin in self.floor:
+            if abs(self.floor[origin]-y) <= (.5 if origin in self.stairs else .125):
+                return origin
+            if self.floor[origin] < y:
+                # Minecraft can still be grounded up to 0.30 blocks past
+                # the edge. The center column alone then reports a drop.
+                for anchor in sorted(_swept(point, point), key=lambda c: math.dist(point, _center(c))):
+                    if self.retreat(point, y, anchor):
+                        return anchor
+        raise StartBlocked("No clear step here. Move onto open, level ground and try again.")
+
     def edge(self, a, b):
         if a not in self.floor or b not in self.floor:
             return None
@@ -143,8 +205,14 @@ class _Grid:
         # A landing at the lip of a hole isn't safe. Reserve the next column
         # for residual horizontal movement before and just after landing.
         beyond = b[0]+dx, b[1]+dz
-        if (beyond not in self.floor or beyond in self.stairs or beyond in self.ice
-                or abs(self.floor[beyond]-self.floor[b]) > .125):
+        if beyond not in self.floor or beyond in self.stairs or beyond in self.ice:
+            return None
+        runout = self.floor[beyond]-self.floor[b]
+        if self.terraces and dy == -1 and runout == -1:
+            # A dry staircase of full blocks has a second, checked landing.
+            # Stop on the FIRST one. Never assume the staircase continues.
+            return "terrace" if self.ceiling[beyond] - self.floor[a] >= 1.8 else None
+        if abs(runout) > .125:
             return None
         if dy > 0:
             # ~1.25 block jump apex plus the player's 1.8 block height.
@@ -192,18 +260,20 @@ def _segments(grid, start, cells):
     return result
 
 
-def plan(view, x, z, radius, *, target_y=None):
+def plan(view, x, z, radius, *, target_y=None, history=None):
     """Return a path to the approach radius or a reachable observation edge."""
     if (not all(math.isfinite(v) for v in (x,z,radius)) or not 0 <= radius <= 10
             or target_y is not None and not math.isfinite(target_y)):
         raise Fault("Invalid destination")
     if view.get("flying") or not view.get("grounded", True):
         raise Fault("Stand on solid ground before walking")
-    grid = _Grid(view)
+    grid = _Grid(view, terraces=history is not None)
     position, goal = (view["x"], view["z"]), (x,z)
-    origin, destination = _cell(position), _cell(goal)
-    if origin not in grid.floor or abs(grid.floor[origin]-view["y"]) > (.5 if origin in grid.stairs else .125):
-        raise Fault("I couldn't confirm your footing")
+    origin, destination = grid.start(position, view["y"]), _cell(goal)
+    prefix = []
+    if origin != _cell(position):
+        position = _center(origin)
+        prefix.append(Segment(*position, grid.floor[origin], "walk"))
     focus = view.get("focus") or {}
     # Low foliage may touch the trunk on all sides. Ignore it only in
     # the gap *after* stopping, never for the swept body or any step.
@@ -233,7 +303,7 @@ def plan(view, x, z, radius, *, target_y=None):
                    for c in _swept(point, goal, .001))
 
     if reached(position):
-        return []
+        return prefix
     # On ice, retain the outermost ring for the wider swept body check.
     margin = 1 if grid.ice else 0
     distant = not (grid.x0+margin <= destination[0] <= grid.x1-margin
@@ -247,7 +317,9 @@ def plan(view, x, z, radius, *, target_y=None):
         length = min(distance-radius, horizon*distance/max(abs(dx),abs(dz)))
         endpoint = position[0]+length*dx/distance, position[1]+length*dz/distance
         if length > .1 and grid.flat(position,endpoint):
-            return [Segment(*endpoint,grid.floor[_cell(endpoint)],"walk")]
+            if history:
+                history.remember(grid, view["y"], None)
+            return prefix + [Segment(*endpoint,grid.floor[_cell(endpoint)],"walk")]
 
     def boundary(cell):
         if distant and (cell[0] in (grid.x0+margin,grid.x1-margin)
@@ -257,7 +329,14 @@ def plan(view, x, z, radius, *, target_y=None):
         if target_y is None or abs(target_y-view["y"]) < 4:
             return False
         change = grid.floor[cell] - view["y"]
-        return abs(change) >= 3.875 and change*(target_y-view["y"]) > 0
+        if abs(change) >= 3.875 and change*(target_y-view["y"]) > 0:
+            return True
+        # On consecutive drops the lowest visible tile must remain in
+        # reserve. Re-scan from the step just above it to see the runout.
+        if grid.terraces and target_y < view["y"] and change <= -3:
+            return any(grid.floor.get((cell[0]+dx,cell[1]+dz)) == grid.floor[cell]-1
+                       for dx,dz in _FACING)
+        return False
 
     def estimate(cell):
         return max(0., math.dist(_center(cell), goal) - radius)
@@ -267,17 +346,26 @@ def plan(view, x, z, radius, *, target_y=None):
     queue = [(estimate(origin), estimate(origin), 0., origin)]
     frontier = None
     frontier_score = math.inf
+    previous = None
     while queue:
         _, _, cost, a = heappop(queue)
         if cost != best[a]:
             continue
         if reached(_center(a)):
+            if history:
+                history.remember(grid, view["y"], None)
             break
+        if history and a != origin and history.waypoint == (a, grid.floor[a]):
+            # Only a waypoint reached by THIS search is eligible. A new
+            # obstruction can change the route or discard the waypoint.
+            previous = a
         if a != origin and boundary(a):
             # The cheapest edge of a frozen lake may lead away from the
             # hillside. Count the climbs still needed beyond this map, too.
             delta = 0. if target_y is None else target_y-grid.floor[a]
             score = cost + 1.35*estimate(a) + abs(delta)*_EXTRA["jump" if delta > 0 else "drop"]
+            if history and history.explored(grid, a, margin):
+                score += max(grid.x1-grid.x0, grid.z1-grid.z0)
             if score < frontier_score:
                 frontier, frontier_score = a, score
         for dx,dz in _DIRECTIONS:
@@ -294,14 +382,22 @@ def plan(view, x, z, radius, *, target_y=None):
                 remaining = estimate(b)
                 heappush(queue, (new+remaining, remaining, new, b))
     else:
+        if previous is not None:
+            frontier = previous
         if frontier is None:
+            if history and canopy and abs(target_y - view["y"]) >= 2:
+                direction = "below" if target_y < view["y"] else "above"
+                raise Fault(f"The trunk is {abs(target_y - view['y']):.0f} blocks {direction} you. "
+                            "No path here. Try a tree on your level.")
             raise Fault("I couldn't find a safe way through")
+        if history:
+            history.remember(grid, view["y"], frontier)
         a = frontier
     cells = []
     while a is not None:
         cells.append(a)
         a = parent[a]
-    return _segments(grid, position, cells[::-1])
+    return prefix + _segments(grid, position, cells[::-1])
 
 
 def ice_coast(before, view, ux, uz, speed=None, *, released=False):
@@ -375,7 +471,7 @@ def validate(view, start, seg):
     if (view.get("flying") or view.get("world") != start.get("world")
             or view.get("tick",0) < start.get("tick",0)):
         return False
-    grid = _Grid(view)
+    grid = _Grid(view, terraces=seg.kind == "terrace")
     src, dst = (start["x"],start["z"]), (seg.x,seg.z)
     a, b = _cell(src), _cell(dst)
     if grid.floor.get(b) != seg.y:
@@ -390,6 +486,9 @@ def validate(view, start, seg):
     if abs(mx*dz-mz*dx)/length > .18 or not -.12 <= progress <= length+.48:
         return False
     if seg.kind == "walk":
+        if a != b and dst == _center(b) and b in _swept(src, src) and a in grid.floor and grid.floor[a] < seg.y-.125:
+            return (start.get("grounded") is True and view.get("grounded") is True
+                    and grid.retreat(src, start["y"], b) and grid.retreat(here, view["y"], b))
         if a == b and a in grid.stairs:
             return _cell(here) == a and abs(view["y"]-seg.y) <= .5
         if a == b and dst == _center(a) and _cell(here) == a:
@@ -401,7 +500,7 @@ def validate(view, start, seg):
     # A center line can stay inside its tolerance while a shoulder moves
     # beyond the narrow landing strip. Check the body at its actual position.
     beyond = 2*b[0]-a[0], 2*b[1]-a[1]
-    allowed = {a,b,beyond} if seg.kind in {"jump","drop"} else {a,b}
+    allowed = {a,b,beyond} if seg.kind in {"jump","drop","terrace"} else {a,b}
     if not set(_swept(here,here)) <= allowed:
         return False
     low, high = sorted((grid.floor[a],seg.y))

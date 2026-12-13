@@ -18,6 +18,10 @@ class BlockedEntrance(Fault):
     """An unsuitable place to begin, distinct from invalid or stale observations."""
 
 
+class DeadEnd(Fault):
+    """A checked passage has no unused exit. Observation errors never qualify."""
+
+
 @dataclass(frozen=True)
 class Leg:
     direction: tuple[int, int]
@@ -167,7 +171,7 @@ def flat_run(path):
     return pairs
 
 
-def choose_heading(terrain, view, stair, level, *, extended=False):
+def choose_heading(terrain, view, stair, level, *, extended=False, avoid=()):
     """Prefer a descent, then consider only independently verified level passages."""
     grid = _Grid(terrain)
     x,y,z = stair.path[-1]
@@ -176,6 +180,7 @@ def choose_heading(terrain, view, stair, level, *, extended=False):
             or grid.ceiling[here] < y+1.8):
         raise Fault("I need solid footing to dig. Move off the edge, ice or stairs.")
     reserved = _reserved(stair.path)
+    reserved.update(avoid)
     direct = _headings(view, level, stair.path[-1], reserved)
     preferred = stair.direction
 
@@ -230,8 +235,10 @@ def choose_heading(terrain, view, stair, level, *, extended=False):
         raise Fault("There's no room to jump back up at this turn. Say get back to the surface.")
     if flat >= MAX_BYPASS:
         raise Fault(f"After {2*flat} blocks at Y {y}, there's still no step down. Say get back to the surface.")
-    raise Fault(f"I need two clear spaces with solid ground at Y {y-1} for the next landing. "
-                "Say get back to the surface.")
+    message = "No new landing here without risking the way back. Say get back to the surface."
+    if extended and isinstance(view.get("quarry"), list) and isinstance(view.get("tunnel"), list):
+        raise DeadEnd(message)
+    raise Fault(message)
 
 
 def nearby_start(terrain, level=False):
@@ -243,7 +250,10 @@ def nearby_start(terrain, level=False):
     required = y + (1.8 if level else 2.08)
     choices = []
     for dx, dz in _NAMES:
-        for distance in (1, 2):
+        # After crafting under a low canopy the first two walkable tiles
+        # often lack jumping clearance. Look just past them on the same
+        # continuous, level strip. Never skip an unseen or blocked cell.
+        for distance in range(1, 5):
             dest = x + dx*distance, z + dz*distance
             center = dest[0]+.5, dest[1]+.5
             if (grid.floor.get(dest) != y or dest in grid.ice or dest in grid.stairs
@@ -263,5 +273,5 @@ def nearby_start(terrain, level=False):
                 angle = abs((math.degrees(math.atan2(-u,v))-terrain["yaw"]+180)%360-180)
                 headings.append((-open_tiles, angle))
             if headings:
-                choices.append((min(headings), distance, dest))
+                choices.append((distance > 2, min(headings), distance, dest))
     return min(choices)[-1] if choices else None

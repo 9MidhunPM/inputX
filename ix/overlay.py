@@ -42,6 +42,10 @@ class Overlay:
         self.foreground = "-"
         self.pictures = None
         self.voice_enabled = True
+        self.phone = False
+        self.luna = False
+        self.showcase = False
+        self.chapter = None
         self.next_layout = 0.
         self.error = ""
         self._clear_feedback()
@@ -95,12 +99,25 @@ class Overlay:
 
     def place(self, state):
         monitor, x, y, game_width, _ = game_geometry(state)
-        width = min(456, game_width - 28)
+        width = min(536 if game_width >= 1280 else 456, game_width - 28)
         if width < 280:
-            raise Fault("Make Minecraft a little wider for voice controls")
+            raise Fault("Make Minecraft a little wider for InputX controls")
         self.placement = dict(monitor=monitor, width=width,
                               left=max(0, x + (game_width-width)//2), top=max(0, y + 16))
         self.next_layout = time.monotonic() + .75
+
+    def phone_mode(self, enabled, state=None):
+        """Keep emergency Stop on the laptop during an explicitly armed phone session."""
+        if enabled:
+            if (not state or not state.focused or state.foreground != state.window
+                    or state.phase != "armed" or state.reason != "phone" or self.mic):
+                raise Fault("Companion needs the focused game with the microphone off")
+            self.phone = True
+            self.sync(state, True)
+        elif self.phone:
+            self.phone = self.armed = False
+            self.foreground = "-"
+            self.show("off")
 
     def sync(self, state, changed):
         """Display availability only over a foreground single-player window."""
@@ -134,8 +151,9 @@ class Overlay:
                 return
             moved = old != self.placement
         self.foreground = state.foreground
+        ready_hint = "Ready for a new command   ·   Mic off" if self.voice_enabled else "Tap Actions to choose again"
         if changed and self.error:
-            self.show("error", self.error, "Ready for a new command   ·   Mic off")
+            self.show("error", self.error, ready_hint)
             self.error = ""
         elif changed and state.reason in {"live-on", "live-off"}:
             detail = "Ready for a new command   ·   Mic off"
@@ -146,14 +164,24 @@ class Overlay:
             self.show("ready", "GPT-Live enabled" if self.live else "Local speech enabled", detail)
         elif changed and state.reason == "mic-off":
             self.show("ready", "Microphone off", "Super + Shift + ] to listen   ·   Super + F9 to type")
+        elif (changed and state.phase == "idle" and state.reason == "focus-lost"
+              and not self.phone and self.verdict in {"done", "goal", "error", "stopped"}):
+            # A later keyboard layer (e.g. a screenshot picker) can disarm an
+            # idle controller while the game is still visible. Do not replace
+            # the result of a request which has already ended.
+            self.show("ready", "Controls released", ready_hint)
         elif changed and state.phase == "idle" and state.reason in _INTERRUPTIONS:
-            self.show("error", _INTERRUPTIONS[state.reason], "Controls stopped   ·   Mic off")
+            self.show("error", _INTERRUPTIONS[state.reason],
+                      "Controls stopped   ·   Mic off" if self.voice_enabled else "Controls stopped")
         elif changed and state.phase == "idle" and state.reason in {"stopped", "manual-input"}:
             title = "Stopped for manual input" if state.reason == "manual-input" else "Controls released"
-            self.show("stopped", title, "Ready for a new command   ·   Mic off")
+            self.show("stopped", title, ready_hint)
         elif state.phase == "idle" and (changed or arrived):
-            self.show("ready", "Hold [ and ] to talk" if self.voice_enabled else "Tap Actions or press Super + F8",
-                      "Local speech   ·   Mic off" if self.voice_enabled else "Picture controls   ·   Offline")
+            if self.showcase:
+                self.show("ready", "Super + F8   ·   Choose a playthrough", "Five-minute demo   ·   Offline")
+            else:
+                self.show("ready", "Hold [ and ] to talk" if self.voice_enabled else "Tap Actions or press Super + F8",
+                          "Local speech   ·   Mic off" if self.voice_enabled else "Choose a picture to begin")
         elif moved or arrived:
             self.show("idle")
 
@@ -162,19 +190,30 @@ class Overlay:
             self._clear_feedback()
         elif mode in ("done", "error", "stopped"):
             self.outcome, self.verdict = title[:260], mode
-        elif mode == "busy" and self.verdict == "working":
+            # A completed Guide request can still have every task outstanding.
+            if mode == "done" and stage == "Goal":
+                self.verdict = "goal"
+        elif mode == "busy" and (self.verdict == "working" or self.phone):
+            self.verdict = "working"
             self.outcome = title[:260]
         if self.mic and mode == "busy" and detail == "Ctrl + Shift + F10 to stop":
             detail = "Say stop or press Ctrl + Shift + F10"
+        elif (self.phone or not self.voice_enabled) and mode == "busy" and detail == "Ctrl + Shift + F10 to stop":
+            detail = "Tap Stop or press Ctrl + Shift + F10"
         # Session.progress can prepend a step counter to the stage.
         cloud = stage == "Luna" or mode == "busy" and stage.endswith(("Luna", "Vision", "Verifying"))
         event = dict(self.placement, mode=mode, title=title[:260], detail=detail[:120], level=level,
                      transcript=self.transcript, transcriptLabel=self.transcript_label,
                      outcome=self.outcome, verdict=self.verdict, available=self.foreground != "-",
-                     focusPaused=self.focus_paused,
+                     focusPaused=self.focus_paused, voiceEnabled=self.voice_enabled and not self.phone,
                      voiceFocus=self.focus_voice, filtering=self.filtering, expanded=self.expanded,
-                     source="Luna" if cloud else "Local",
+                     source="Phone" if self.phone else "Luna" if cloud else "Local",
+                     lunaTest=self.luna and not self.phone,
                      armed=self.armed, live=self.live, mic=self.mic or mode == "listen", stage=stage[:18])
+        if self.chapter and mode == "busy":
+            label, number, total, until = self.chapter
+            event["chapter"] = dict(label=label, number=number, total=total,
+                                    seconds=max(0, int(until-time.monotonic()+.999)))
         self._send(event)
 
     def signals(self, sample):

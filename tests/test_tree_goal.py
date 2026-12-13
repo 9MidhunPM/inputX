@@ -174,6 +174,43 @@ class TreeGoal(unittest.TestCase):
         for p, size in zip(target.aim, self.image.size):
             self.assertAlmostEqual(p, size/2)
 
+    def test_recenter_the_same_oak_when_a_clearer_leaf_enters_the_frame(self):
+        # At the edge of the view only the side of this distant crown is
+        # visible. After panning, Fabric can see a higher patch of the same oak.
+        oak = dict(trunk(0, -19, 9.35), y=5, height=6, id="oak_log",
+                   crown=True, aimX=-1., aimZ=-17.)
+        scene = Scene(oak)
+        scene.supports_routes = True
+        scene.view.update(yaw=-954., pitch=0.)
+        self.session.plan_target = ("tree", (0, 5, -19))
+        def after(view):
+            view["trees"][0].update(aimX=.5, aim=10.72)
+            view["trees"].insert(0, dict(oak, x=2, z=-9))
+        scene.after = after
+        self.execute(scene, "look at that oak tree")
+        self.assertEqual(scene.actions, ["face", "face"])
+        self.assertEqual(self.session.plan_target, ("tree", (0, 5, -19)))
+        self.assertAlmostEqual(abs(scene.view["yaw"]), 180.)
+        self.session.report.assert_called_once_with("Facing the oak tree canopy   ·   Trunk 20 blocks away")
+
+    def test_moving_leaf_never_overrides_manual_turn_or_causes_a_loop(self):
+        for manual in (True, False):
+            with self.subTest(manual=manual):
+                tree = dict(trunk(2, 17, 5.), crown=True, aimX=1., aimZ=16.)
+                scene = Scene(tree)
+                scene.supports_routes = True
+                self.session.plan_target = None
+                def after(view):
+                    if manual:
+                        view["yaw"] += 4
+                    if len(scene.actions) % 2:
+                        view["trees"][0]["aimX"] += 1.
+                scene.after = after
+                with self.assertRaisesRegex(Fault, "crosshair"):
+                    self.execute(scene, "look at that tree")
+                self.assertEqual(scene.actions, ["face"] * (1 if manual else 2))
+                self.session.report.assert_not_called()
+
     def test_find_previews_without_any_input(self):
         scene = Scene(trunk())
         with patch("ix.tree_goal.preview") as preview:

@@ -13,7 +13,8 @@ import urllib.request
 import zipfile
 
 from .commands import (ANIMAL_COMMANDS, DIRECTIONS, DISPLAY, FOLLOW_UPS, LIVESTOCK, NUMBERS, NUMBER_WORDS,
-                       POINTED_COMMANDS, SHORTCUTS, STATUS_QUESTIONS, everyday, parse, request_text)
+                       POINTED_COMMANDS, SHORTCUTS, STATUS_QUESTIONS, animal_command, everyday, parse,
+                       request_text)
 from .desktop import Fault
 from .profile import ROOT
 
@@ -119,6 +120,12 @@ SURVIVAL_PHRASES = [
       for verb in ("walk to that", "look at that", "face that", "go to the", "approach the", "find that")],
     *[f"{verb} the {which} {species}" for species in LIVESTOCK
       for which in ("nearest", "closest") for verb in ("find", "walk to", "look at", "face")],
+    *[f"{verb} {article} {species}" for species in LIVESTOCK
+      for verb in ("kill", "attack", "take down", "hit") for article in ("that", "the")],
+    "kill a sheep", "kill the nearest cow", "attack the closest sheep", "go kill that pig",
+    "hit that pig once", "finish off that sheep", "finish that sheep off", "take that sheep down",
+    "hunt down a cow", "slay the sheep", "kill that sheep over there",
+    "walk to the nearest sheep and kill it", "chase that pig and attack it",
     "collect some wood from that tree", "collect wood from that tree", "collect more wood",
     "collect some wood", "collect more wood with that axe", "collect wood with the axe",
     "chop down that tree", "chop that tree", "harvest wood from that tree",
@@ -162,6 +169,7 @@ PHRASES = [
     "jump", "walk forward", "move forward", "move backwards", "move backward", "walk backwards",
     "turn left", "turn right", "look up", "look down", "open inventory", "stop",
     "what am i looking at", "find a tree", "find the tree", "look at that tree", "face that tree",
+    "look around for a tree", "look around for trees", "scan for a tree", "scan for trees",
     "look at the tree", "approach that tree", "look towards that water", "look at that water",
     "walk to that tree", "walk to the tree", "walk towards that tree", "approach the tree",
     "go to that tree", "go to the tree", "take me to that tree",
@@ -202,7 +210,42 @@ PHRASES = [
 
 # Include both polite forms and words that can reverse a command's meaning.
 GOAL_REQUESTS = ("what was i doing", "continue my task", "guide me", "help me", "do it")
+# Train whole requests, especially "first pickaxe" (otherwise heard as
+# "first pig axe") and the three distinct assistance levels.
+_GOAL_NAMES = ("make my first pickaxe", "craft my first pickaxe", "collect wood",
+               "collect some wood", "prepare basic survival resources", "return home")
+_GOAL_EXAMPLES = [
+    *_GOAL_NAMES,
+    *[f"{mode} {name}" for mode in ("guide me", "guide me to", "help me", "help me to", "do it")
+      for name in _GOAL_NAMES],
+    "save this spot as home", "save this as home", "save my home", "set home", "set my home",
+    # Keep "back home" distinct from "mark home" and preserve longer phrases.
+    *(["save home", "this is home remember this spot"] * 3),
+    *(["take me back home"] * 6),
+    "don't save home", "don't set home", "don't help me", "do not continue my task", "tell me",
+    "get started", "what should i do first", "what should i do next", "what do i need for a pickaxe",
+    # Balance the many competing "tell me" and "take me" examples.
+    *(["help me"] * 16),
+]
+_COBBLE_EXAMPLES = [
+    "get some cobblestone", "get me some cobblestone", "mine cobblestone", "collect cobblestone",
+    "mine some cobblestone", "get cobble", "mine cobble", "get some cobble", "get me some cobble",
+    "get more cobblestone", "get a few cobblestones", "i need some cobblestone", "gather some cobble",
+    "dig down for cobblestone", "mine down to get cobblestone", "dig until i have six cobblestone",
+    "get enough cobblestone for a furnace", "get enough cobble for a stone pickaxe",
+    "get cobblestone for a stone axe", "get cobble for stone tools", "get three more cobblestone",
+    "get five more", "mine some more", "get some more", "get more", "get two more",
+    "how much cobble do i have", "do i have any cobblestone", "check my cobblestone",
+    "don't get cobblestone", "don't mine cobblestone", "do not get more", "never dig for cobblestone",
+]
 TASK_REQUESTS = [
+    *_COBBLE_EXAMPLES, "get ready to mine", "prepare for mining", "get me a pickaxe",
+    # Balance the additional "mine <material>" pairs against the short descent.
+    "mine down", "mine down",
+    "start digging down", "start mining down", "dig stairs down", "mine down here",
+    "dig down one step", "mine down two levels", "dig down two blocks", "mine down three steps",
+    "mine two blocks down", "dig three levels down", "mine four steps down", "dig down four blocks",
+    "mine down one step", "mine down two blocks", "dig down two steps", "mine down four levels",
     *[f"{verb} {action} down" for verb in ("keep", "continue", "resume")
       for action in ("digging", "mining")],
     "keep digging deeper", "dig a little deeper", "continue the staircase",
@@ -218,6 +261,9 @@ TASK_REQUESTS = [
     "walk over to that tree then look up", "bring me closer to that sheep",
 ]
 REQUESTS = [*GOAL_REQUESTS, "can you", "could you", "would you", "can you please", "could you please", "please go to",
+            "could you take down", "could you please attack", "kill it", "attack it", "hit it",
+            "quickly kill the sheep", "the sheep that's closest to me", "the cow right there",
+            "the chicken in my view", "the pig i'm pointing at",
             "hey luna", "luna please", "luna jump", "luna stop", "luna turn left", "luna turn right",
             *[f"luna {direction}" for direction in DIRECTIONS],
             "could you tell me", "can you tell me", "please tell me", "tell me whether",
@@ -291,7 +337,10 @@ REJECT = ["do not", "do not jump", "do not walk forward", "don't", "don't walk",
           *[f"{prefix} kill {article} animal" for article in ("a", "an")
             for prefix in ("do not", "don't", "never", "say", "please", "can you")],
           "walk to that animal", "face that animal", "walk to that horse",
-          *[f"kill that {species}" for species in LIVESTOCK],
+          "don't kill the sheep", "do not kill that cow", "never attack that pig", "don't hit that chicken",
+          "shear that sheep", "shear the sheep", "heal the sheep", "keep that sheep", "feed the sheep",
+          "say kill the sheep", "pet that sheep", "help that sheep", "kill those sheep", "kill that ship",
+          "keep it", "get it", "heal it", "don't kill it", "do not hit it",
           "don't mine down", "do not mine down", "mine straight down", "don't mine down here", "never mine down",
           "mind down", "my down", "mind down here", "mind down now",
           "don't collect wood", "don't chop that tree", "don't place the crafting table",
@@ -350,17 +399,25 @@ CONNECTORS = [
 # "mine" and its short forms are already represented by "mine that block"
 # and "mine this block". Extra end-of-phrase counts compete with "mine down".
 _EXAMPLES = [p for p in PHRASES if p not in {"mine", "mine this", "mine that"}]
+# Vosk learns word-pair frequencies from the examples. Keep "and a pickaxe"
+# distinct from "and axe" in long recipes as the animal vocabulary grows.
+# Weight this connector only, retaining all target confidence checks.
+_RECIPE_WEIGHT = ["and a pickaxe"] * 12
 GRAMMAR = json.dumps(_EXAMPLES + REQUESTS + REJECT + CONNECTORS + ["[unk]"] + ANGLE_EXAMPLES
-                     + QUESTIONS + TASK_REQUESTS).encode("ascii")
+                     + QUESTIONS + TASK_REQUESTS + _RECIPE_WEIGHT + _GOAL_EXAMPLES).encode("ascii")
 
 # A compact contrast set for final consonants. In the larger grammar "now"
 # competes strongly with "down", especially in two-word commands.
 _SHORT = ("turn left", "turn right", "look up", "look down", "dig down", "mine down")
-_SHORT_GRAMMAR = json.dumps([
+_SHORT_EXAMPLES = [
     *_SHORT, "mine", "mind", "my down", "mind down", "line down", "lie down",
     "sit down", "take down", "never mind", "do not", "not", "never", "no", "don't",
     "stop", "jump", "[unk]",
-]).encode("ascii")
+]
+_SHORT_GRAMMAR = json.dumps(_SHORT_EXAMPLES).encode("ascii")
+# Give "town" a chance to win on its own acoustic evidence. This grammar
+# can veto a proposed descent, never supply a missing verb or direction.
+_TOWN_CONTRAST = json.dumps(_SHORT_EXAMPLES + ["mine town"]).encode("ascii")
 
 # Put near-homophones in direct competition instead of autocorrecting the
 # transcript. In particular, "mine" must win against ordinary single words.
@@ -375,6 +432,70 @@ _MINING_GRAMMAR = json.dumps([
     "break that block", "walk to that block", "dirt box", "my net", "my block", "dig now",
     "my down", "mind down", "mine the dirt box", "[unk]",
 ]).encode("ascii")
+
+_COBBLE_GRAMMAR = json.dumps([
+    *_COBBLE_EXAMPLES, "get", "get some", "mine", "mine down", "my", "mind", "mine stone",
+    "mine these blocks", "mine dirt", "find cobblestone", "don't", "no", "stop", "never",
+    "how much", "count", "look down", "look at cobblestone", "planks", "wood", "diamonds",
+    *[f"get {n} cobblestone" for n in NUMBER_WORDS if NUMBER_WORDS[n] <= 19], "[unk]",
+]).encode("ascii")
+
+# Competing nouns for one whole-turn check. Including word, wool and locks
+# lets the audio reject a proposed collection, even after a grammar match.
+_WOOD_VERBS = ("collect", "gather", "get", "bring", "fetch")
+_WOOD_GRAMMAR = json.dumps([
+    *[f"{verb} {noun}" for verb in _WOOD_VERBS
+      for noun in ("wood", "logs", "some wood", "some logs", "more wood", "more logs")],
+    *[f"{verb} wood {tail}" for verb in ("collect", "gather", "get", "bring")
+      for tail in ("for me", "please", "with my axe", "from that tree", "from the nearest tree",
+                   "from the ground", "now", "here")],
+    "connect logs", "select logs", "collect locks", "collect blocks", "connect wood", "collect food",
+    "collect wool", "get wool", "get food", "words", "work", "collect dirt", "get cobblestone",
+    "go", "cancel", "not", "no", "stop", "never", "don't", "don't collect wood", "do not collect wood",
+    "never mind", "ignore", "[unk]", "word", "good", "collect good",
+    "select wood", "select logs", "select wood please", "collect wood", "collect logs", "get wood",
+    "choose wood", "select slot", "select one", "select wool", "select word", "don't select wood",
+    "select the wood", "pick up the wood", "select some wood", "collect some wood", "collect more wood",
+    "select more wood", "correct wood", "collected wood", "connect wood", "connect the wood", "please collect wood",
+]).encode("ascii")
+
+
+def wood_retry(heard, spoken, confidence, *, direct):
+    """Nominate a full transcript for acoustic verification, never a new phrase."""
+    if type(confidence) not in (int, float) or not .55 <= confidence <= 1:
+        return ""
+    if direct:
+        # A clipped first syllable can make "collect" sound like "select".
+        # At least one pass must contain the entire collection request. The
+        # contrast grammar then has to favor it over the competing verb.
+        for candidate, other in ((heard, spoken), (spoken, heard)):
+            if candidate in {"collect wood", "collect logs", "collect some wood"}:
+                rest = candidate.removeprefix("collect ")
+                if other in {"select " + rest, "connect " + rest}:
+                    return candidate
+    verb, _, noun = heard.partition(" ")
+    if verb not in _WOOD_VERBS or noun not in {"wood", "logs", "some wood", "some logs", "more wood", "more logs"}:
+        return ""
+    if spoken == heard:
+        return heard
+    if (confidence >= .95 and noun.endswith("wood")
+            and spoken in {heard[:-4] + "word", heard[:-4] + "words"}):
+        return heard
+    return ""
+
+
+def verify_wood(decoder, pcm, candidate, *, strong_first_pass):
+    from .parakeet import retime
+    clip = retime(pcm, .97)
+    if not clip:
+        return False
+    result = decoder._recognize(clip, _WOOD_GRAMMAR)
+    if not _valid_words(result) or result["text"] != candidate:
+        return False
+    scores = [w["conf"] for w in result["result"]]
+    # Only a strong first pass can corroborate a less certain final vowel.
+    return min(scores[:-1]) >= .90 and scores[-1] >= (.65 if strong_first_pass else .90)
+
 
 def _valid_words(result):
     if not isinstance(result, dict):
@@ -406,10 +527,11 @@ def _needs_break_confirmation(text):
     return False
 
 
-_RESOURCE_WORDS = {"diamond", "diamonds", "digging", "mining", "tunnel", "tunneling", "tunnelling",
+_RESOURCE_WORDS = {"diamond", "diamonds", "cobble", "cobblestone", "cobblestones", "digging", "mining", "tunnel", "tunneling", "tunnelling",
                    "excavate", "excavating"}
 _UNSAFE_RETRY = _RESOURCE_WORDS | {
-    "kill", "animal", "horse", "break", "dig", "mine", "mind", "cut", "chop", "fell",
+    "kill", "attack", "hit", "slay", "hunt", "animal", "horse",
+    "break", "dig", "mine", "mind", "cut", "chop", "fell",
     "harvest", "collect", "gather", "remove", "place", "plant",
 }
 
@@ -448,19 +570,37 @@ def accepted(result):
     if not _valid_words(result):
         return ""
     words = result["result"]
+    # Match assistance levels before request_text strips "help me" as a
+    # polite prefix. A one-step goal must never become an instant action.
+    from .goals import match
+    goal = match(result["text"])
+    if goal:
+        # Preserve the standalone control thresholds. Naming a goal and
+        # asking for an action in the same turn needs every word at .90.
+        threshold = .75 if goal[1] in {"guide", "status", "preview"} or goal == ("", "help") else .90
+        return result["text"] if min(w["conf"] for w in words) >= threshold else ""
     phrase = request_text(result["text"])
-    if phrase in FOLLOW_UPS:
+    from .intent_match import more_pieces
+    if more_pieces(phrase) is not None:
         return phrase if min(w["conf"] for w in words) >= .90 else ""
+    if phrase in FOLLOW_UPS:
+        threshold = .95 if FOLLOW_UPS[phrase] in {"kill", "hit"} else .90
+        return phrase if min(w["conf"] for w in words) >= threshold else ""
     if phrase == "what am ahead":
         # "am" and "is" compete acoustically. Only this complete, read-only
         # question can use the correction and both key words must be clear.
         return "what is ahead" if min(w["conf"] for w in words if w["word"] != "am") >= .80 else ""
-    if phrase in GOAL_REQUESTS:
-        threshold = .90 if phrase in {"continue my task", "do it"} else .75
-        return phrase if min(w["conf"] for w in words) >= threshold else ""
-    if {"animal", "kill"} & set(phrase.split()):
-        # Check the unmodified transcript and require all three words, including the article.
-        return phrase if result["text"] in ANIMAL_COMMANDS and min(w["conf"] for w in words) >= .95 else ""
+    animal = animal_command(result["text"])
+    if animal:
+        # A generic request still requires all three exact words. When a
+        # species is named, articles may vary but the action, selector and
+        # species have to be clear in the complete local transcript.
+        optional = set()
+        if animal.target:
+            optional = {"a", "the", "that", "this", "please", "can", "could", "would", "you", "go"}
+        if all(w["conf"] >= .95 for w in words if w["word"] not in optional):
+            return result["text"]
+        return ""
     if phrase in DIRECTIONS:
         if not re.match(r"^(?:(?:hey|okay|ok) )?luna ", result["text"]) or min(w["conf"] for w in words) < .90:
             return ""
@@ -482,6 +622,8 @@ def accepted(result):
         from .plans import accepted_sequence
         return accepted_sequence(result)
     action = command.action
+    if action == "animal":
+        return ""  # No retry of a rejected animal request with a prefix removed.
     if action == "display" and command.target in {"focus_off", "focus_on"}:
         return ""
     if (phrase not in PHRASES and phrase not in ANGLES
@@ -524,7 +666,7 @@ def accepted(result):
     # Changing a block needs a clear verb and object. Sound-alikes such as
     # "play" and "place" can score well on the rest of the phrase.
     if (command.target == "pointed" or action in {"select", "break", "place", "place_table", "mine", "quarry",
-                                                  "diamonds", "harvest", "livestock"}) and min(significant) < .90:
+                                                  "diamonds", "harvest", "livestock", "scan_trees"}) and min(significant) < .90:
         return ""
     if min(significant) < .60 or sum(significant)/len(significant) < .83:
         return ""
@@ -561,8 +703,9 @@ class Decoder:
 
     def prepare(self):
         from . import speaker
-        from .parakeet import prepare
+        from .parakeet import prepare, prepare_biased
         self.enhanced = prepare() is not None
+        prepare_biased()
         speaker.prepare()
 
     def start(self, *, stop_only=False):
@@ -603,19 +746,21 @@ class Decoder:
             if exact and not self.enhanced and _needs_break_confirmation(exact):
                 exact = ""
             self.mining_match = False
+            short_check = None
             if not exact and self.heard in _SHORT and getattr(self, "_clip", None):
                 # Never supply a new verb or change a direction. The complete
                 # phrase must agree and the first verb must already be clear.
                 verb, direction = result["result"]
                 if verb["conf"] >= .90 and direction["conf"] >= .40:
-                    other = self._recognize(bytes(self._clip), _SHORT_GRAMMAR)
-                    if (_valid_words(other) and other["text"] == self.heard
-                            and other["result"][0]["conf"] >= .60
-                            and other["result"][1]["conf"] >= (.75 if direction["conf"] >= .65 else .90)):
+                    short_check = self._recognize(bytes(self._clip), _SHORT_GRAMMAR)
+                    if (_valid_words(short_check) and short_check["text"] == self.heard
+                            and short_check["result"][0]["conf"] >= .60
+                            and short_check["result"][1]["conf"] >= (.75 if direction["conf"] >= .65 else .90)):
                         exact = self.heard
-            if exact and exact.startswith(("mine", "dig ")) and getattr(self, "_clip", None):
-                grammar = _SHORT_GRAMMAR if exact == "mine down" else _MINING_GRAMMAR
-                check = self._recognize(bytes(self._clip), grammar)
+            if exact and ("cobble" in exact or exact.startswith(("mine", "dig "))) and getattr(self, "_clip", None):
+                grammar = (_COBBLE_GRAMMAR if "cobble" in exact else
+                           _SHORT_GRAMMAR if exact == "mine down" else _MINING_GRAMMAR)
+                check = short_check if short_check is not None else self._recognize(bytes(self._clip), grammar)
                 if _valid_words(check) and check["text"] == self.heard:
                     scores = [w["conf"] for w in check["result"]]
                     self.mining_match = min(scores) >= .90
@@ -626,6 +771,20 @@ class Decoder:
                             self.mining_match = scores[0] >= .75
                         elif exact == "mine down":
                             self.mining_match = scores[0] >= .60 and scores[1] >= .95
+                    # Without open-vocabulary dictation, require the smaller
+                    # grammar to distinguish the verb from "mind". Preserve
+                    # the direction check from the short-command pass above.
+                    if exact == "mine down" and not self.enhanced:
+                        self.mining_match = (scores[0] >= .68 and
+                                             scores[1] >= (.75 if result["result"][1]["conf"] >= .65 else .90))
+            if exact == "mine down" and not self.enhanced and not self.mining_match:
+                exact = ""
+            if exact == "mine down" and getattr(self, "_clip", None):
+                contrast = self._recognize(bytes(self._clip), _TOWN_CONTRAST)
+                if (not _valid_words(contrast) or _veto(contrast["text"])
+                        or (contrast["text"].endswith(" town") and contrast["result"][-1]["conf"] >= .85)):
+                    self.mining_match = False
+                    exact = ""
             self.hint = "" if exact else navigation_hint(result)
             return exact
         finally:

@@ -153,3 +153,45 @@ class Controls(unittest.TestCase):
         with self.assertRaises(Cancelled):
             move(self.session, device, -500, 0)
         self.assertEqual(device.move.call_count, len(calls))
+
+
+class TimedTravel(unittest.TestCase):
+    def setUp(self):
+        state = State.decode("IX|2|running|18000035|123|selected|-|yes|off|18000035")
+        self.guard = Mock()
+        self.guard.rpc.return_value = state
+        self.session = Session(self.guard, state)
+        self.session.bridge = Mock(has_signals=True)
+        self.clock = 0.
+        self.enterContext(patch("ix.desktop.time.monotonic", lambda: self.clock))
+        self.session.wait = self.wait
+
+    def wait(self, seconds):
+        self.clock += seconds
+
+    def position(self, x, **changes):
+        return dict(dict(x=x, z=5., tick=100+round(self.clock*20), world=8, grounded=True), **changes)
+
+    def test_wall_releases_early_after_forward_motion(self):
+        self.session.bridge.read.side_effect = lambda: self.position(min(1., self.clock*4))
+        with self.assertRaisesRegex(Fault, "blocked"):
+            self.session.press("w", 3, travel=True)
+        self.assertLess(self.clock, 1.)
+        self.assertEqual([c.args[1] for c in self.guard.rpc.call_args_list], ["hold", "renew", "up"])
+
+    def test_moving_walk_uses_requested_time_with_observation_cost(self):
+        def sample():
+            self.clock += .05
+            return self.position(self.clock*4)
+        self.session.bridge.read.side_effect = sample
+        self.session.press("s", 2, travel=True)
+        self.assertAlmostEqual(self.clock, 2.05)
+        self.assertEqual(self.guard.rpc.call_args.args, (2, "up"))
+
+    def test_no_renewal_on_lost_world_or_stale_frame(self):
+        for bad in (self.position(1.), self.position(1., world=10, tick=107), Fault("Offline")):
+            self.guard.reset_mock()
+            self.session.bridge.read.side_effect = [self.position(0.), bad]
+            with self.assertRaises(Fault):
+                self.session.press("a", 2, travel=True)
+            self.assertEqual([c.args[1] for c in self.guard.rpc.call_args_list], ["hold", "up"])

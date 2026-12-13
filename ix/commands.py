@@ -87,6 +87,7 @@ FOLLOW_UPS = {
     "go to it": "walk to", "walk to it": "walk to", "move to it": "walk to",
     "approach it": "walk to", "take me to it": "walk to",
     "find it": "find", "where is it": "find", "where's it": "find",
+    "kill it": "kill", "hit it": "hit", "attack it": "hit",
 }
 NUMBERS = "one two three four five six seven eight nine ten".split()
 _WORDS = NUMBERS + "eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
@@ -105,11 +106,6 @@ _RECIPES = {
 _TABLE = r"(?:(?:the|that|this|my) )?crafting table"
 _PICK = r"(?:a )?(?:wooden )?pick ?axe"
 _THEN = r"(?:and then|and|then)"
-_COUNT = r"(?:[1-9]|1[0-6]|[a-z]+)"
-_QUARRY = re.compile(
-    rf"(?:collect|mine|gather) (?:"
-    rf"(?:at ?least )?({_COUNT}) (?:(?:pieces|blocks) of )?cobble ?stone|"
-    rf"cobble ?stone,? (?:at ?least )?({_COUNT})(?: of it)?)")
 
 # Match the natural log IDs observed by the 26.4 companion. In particular
 # oak, dark oak and pale oak must never match each other by suffix.
@@ -207,19 +203,10 @@ def _survival(text: str) -> Command | None:
         return Command("tools", target=tool[1] + "_" + tool[2].replace(" ", ""))
     if re.fullmatch(r"(?:make|craft) (?:an? )?iron pick ?axe", text):
         return Command("tools", target="iron_pickaxe")
-    if text in {"mine down", "dig down", "mine a staircase down", "dig a staircase down"}:
-        return Command("mine")
-    quarry = _QUARRY.fullmatch(text)
-    if quarry:
-        word = quarry[1] or quarry[2]
-        count = int(word) if word.isdigit() else NUMBER_WORDS.get(word, 0)
-        if not 1 <= count <= 16:
-            raise ValueError("Choose one to sixteen cobblestone")
-        return Command("quarry", target=str(count))
     if re.fullmatch(r"(?:get|go|take me|return) (?:back )?to (?:the )?surface", text):
         return Command("surface")
-    if re.fullmatch(r"this is home,? remember this spot|(?:mark|remember|set) "
-                    r"(?:this spot|here|this) as (?:my )?home|mark home", text):
+    if re.fullmatch(r"this is home,? remember this spot|(?:mark|remember|set|save) "
+                    r"(?:this spot|here|this) as (?:my )?home|(?:mark|save|set) (?:my )?home(?: here)?", text):
         return Command("mark_home")
     if re.fullmatch(r"(?:take me|go|walk) (?:back )?home|return (?:to )?home", text):
         return Command("home")
@@ -234,6 +221,82 @@ def request_text(text: str) -> str:
     text = re.sub(r"^(?:(?:can|could|would|will) (?:you|u) |i (?:want|need) you to |"
                   r"(?:help me|please help me) )?(?:please[, ]+)?(?:just )?", "", text)
     return re.sub(r"[, ]+please$", "", text)
+
+
+# Treat a walk followed by an interaction with the same animal as one
+# pursuit. Never extract it from an unrelated instruction, list or negation.
+_ANIMAL_VERB = r"(?P<verb>kill|slay|take down|take out|finish off|hunt down|attack|hit)"
+_ANIMAL_NOUN = (r"(?:(?:the|that|this|a|one|that one) )?(?:(?P<near>nearest|closest|nearby) )?"
+                rf"(?P<kind>{'|'.join(LIVESTOCK)})"
+                r"(?: (?:right )?(?:over there|there|in front of (?:me|us|you)|ahead|"
+                r"(?:that )?i(?:'m| am) (?:looking|pointing|aiming) at|"
+                r"(?P<relative>closest to me|nearest to me|near me|nearby)))?")
+_HUNT = re.compile(rf"(?:(?:go|go ahead|go over|come over|run over|walk over)(?: and)? )?"
+                   rf"{_ANIMAL_VERB} {_ANIMAL_NOUN}(?: for me)?")
+_APPROACH_ANIMAL = re.compile(rf"(?:{_APPROACH}|(?:run|get) (?:(?:over|up) )?to|go after|find|chase) {_ANIMAL_NOUN}"
+                              rf",? (?:and(?: then)?|then|to) {_ANIMAL_VERB} it(?: for me)?")
+
+
+def _animal_request(text):
+    text = re.sub(r"^(?:would|do) you mind (killing|attacking|hitting)\b",
+                  lambda m: {"killing": "kill", "attacking": "attack", "hitting": "hit"}[m[1]], text)
+    text = request_text(text.rstrip(".!?").replace("’", "'"))
+    return re.sub(r"^i(?:'d| would) like you to (?:please )?", "", text)
+
+
+def animal_command(text: str) -> Command | None:
+    """Parse an explicit request about one farm animal, keeping the species."""
+    text = " ".join(text.casefold().split())
+    if text.rstrip(".!") in ANIMAL_COMMANDS:
+        return Command("animal")
+    if text.endswith("?") and not re.match(r"^(?:can|could|would|will) (?:you|u) ", text):
+        return None
+    phrase = _animal_request(text)
+    phrase = re.sub(r"^(take|finish) (.+) (down|off|out)$",
+                    lambda m: f"{m[1]} {m[3]} {m[2]}", phrase)
+    phrase = re.sub(r"\b(take|finish) it (out|down|off)$", r"\1 \2 it", phrase)
+    if phrase.startswith(("hit ", "attack ")):
+        phrase = phrase.removesuffix(" once")
+    match = _HUNT.fullmatch(phrase) or _APPROACH_ANIMAL.fullmatch(phrase)
+    if not match:
+        return None
+    return Command("animal", target=match["kind"],
+                   selector="nearest" if match["near"] or match["relative"] else "",
+                   after="hit" if match["verb"] in {"hit", "attack"} else "")
+
+
+def animal_intent(text: str) -> Command | None:
+    """Independent evidence for an unfamiliar request translated by Luna.
+
+    Allow conversational wording around the verb and subject. Reject
+    quantities, alternate actions, qualifiers we can't verify and negation.
+    """
+    phrase = " ".join(text.casefold().replace("’", "'").split())
+    if phrase.endswith("?") and not re.match(r"(?:can|could|will|would) you ", phrase):
+        return None
+    phrase = _animal_request(phrase).replace(",", " ")
+    phrase = re.sub(r"\b(?:take (?:out|down)|finish off|hunt down|slay)\b", "kill", phrase)
+    words = phrase.split()
+    verbs = [w for w in words if w in {"hit", "attack", "kill"}]
+    kinds = [w for w in words if w in LIVESTOCK]
+    if len(verbs) != 1 or len(kinds) != 1 or words.index(verbs[0]) >= words.index(kinds[0]):
+        return None
+    index = words.index(verbs[0])
+    # Require an imperative after stripping a polite request. In particular,
+    # "can I kill the sheep" and "I see you hit that pig" are not orders.
+    lead = {"please", "just", "quickly", "go", "ahead", "over", "and", "then", "there",
+            "walk", "run", "head", "up", "move", "get", "now", "right"}
+    if set(words[:index]) - lead:
+        return None
+    target = {"a", "this", "that", "the", "please", "you", "over", "there", "here", "right",
+              "now", "for", "me", "my", "in", "of", "front", "us", "one", "closest", "nearest",
+              "nearby", "near", "to", "that's", "is", "which", "can", "see", "we", "i", "am",
+              "i'm", "looking", "at", "pointing", "aiming", "screen", "view", "crosshair", "quickly"}
+    if set(words[index+1:]) - target - set(kinds):
+        return None
+    nearest = {"closest", "nearest", "nearby", "near"}.intersection(words)
+    return Command("animal", target=kinds[0], selector="nearest" if nearest else "",
+                   after="hit" if verbs[0] in {"attack", "hit"} else "")
 
 
 def everyday(text):
@@ -295,9 +358,9 @@ def parse(text: str) -> Command:
     if len(text) > 180:
         raise ValueError("Command too long")
     text = " ".join(text.casefold().split())
-    # Only a standalone instruction, before removing polite prefixes or question marks.
-    if text.rstrip(".!") in ANIMAL_COMMANDS:
-        return Command("animal")
+    animal = animal_command(text)
+    if animal:
+        return animal
     text = everyday(request_text(text.rstrip(".?!")))
     # Correct only target words, never guess a verb, a quantity or a negation.
     text = re.sub(r"\b(?:cloest|closeest|closet|closeset|clostest) tree\b", "closest tree", text)
@@ -314,6 +377,10 @@ def parse(text: str) -> Command:
         return Command("display", target="focus_off" if text in {"voice focus off", "standard mic"} else "focus_on")
     if text in STATUS_QUESTIONS:
         return Command("status", target=STATUS_QUESTIONS[text])
+    if re.fullmatch(r"(?:how (?:much|many) (?:cobble(?: ?stones?)?)(?: (?:do i have|have i got|are left))?"
+                    r"|(?:check|count|show)(?: me)? (?:my |the )?cobble(?: ?stones?)?"
+                    r"|do i have (?:any )?cobble(?: ?stones?)?)", text):
+        return Command("status", target="cobblestone")
     if text in {"look straight ahead", "look forward", "level the camera", "center the camera",
                 "reset my view", "look straight"}:
         return Command("orient", target="level")
@@ -338,6 +405,8 @@ def parse(text: str) -> Command:
               "what am i looking at": "describe"}
     if text in simple:
         return Command(simple[text])
+    if text in {"look around for a tree", "look around for trees", "scan for trees", "scan for a tree"}:
+        return Command("scan_trees")
     from .intent_match import offline
     resource = offline(text)
     if resource:

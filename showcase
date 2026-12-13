@@ -1,0 +1,28 @@
+#!/bin/sh
+# A presentation starts only after local confirmation inside Minecraft.
+set -eu
+cd -- "$(dirname -- "$0")"
+usage() {
+    printf '%s\n' 'Usage: ./showcase [--rehearse]' \
+        'Live: focus a private Survival world, press Super+F8, choose Survival run and confirm.' \
+        'Explore only leaves blocks and animals alone. Both modes need Minecraft in focus.' \
+        'Stop: Ctrl+Shift+F10. Exit the launcher with Ctrl+C in its terminal.' \
+        'Rehearse: simulated Minecraft only. No microphone, game controls or internet.'
+}
+case "$#:${1:-}" in
+    0:)
+        printf '%s\n' 'InputX  •  Five-minute showcase  •  Offline  •  Mic off' \
+            'Use a private test world. Survival run changes blocks, crafts and hunts up to 3 adult farm animals.' \
+            'In first person, press Super+F8 → Survival run → Yes, do it.' \
+            'Keep Minecraft focused. Ctrl+Shift+F10 stops immediately.'
+        exec ./inputx --showcase ;;
+    1:--rehearse)
+        python=python3
+        if [ -x .venv/bin/python ]; then python=.venv/bin/python; fi
+        echo 'InputX  •  Rehearsal with simulated game observations and a virtual clock'
+        exec "$python" -m unittest -b tests.test_showcase tests.test_starter_journey \
+            tests.test_demo_crafting tests.test_resource_language.Outcomes \
+            tests.test_mining tests.test_animal_routes tests.test_demo_routes ;;
+    1:-h|1:--help) usage ;;
+    *) usage >&2; exit 2 ;;
+esac

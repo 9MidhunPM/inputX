@@ -54,10 +54,16 @@ def _select(view, pin=None, *, harvesting=False, selector="", species=""):
             if pin == ("tree", (t["x"], t["y"], t["z"])):
                 return t
         raise Fault("The selected tree changed between steps")
+    if harvesting and selector == "nearest" and candidates:
+        # Only a fresh request for wood can skip unsuitable trunks. Never
+        # redirect a pinned tree or substitute a neighbor for a pointed one.
+        candidates = [t for t in candidates if "id" not in t or tree_species(t["id"])]
+        if not candidates:
+            raise Fault("I can't see a tree with unstripped logs. Try another view.")
     if not candidates:
         if species:
             raise Fault(f"I can't see any {species.replace('_', ' ')} trees. Try another view.")
-        raise Fault("I can't see a tree in the loaded view. Aim at its trunk or leaves")
+        raise Fault("I can't see a tree in this view. Try “look around for a tree”.")
     hit = view.get("hit")
     if selector == "nearest":
         # Crown aim coordinates can move as leaves obscure a trunk. Measure
@@ -198,6 +204,42 @@ def _stride(view, tree, stop, size, fov):
     raise Fault("The route to the tree is blocked or uneven")
 
 
+def scan(session, bridge):
+    """An explicit, camera-only search. Never turn back after cancellation."""
+    from .travel import _angle as yaw_error, _at, _safe
+    start = view = bridge.read("trees")
+    _safe(start)
+    if not start["grounded"]:
+        raise Fault("Stand still before looking around.")
+
+    def turn_to(yaw, pitch):
+        nonlocal view
+        session.check()
+        bridge.rotate(yaw, pitch)
+        current = bridge.read("trees")
+        _safe(current)
+        if (current["world"] != start["world"] or current["tick"] <= view["tick"]
+                or not current["grounded"] or math.dist(_at(current), _at(start)) > .08
+                or abs(yaw_error(current["yaw"], yaw)) > .6 or abs(current["pitch"] - pitch) > .6):
+            raise Fault("The view changed. I stopped looking around.")
+        view = current
+
+    for i in range(6):
+        session.progress(f"Looking for a tree   ·   {i+1}/6", "Scanning")
+        if i or not view["trees"] and abs(start["pitch"]) > 5:
+            turn_to(start["yaw"] + 60*i, 0.)
+        if view["trees"]:
+            # Leave the player looking at the actual view that contains
+            # trees. Choosing or harvesting one requires another command.
+            nearest = min(view["trees"], key=lambda t: math.hypot(_distance(view, t), t["y"] - view["y"]))
+            label = (tree_species(nearest.get("id")).replace("_", " ") + " tree").strip()
+            distance = math.hypot(_distance(view, nearest), nearest["y"] - view["y"])
+            session.report(f"{label.capitalize()} in view   ·   {distance:.1f} blocks away")
+            return
+    turn_to(start["yaw"], start["pitch"])
+    session.report("No trees in sight. Try a different spot.")
+
+
 def perform(session, bridge, cmd, image, debug):
     if (cmd.target != "tree" or cmd.action not in {"face", "find", "approach"}
             or cmd.after and (cmd.action != "approach" or cmd.after != "up")):
@@ -234,8 +276,17 @@ def perform(session, bridge, cmd, image, debug):
     def align():
         if _angle(view, tree) > .4:
             session.progress("Looking at the tree", "Aiming")
+            aimed = tree
             bridge.face(*_center(tree))
             observe()
+            # Fabric can now see a different part of a crown that was at
+            # the screen edge. Only refine a *completed* turn on this same
+            # trunk. A manual turn or a moving aim point gets no further tries.
+            if (routed and _angle(view, tree) > .7 and _angle(view, aimed) <= .7
+                    and (aimed.get("crown") or tree.get("crown")) and _center(aimed) != _center(tree)):
+                session.check()
+                bridge.face(*_center(tree))
+                observe()
         if _angle(view, tree) > .7:
             raise Fault("I couldn't confirm the tree at the crosshair")
 
@@ -268,8 +319,10 @@ def perform(session, bridge, cmd, image, debug):
 
     if routed and cmd.action == "approach":
         from .travel import approach
-        view = approach(session, bridge, tree, "tree", clearance())
-        tree = dict(view["focus"], height=tree["height"])
+        # travel rechecks foliage on each terrain sample. The initial crown
+        # may give way to a completely clear view of the trunk as we walk.
+        view = approach(session, bridge, tree, "tree", 3.25)
+        tree = {"height": tree["height"], **view["focus"]}
         if _identity(tree) != identity:
             raise Fault("The selected tree changed during the approach")
         verify_bark()
@@ -287,7 +340,9 @@ def perform(session, bridge, cmd, image, debug):
     if cmd.action == "face":
         if routed:
             verify_bark()
-        session.report(f"Facing the {label}")
+        distance = round(math.hypot(_distance(view, tree), tree["y"] - view["y"]))
+        target = label + (" canopy" if tree.get("crown") else "")
+        session.report(f"Facing the {target}   ·   Trunk {distance} block{'s' if distance != 1 else ''} away")
         return
 
     def verify():

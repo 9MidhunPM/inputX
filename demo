@@ -1,0 +1,39 @@
+#!/bin/sh
+# Default to the local picture board. Pair a phone only on explicit request.
+set -eu
+cd -- "$(dirname -- "$0")"
+usage() {
+    printf '%s\n' 'Usage: ./demo [--voice] [--companion [https://HOST]]' \
+        '       ./demo --auto      Five-minute offline Survival showcase' \
+        '       ./demo --rehearse' \
+        'Default: offline pictures. Super+F8 opens Actions. Ctrl+Shift+F10 stops.' \
+        'Rehearsal uses simulated game observations and an in-memory phone relay.'
+}
+mode=--pictures
+case "${1:-}" in
+    --help|-h) usage; exit 0 ;;
+    --auto) shift; exec ./showcase "$@" ;;
+    --rehearse)
+        [ "$#" = 1 ] || { usage >&2; exit 2; }
+        python=python3
+        if [ -x .venv/bin/python ]; then python=.venv/bin/python; fi
+        echo 'Offline rehearsal • simulated game and phone • no live controls'
+        exec "$python" -m unittest -b tests.test_picture_progress tests.test_picture_review tests.test_goal_recovery \
+            tests.test_demo_routes tests.test_route_history tests.test_tree_tracking tests.test_tree_goal \
+            tests.test_demo_crafting tests.test_starter_journey tests.test_dig_forks \
+            tests.test_game_tools tests.test_recipe_check \
+            tests.test_first_questions tests.test_picture_bag tests.test_picture_scan tests.test_tree_scan \
+            tests.test_picture_starters tests.test_goal_table_recovery tests.test_commands.TimedTravel \
+            tests.test_readout.Questions.test_offline_scene_uses_one_fabric_observation_and_keeps_vision_opt_in \
+            tests.test_harvest_grass tests.test_footing_recovery tests.test_ledge_start \
+            tests.test_phone_api.QR tests.test_phone_contract tests.test_phone_check tests.test_phone_protocol tests.test_phone_game \
+            tests.test_phone_link tests.test_phone_startup tests.test_demo_overlay
+        ;;
+    --voice) mode=--voice; shift ;;
+esac
+if [ "$#" = 0 ]; then exec ./inputx "$mode"; fi
+if [ "$#" -le 2 ] && [ "$1" = --companion ]; then
+    exec ./inputx "$mode" "$@"
+fi
+usage >&2
+exit 2

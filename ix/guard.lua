@@ -4,6 +4,10 @@ local owner = "INPUTX_SESSION_TOKEN"
 local voice_enabled = false -- INPUTX_VOICE
 local pictures_enabled = false -- INPUTX_PICTURES
 local hands_free = false -- INPUTX_HANDS_FREE
+local phone = false -- INPUTX_PHONE
+if phone then phone = "waiting" end
+local phone_cursor
+local phone_handles = {}
 if __inputx then return "busy" end
 local s = {owner=owner, epoch=0, phase="idle", reason="ready", handles={}, life=0, ticks=0}
 s.live = false
@@ -92,7 +96,10 @@ local function stop(reason)
     -- Limit this to a held key in the same focused game. Jump can repeat too.
     local pause = s.key and s.phase == "running" and valid()
         and (reason == "stopped" or reason == "heartbeat-lost"
-             or reason == "key-timeout" or reason == "exit")
+             or reason == "key-timeout" or reason == "exit" or phone == "active")
+    -- Keep local mode changes out until Python has observed the revocation.
+    -- One physical key event must never cancel a phone walk and start a mic.
+    phone, phone_cursor = phone and "revoked" or false, nil
     s.epoch = s.epoch + 1
     s.phase = "idle"
     s.first_bracket, s.ptt, s.ptt_empty, s.listen_epoch = nil, nil, nil, nil
@@ -109,8 +116,14 @@ local function stop(reason)
     s.id, s.pid, s.address, s.bar, s.overlay = nil, nil, nil, nil, nil
 end
 
+local function remove_phone_handles()
+    for _,handle in ipairs(phone_handles) do pcall(function() handle:remove() end) end
+    phone_handles = {}
+end
+
 function s.remove()
     stop("exit")
+    remove_phone_handles()
     if s.timer then s.timer:set_enabled(false) end
     for _,handle in ipairs(s.handles) do pcall(function() handle:remove() end) end
     if __inputx == s then __inputx = nil end
@@ -130,15 +143,23 @@ end
 
 local function arm(reason, id)
     if s.phase ~= "idle" then return end
+    if phone and (phone ~= "paired" or reason ~= "phone") then return end
     local w = idle_window()
     if not w or (id and w.stable_id ~= id) then return end
+    if phone then
+        for _,code in pairs(codes) do
+            if code ~= 50 and code ~= 62 and hl.is_key_down(code) then return end
+        end
+    end
     s.first_bracket = nil
     s.id, s.pid, s.address = w.stable_id, w.pid, w.address
     s.epoch, s.phase, s.reason = s.epoch + 1, "arming", reason
+    if phone == "paired" then phone = "active" end
     s.ptt = reason == "ptt-held"
 end
 
 local function open(pictures)
+    if phone then return end
     if (s.phase == "armed" or (hands_free and s.phase == "voice")) and valid() then
         s.overlay, s.ptt, s.ptt_empty = nil, nil, nil
         s.epoch, s.phase, s.reason = s.epoch + 1, "requested", pictures == true and "pictures" or "selected"
@@ -148,6 +169,7 @@ local function open(pictures)
 end
 
 local function voice()
+    if phone then return end
     if s.phase == "armed" and valid() then
         s.epoch, s.phase, s.reason = s.epoch + 1, "voice", "selected"
     elseif (hands_free or s.ptt) and s.phase == "voice" and valid() then
@@ -170,17 +192,25 @@ end
 local function check()
     if s.phase == "idle" then return end
     if not s.emergency:is_enabled() then stop("stop-disabled") return end
+    if phone_cursor and s.phase == "running" then
+        local p = hl.get_cursor_pos()
+        if not p or p.x ~= phone_cursor.x or p.y ~= phone_cursor.y then stop("manual-input") return end
+    end
     local shown = false
-    s.picture_shown = false
+    s.bar_shown = false
     for _,l in ipairs(hl.get_layers()) do
         if l.mapped and l.namespace == "inputx-voice" and l.pid == s.overlay
             and l.keyboard_interactivity == 0 then shown = true end
         if l.mapped and l.keyboard_interactivity == 1 then
             if s.phase == "bar" and s.reason == "pictures" and l.namespace == "inputx-pictures"
                     and l.pid == s.bar then
-                s.picture_shown = true
-            elseif not (s.phase == "bar" and s.reason ~= "pictures" and l.namespace == "rofi"
-                        and (not s.bar or l.pid == s.bar)) then
+                s.bar_shown = true
+            elseif s.phase == "bar" and s.reason ~= "pictures" and l.namespace == "rofi"
+                    and (not s.bar or l.pid == s.bar) then
+                -- The game may look active for a frame before rofi unmaps.
+                -- Keep checking the owner and wait, just as for the picture bar.
+                s.bar_shown = true
+            else
                 stop("focus-lost")
                 return
             end
@@ -237,9 +267,9 @@ local function bracket(code, state)
     end
 end
 
-local function bind(combo, name, action)
+local function bind(combo, name, action, handles)
     local b = hl.bind(combo, action, {description="InputX " .. name, dont_inhibit=true, submap_universal=true})
-    table.insert(s.handles, b)
+    table.insert(handles or s.handles, b)
     return b
 end
 
@@ -275,6 +305,27 @@ function s.rpc(epoch, op, arg, ms)
     check()
     if op == "shutdown" then return s.remove() end
     if op == "stop" and (epoch == -1 or epoch == s.epoch) then stop("stopped") end
+    if op == "phone-close" and phone then
+        if phone ~= "revoked" then stop("disarmed") end
+        phone = false
+        remove_phone_handles()
+    end
+    if epoch == s.epoch and op == "phone-ready" and phone == "waiting" and s.phase == "idle" then
+        phone, s.reason = "paired", "phone-paired"
+    end
+    -- An already running phase is never proof of a second successful transition.
+    local denied = op == "phone-run"
+    if epoch == s.epoch and op == "phone-run" and phone == "active" and s.phase == "armed"
+            and s.reason == "phone" and not s.key and not s.jump and not s.overlay and not s.bar
+            and arg == s.id and ms == s.pid and valid() then
+        -- Capture the compositor cursor only after the player has aimed.
+        phone_cursor = hl.get_cursor_pos()
+        s.phase, denied = "running", false
+    end
+    if phone and op ~= "arm" and op ~= "poll" and op ~= "cancel" and op ~= "finish"
+            and op ~= "hold" and op ~= "renew" and op ~= "up" and op ~= "leap" then
+        op = "poll" -- no bar, voice, inventory, use, direct keys or target changes
+    end
     if op == "local" and epoch == s.epoch then s.live = false end
     -- A dock event names the window its button was drawn over. A stale tap
     -- cannot start a request in a different game or after an emergency stop.
@@ -311,7 +362,7 @@ function s.rpc(epoch, op, arg, ms)
             s.phase, s.bar = "bar", ms
         elseif op == "bar" and s.phase == "requested" and s.reason ~= "pictures" then s.phase = "bar"
         elseif op == "owner" and s.phase == "bar" then s.bar = ms
-        elseif op == "submit" and s.phase == "bar" and valid() and not s.picture_shown then
+        elseif op == "submit" and s.phase == "bar" and valid() and not s.bar_shown then
             -- A verified bar can cause a new focus-loss pause even when we
             -- already dismissed the initial pause in this same request.
             if s.bar then s.resumed = nil end
@@ -330,6 +381,7 @@ function s.rpc(epoch, op, arg, ms)
             else s.epoch, s.reason = s.epoch + 1, "next" end
         elseif (op == "finish" or (s.ptt and op == "again")) and s.phase == "running" then
             release()
+            phone_cursor = nil
             s.overlay = nil
             if s.ptt then s.ptt, s.ptt_empty, s.reason = nil, nil, "mic-off" end
             if s.fault then stop("release-failed") else s.phase = "armed" end
@@ -370,14 +422,30 @@ function s.rpc(epoch, op, arg, ms)
         end
     end
     local active = hl.get_active_window()
-    return table.concat({"IX", s.epoch, s.phase, s.id or "-", s.pid or 0, s.reason,
-        s.key or "-", valid() and "yes" or "no", s.live and "on" or "off",
+    return table.concat({"IX", s.epoch, s.phase, s.id or "-", s.pid or 0, denied and "phone-denied" or s.reason,
+        s.key or "-", valid() and not s.bar_shown and "yes" or "no", s.live and "on" or "off",
         match(active) and active.stable_id or "-"}, "|")
 end
 
 local ok, err = pcall(function()
     s.emergency = bind("CTRL + SHIFT + F10", "stop", function() stop("stopped") end)
     bind("SUPER + F9", "bar", open)
+    if phone then
+        -- Only a local, deliberate shortcut can create an armed phone epoch.
+        bind("SUPER + SHIFT + bracketleft", "phone", function()
+            if phone == "paired" then arm("phone")
+            elseif phone == "active" then stop("disarmed") end
+        end, phone_handles)
+        for _,button in ipairs({"mouse:272","mouse:273","mouse:274","mouse_up","mouse_down"}) do
+            local h = hl.bind(button, function()
+                if phone == "active" then stop("manual-input") end
+            end, {non_consuming=true,ignore_mods=true,submap_universal=true,description="InputX manual override"})
+            table.insert(phone_handles,h)
+        end
+        table.insert(phone_handles, hl.on("screenshare.state", function()
+            if phone == "waiting" then stop("screen-share") end
+        end))
+    end
     if voice_enabled then
         bind("SUPER + SHIFT + bracketright", "voice", voice)
     end
@@ -391,6 +459,17 @@ local ok, err = pcall(function()
     -- Hand control back on a manual keystroke (including Escape, chat or
     -- inventory). Leave the modifiers, F10 and bracket keys to their binds.
     watch("input.keyboard.key", function(code, _, state)
+        if phone then
+            if phone == "active" and state == 1 then
+                -- Ctrl and Shift can also be sprint and sneak. Only leave the
+                -- local arm chord alone between choices. Stop always wins.
+                local super = hl.is_key_down(133) or hl.is_key_down(134)
+                local chord = code == 133 or code == 134 or
+                    (super and (code == 50 or code == 62 or code == left))
+                if s.phase == "running" or not chord then stop("manual-input") end
+            end
+            return
+        end
         if s.phase == "arming" and code == 9 and state == 1 then stop("manual-input") return end
         if voice_enabled and (code == left or code == right) then
             bracket(code, state)

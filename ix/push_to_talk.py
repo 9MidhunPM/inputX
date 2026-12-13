@@ -66,8 +66,15 @@ def _record(fd, guard, overlay, pcm):
 def _prepare(pcm, guard, audio):
     # Estimate the room level from the quietest quarter of the recording.
     # On clean speech filtering can blur short words such as "mine".
-    levels = sorted(voice._level(pcm[i:i+_FRAME]) for i in range(0, len(pcm), _FRAME))
-    noisy = levels[len(levels)//4] >= .025
+    levels = [voice._level(pcm[i:i+_FRAME]) for i in range(0, len(pcm), _FRAME)]
+    noisy = sorted(levels)[len(levels)//4] >= .025
+    # A held key often already supplies both margins. Doubling the quiet
+    # context changes short-word recognition (especially "mine down").
+    # Keep the entire recording, including any cancellation after a pause.
+    if (not noisy and len(pcm) >= 25*_FRAME and max(levels[:10]) < .002
+            and max(levels[-15:]) < .002):
+        audio.extend(pcm)
+        return False
     # Give both recognizers context at the edges, without ever clipping
     # speech to make room for the 200 ms lead-in or the 300 ms tail.
     audio.extend(bytes(min(10*_FRAME, _LIMIT - len(pcm))))
@@ -113,6 +120,22 @@ def _foreground(pcm, *, short=False):
     start = max(0, int(active[0]) - 12) * _FRAME
     end = (int(active[-1]) + 16) * _FRAME
     return pcm[start:end] if min(end, len(pcm)) - start >= RATE else pcm
+
+
+def _word_context(pcm):
+    """Keep 200/300 ms at the edges of a single word from a gated mic.
+
+    Excess digital silence can turn a short word into a sentence in the
+    dictation decoder. Remove only complete all-zero samples at the ends.
+    Even a single quiet sample, or any pause inside the turn, is retained.
+    """
+    leading = (len(pcm) - len(pcm.lstrip(b"\0"))) // 2 * 2
+    trailing = (len(pcm) - len(pcm.rstrip(b"\0"))) // 2 * 2
+    start = max(0, leading - 10*_FRAME)
+    end = len(pcm) - max(0, trailing - 15*_FRAME)
+    if end - start >= RATE:
+        del pcm[end:]
+        del pcm[:start]
 
 
 def _grammar(decoder, audio, guard):
@@ -173,7 +196,7 @@ def _weak_target(decoder):
     return ""
 
 
-def _decode(decoder, pcm, guard, overlay, menu):
+def _decode(decoder, pcm, guard, overlay, menu, *, luna=False):
     """A speech endpoint inside a held clip is never a submission."""
     audio = bytearray()
     try:
@@ -189,6 +212,8 @@ def _decode(decoder, pcm, guard, overlay, menu):
         # Only hands-free mode requires speaker matching. Both modes still
         # check the complete transcript for negation and conflicting words.
         if hasattr(voice, "resolve_turn"):
+            if local and " " not in local and not noisy:
+                _word_context(audio)
             utterance = audio
             original = retry = None
             if noisy and decoder.enhanced is True:
@@ -226,6 +251,8 @@ def _decode(decoder, pcm, guard, overlay, menu):
                     local, partial = _grammar(decoder, pcm, guard)
                     guard()
             display = {"partial": partial} if isinstance(partial, str) and partial else {}
+            if luna:
+                display.update(luna=True, held=True)
             result = voice.resolve_turn(decoder, utterance, local, guard, overlay,
                                         direct=True, menu=menu, **display)
             if result.text and result.text != "stop" and (original or retry):
@@ -250,6 +277,9 @@ def listen(session, decoder, overlay):
     overlay.focus_voice = overlay.filtering = False
     overlay.show("busy", "Starting push to talk", "Hold both brackets", stage="Voice")
     state = session.check("listen", ms=overlay.proc.pid, phase="voice")
+    if state.reason == HELD:
+        from .animal import voice_snapshot
+        voice_snapshot(session)
 
     def guard():
         # Never keep the microphone open waiting for a Fabric observation.
@@ -286,7 +316,8 @@ def listen(session, decoder, overlay):
         overlay.show("busy", "Checking your command", "Mic off   ·   On this device", stage="Voice")
         menu = session.inventory_open or session.table_open
         before = (capture if menu else world)(session, "voice")
-        text, natural, verify, reason = _decode(decoder, pcm, guard, overlay, menu)
+        text, natural, verify, reason = _decode(decoder, pcm, guard, overlay, menu,
+                                                luna=getattr(session, "luna", False) is True)
         guard()
         session.natural_request, session.verify_destination = natural, verify
         return text, before, reason

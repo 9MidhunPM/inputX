@@ -25,7 +25,8 @@ class SpokenIntent(unittest.TestCase):
                 for word in result["result"]:
                     word["conf"] = .72
                     self.assertFalse(accepted(result))
-                    self.assertFalse(choose(text, "", text, confidence=.72, direct=True).text)
+                    self.assertEqual(choose(text, "", text, confidence=.72, direct=True).text, text)
+                    self.assertFalse(choose(text, "", text, confidence=.4, direct=True).text)
                     word["conf"] = 1.
                 for negative in ("do not ", "don't ", "never "):
                     self.assertFalse(accepted(recognition(negative + text)))

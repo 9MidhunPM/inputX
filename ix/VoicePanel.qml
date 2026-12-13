@@ -7,11 +7,13 @@ Rectangle {
     property var sample: null
     property var levels: Array(17).fill(0)
     property int waitSeconds: 0
+    property int demoSeconds: 0
     property int gameWidth: 0
     property int gameHeight: 0
 
     readonly property bool listening: notice.mode === "listen"
     readonly property bool mic: notice.mic === true
+    readonly property bool large: width >= 500
     readonly property bool working: notice.mode === "busy"
     readonly property bool stopOnly: mic && working
     readonly property bool compact: notice.mode === "idle"
@@ -21,7 +23,7 @@ Rectangle {
     readonly property string outcome: goal && notice.outcome === notice.title ? title : notice.outcome || ""
     readonly property bool hasResult: !!transcript || !!outcome
     readonly property string verdict: notice.verdict || ""
-    readonly property string verdictText: ({error: "Error", done: "Done", working: "Working",
+    readonly property string verdictText: ({error: "Error", done: "Done", working: "Working", goal: "Goal",
                                            stopped: "Stopped"})[verdict] || "Result"
     readonly property bool echoed: !!outcome && outcome.trim().toLowerCase() === transcript.trim().toLowerCase()
     readonly property color resultColor: verdict === "error" ? "#ffab9d" : verdict === "stopped"
@@ -34,8 +36,9 @@ Rectangle {
     readonly property bool sideSpace: gameWidth >= implicitWidth * 2 + 96
     readonly property int centreLimit: Math.floor(gameHeight / 2) - 40
     readonly property int heightLimit: !gameHeight ? 4096 : sideSpace ? gameHeight - 120 : centreLimit
-    readonly property bool aside: hasResult && gameHeight > 0 && sideSpace && implicitHeight > centreLimit
-    readonly property int controlsHeight: header.height + filters.height + (sample ? strip.height : 0)
+    readonly property bool aside: gameHeight > 0 && sideSpace && implicitHeight > centreLimit
+    readonly property bool shortTile: gameHeight > 0 && !sideSpace && gameHeight < 620
+    readonly property int controlsHeight: header.height + filters.height + chapter.height + (sample ? strip.height : 0)
         + (body.visible ? Math.ceil(body.implicitHeight) + 20 : hasResult ? 20 : 0)
     readonly property alias replyArea: replies
     // Keep the crosshair clear during actions. A new sample must never
@@ -43,7 +46,9 @@ Rectangle {
     readonly property bool expanded: notice.expanded === true && armed && !!sample && !working
         && (!hasResult || heightLimit - controlsHeight >= 260)
     readonly property bool luna: notice.source === "Luna"
-    readonly property string sourceLabel: !luna ? "Local" : waitSeconds < 2 ? "Luna" : "Luna · " + waitSeconds + " s"
+    readonly property string sourceLabel: notice.chapter ? "Demo" : notice.source === "Phone" ? "Phone" :
+        !luna ? (notice.lunaTest ? "Luna test" : "Local") :
+        waitSeconds < 2 ? "Luna" : "Luna · " + waitSeconds + " s"
     readonly property bool warning: notice.mode === "error" || notice.mode === "stopped"
     readonly property color mint: "#72f4c4"
     readonly property color honey: "#ffcf73"
@@ -84,6 +89,7 @@ Rectangle {
             sample = Object.assign({}, sample, {goal: null})
         // Never retain a transcript across a change of foreground window.
         notice = n.mode === "off" ? {mode: "off"} : n
+        demoSeconds = notice.chapter?.seconds ?? 0
         if (!armed || n.mode === "off") sample = null
         elapsed.stop()
         waitSeconds = 0
@@ -100,6 +106,12 @@ Rectangle {
         onTriggered: root.waitSeconds++
     }
     Timer {
+        interval: 1000
+        repeat: true
+        running: chapter.visible && root.demoSeconds > 0
+        onTriggered: root.demoSeconds--
+    }
+    Timer {
         id: expiry
         interval: 1800
         onTriggered: root.sample = null
@@ -112,7 +124,7 @@ Rectangle {
 
     component Label: Text {
         font.family: "Inter"
-        font.pixelSize: 13
+        font.pixelSize: root.large ? 15 : 13
         font.weight: Font.Medium
         color: "#f3f7fc"
         textFormat: Text.PlainText
@@ -138,7 +150,7 @@ Rectangle {
             objectName: line.objectName + "Caption"
             text: line.caption
             color: line.accent
-            font { pixelSize: 12; weight: Font.Bold }
+            font { pixelSize: root.large ? 14 : 12; weight: Font.Bold }
         }
         Label {
             anchors { top: parent.top; topMargin: 19 }
@@ -149,7 +161,7 @@ Rectangle {
         Flickable {
             id: scroll
             objectName: line.objectName + "Scroll"
-            anchors { left: parent.left; leftMargin: 62; right: parent.right; top: parent.top; bottom: parent.bottom }
+            anchors { left: parent.left; leftMargin: root.large ? 74 : 62; right: parent.right; top: parent.top; bottom: parent.bottom }
             contentHeight: content.height
             boundsBehavior: Flickable.StopAtBounds
             interactive: line.overflow
@@ -161,7 +173,7 @@ Rectangle {
                 text: line.message
                 wrapMode: Text.Wrap
                 elide: Text.ElideNone
-                font.pixelSize: 15
+                font.pixelSize: root.large ? 18 : 15
                 font.weight: Font.DemiBold
                 onTextChanged: scroll.contentY = 0
             }
@@ -186,7 +198,7 @@ Rectangle {
         spacing: 5
         Label {
             width: parent.width
-            font.pixelSize: 12
+            font.pixelSize: root.large ? 14 : 12
             text: gauge.caption + "  " + gauge.value + gauge.suffix
             color: gauge.tint
         }
@@ -203,22 +215,21 @@ Rectangle {
         }
     }
 
-    implicitWidth: Math.min(compact && !sample && !hasResult ? 340 : 456, notice.width ?? 456)
+    implicitWidth: Math.min(compact && !sample && !hasResult ? 340 : 536, notice.width ?? 456)
     implicitHeight: controlsHeight + replies.height + (hasResult && body.visible ? 8 : 0) + details.height
     radius: compact && !sample ? 21 : 16
-    border.color: warning ? "#aa785c" : mic ? "#76dcb9" : "#556477"
+    border.color: warning ? "#ffab9d" : mic ? "#76dcb9" : "#647d96"
     gradient: Gradient {
         orientation: Gradient.Horizontal
         GradientStop { position: 0; color: "#fc101e30" }
-        GradientStop { position: 0.54; color: "#fc101722" }
-        GradientStop { position: 1; color: "#fc171e2c" }
+        GradientStop { position: 1; color: "#fc15283e" }
     }
 
     Item {
         id: header
         readonly property int inset: root.width < 320 ? 10 : 14
         anchors { top: parent.top; left: parent.left; right: parent.right; leftMargin: inset; rightMargin: inset }
-        height: 42
+        height: root.large ? 48 : 42
         Row {
             id: brand
             anchors.verticalCenter: parent.verticalCenter
@@ -243,7 +254,7 @@ Rectangle {
             Label {
                 visible: header.width >= 180 + privacy.width
                 anchors.verticalCenter: parent.verticalCenter
-                text: "InputX"; font.pixelSize: 16; font.weight: Font.Bold; font.letterSpacing: -.45
+                text: "InputX"; font.pixelSize: root.large ? 19 : 16; font.weight: Font.Bold; font.letterSpacing: -.45
             }
         }
         Row {
@@ -253,12 +264,12 @@ Rectangle {
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 7; height: 7; radius: 4
-                color: root.available ? root.mint : "#9caabd"
+                color: !root.available ? "#9caabd" : root.working ? root.accent : root.mint
             }
             Label {
                 objectName: "stateText"
                 text: !root.available ? "Paused" : root.working ? "Busy" : "Ready"
-                color: root.available ? root.mint : root.muted
+                color: !root.available ? root.muted : root.working ? root.accent : root.mint
                 font.weight: Font.DemiBold
             }
         }
@@ -268,6 +279,7 @@ Rectangle {
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
             spacing: root.width < 320 ? 7 : 12
             Row {
+                visible: root.notice.voiceEnabled !== false || root.mic
                 spacing: 4
                 anchors.verticalCenter: parent.verticalCenter
                 Canvas {
@@ -308,7 +320,7 @@ Rectangle {
                         y: parent.stacked ? 0 : (parent.height - height) / 2
                         text: root.mic ? "Mic on" : "Mic off"
                         color: root.mic ? root.mint : root.muted
-                        font.pixelSize: 12
+                        font.pixelSize: root.large ? 15 : 12
                     }
                     Rectangle {
                         id: stopHint
@@ -325,21 +337,21 @@ Rectangle {
                             anchors.centerIn: parent
                             text: "Stop only"
                             color: "#ffca96"
-                            font { pixelSize: 11; weight: Font.DemiBold }
+                            font { pixelSize: root.large ? 14 : 11; weight: Font.DemiBold }
                         }
                     }
                 }
             }
             Rectangle {
                 id: source
-                width: Math.max(57, sourceText.implicitWidth + 16); height: 23; radius: 7
-                color: root.luna ? "#403258" : "#283443"
+                width: Math.max(57, sourceText.implicitWidth + 16); height: root.large ? 28 : 23; radius: 7
+                color: root.luna || root.notice.lunaTest ? "#483960" : "#2a415b"
                 Label {
                     id: sourceText
                     anchors.centerIn: parent
                     text: root.sourceLabel
                     color: root.luna ? "#e1ceff" : "#d3deeb"
-                    font.pixelSize: 12; font.weight: Font.DemiBold
+                    font.pixelSize: root.large ? 14 : 12; font.weight: Font.DemiBold
                 }
             }
         }
@@ -351,7 +363,7 @@ Rectangle {
         readonly property bool filtering: root.mic && root.notice.filtering === true
         anchors { top: header.bottom; left: header.left; right: header.right }
         visible: focused || filtering
-        height: visible ? 23 : 0
+        height: visible ? root.large ? 26 : 23 : 0
         Label {
             width: parent.width
             objectName: "filterStatus"
@@ -360,13 +372,49 @@ Rectangle {
                 .filter(Boolean).join("   ·   ")
             color: root.mint
             horizontalAlignment: Text.AlignRight
-            font.pixelSize: 12
+            font.pixelSize: root.large ? 14 : 12
+        }
+    }
+    Item {
+        id: chapter
+        objectName: "demoChapter"
+        readonly property var dataPoint: root.notice.chapter ?? null
+        visible: root.working && !!dataPoint
+        height: visible ? (root.large ? 40 : 35) : 0
+        anchors { top: filters.bottom; left: header.left; right: header.right }
+        Label {
+            objectName: "chapterTitle"
+            anchors { left: parent.left; right: remaining.left; rightMargin: 8 }
+            text: chapter.dataPoint ? chapter.dataPoint.number + "/" + chapter.dataPoint.total
+                                      + "    " + chapter.dataPoint.label : ""
+            color: root.mint
+            font.weight: Font.DemiBold
+        }
+        Label {
+            id: remaining
+            objectName: "demoClock"
+            anchors.right: parent.right
+            text: Math.floor(root.demoSeconds / 60) + ":" + String(root.demoSeconds % 60).padStart(2, "0")
+            color: root.muted
+        }
+        Row {
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: 8 }
+            spacing: 5
+            Repeater {
+                model: chapter.dataPoint?.total ?? 0
+                Rectangle {
+                    required property int index
+                    width: (chapter.width + 5) / (chapter.dataPoint?.total ?? 1) - 5
+                    height: 3; radius: 2
+                    color: index < (chapter.dataPoint?.number ?? 0) ? root.mint : "#394d61"
+                }
+            }
         }
     }
     Rectangle {
         id: rail
         visible: !root.compact || root.hasResult
-        anchors { top: filters.bottom; left: header.left; right: header.right }
+        anchors { top: chapter.bottom; left: header.left; right: header.right }
         height: 1
         color: "#364352"
         Rectangle {
@@ -395,7 +443,7 @@ Rectangle {
         visible: root.hasResult
         anchors { top: rail.bottom; topMargin: 8; left: rail.left; right: rail.right }
         height: visible ? implicitHeight : 0
-        spacing: 5
+        spacing: root.large ? 7 : 5
         Reply {
             id: heardRow
             objectName: "heard"
@@ -423,45 +471,63 @@ Rectangle {
             visible: !root.duplicate && !!root.title
             width: parent.width - (root.listening ? 85 : 0)
             text: root.title
-            font.pixelSize: text.length > 38 ? 16 : 18
+            font.pixelSize: (text.length > 38 ? 16 : 18) + (root.large ? 2 : 0)
             font.letterSpacing: -.2
             font.weight: Font.DemiBold
             wrapMode: Text.Wrap
             maximumLineCount: 14
         }
-        Item {
+        Rectangle {
+            id: destination
+            objectName: "destination"
             visible: !!root.goal
-            width: parent.width; height: 18
+            width: parent.width
+            height: root.large ? 46 : root.shortTile ? 30 : 38
+            radius: 10
+            color: "#183e42"
+            readonly property bool narrow: width < 348
             Label {
                 id: goalTag
-                anchors.verticalCenter: parent.verticalCenter
+                visible: !destination.narrow
+                anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
                 text: "GOAL"
                 color: root.mint
-                font { pixelSize: 11; weight: Font.Bold; letterSpacing: 1.1 }
+                font { pixelSize: root.large ? 13 : 11; weight: Font.Bold; letterSpacing: 1 }
             }
             Label {
-                anchors { left: goalTag.right; leftMargin: 9; right: arrow.left; rightMargin: 7; verticalCenter: parent.verticalCenter }
+                objectName: "goalName"
+                anchors { left: goalTag.visible ? goalTag.right : parent.left; leftMargin: 10; right: compass.left; rightMargin: 7; verticalCenter: parent.verticalCenter }
                 text: root.goal ? root.label(root.goal.id) : ""
+                font { pixelSize: root.large ? 18 : 15; weight: Font.Bold }
+                color: "#fff4df"
             }
-            Canvas {
-                id: arrow
-                width: 16; height: 16
-                anchors { right: direction.left; rightMargin: 5; verticalCenter: parent.verticalCenter }
-                rotation: root.goal?.angle ?? 0
-                onPaint: {
-                    const c = getContext("2d")
-                    c.fillStyle = "#72f4c4"
-                    c.beginPath()
-                    c.moveTo(8, 1); c.lineTo(14, 15); c.lineTo(8, 12); c.lineTo(2, 15)
-                    c.fill()
+            Rectangle {
+                id: compass
+                width: root.large ? 32 : root.shortTile ? 22 : 26; height: width; radius: width / 2
+                anchors { right: direction.left; rightMargin: 7; verticalCenter: parent.verticalCenter }
+                color: root.mint
+                Canvas {
+                    objectName: "goalArrow"
+                    width: 20; height: 20
+                    anchors.centerIn: parent
+                    rotation: root.goal?.angle ?? 0
+                    onPaint: {
+                        const c = getContext("2d")
+                        c.fillStyle = "#103038"
+                        c.beginPath()
+                        c.moveTo(10, 1); c.lineTo(18, 18); c.lineTo(10, 14); c.lineTo(2, 18)
+                        c.fill()
+                    }
                 }
             }
             Label {
                 id: direction
-                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                text: root.goal ? root.label(root.goal.direction) + " · " + root.goal.distance.toFixed(1) + " m" : ""
+                objectName: "goalDirection"
+                anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                text: root.goal ? root.label(root.goal.direction) + " · " + root.goal.distance.toFixed(1)
+                    + (destination.narrow ? " m" : " blocks") : ""
                 color: root.mint
-                font.weight: Font.DemiBold
+                font { pixelSize: root.large ? 17 : destination.narrow ? 13 : 14; weight: Font.Bold }
             }
         }
         Row {
@@ -473,15 +539,19 @@ Rectangle {
                 wrapMode: Text.Wrap
                 color: root.accent
                 font.weight: Font.Bold
-                font.pixelSize: 11
+                font.pixelSize: root.large ? 13 : 11
                 font.letterSpacing: 1.1
                 anchors.verticalCenter: parent.verticalCenter
             }
             Label {
                 objectName: "stopShortcut"
                 width: parent.width - stageLabel.width - parent.spacing
-                text: root.working && root.width < 380 ? (root.notice.detail || "").replace(/ *\+ */g, "+")
-                    : root.notice.detail || ""
+                text: {
+                    const detail = root.notice.detail || ""
+                    if (root.working && root.shortTile && detail.endsWith("Ctrl + Shift + F10"))
+                        return "Stop · Ctrl+Shift+F10"
+                    return root.working && root.width < 380 ? detail.replace(/ *\+ */g, "+") : detail
+                }
                 color: "#c3d0df"
                 wrapMode: Text.Wrap
                 maximumLineCount: 5
@@ -509,7 +579,7 @@ Rectangle {
         id: strip
         objectName: "signalStrip"
         anchors { bottom: details.top; left: header.left; right: header.right }
-        height: 36
+        height: root.large ? 42 : root.shortTile ? 30 : 36
         visible: !!root.sample
         readonly property var hit: root.sample?.crosshair
         readonly property var ahead: root.sample?.ahead
@@ -558,8 +628,9 @@ Rectangle {
         }
         Label {
             id: context
+            objectName: "context"
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            width: Math.min(implicitWidth, parent.width * (strip.hazard ? .46 : .40))
+            width: Math.min(implicitWidth, strip.hazard ? parent.width - vitals.width - 80 : parent.width * .40)
             text: {
                 const s = root.sample
                 if (!s) return ""
@@ -567,7 +638,8 @@ Rectangle {
                 if (root.expanded || (strip.narrow && strip.hit)) return ""
                 return s.held === "air" ? "Empty hand" : "Hand  " + root.label(s.held) + " ×" + s.count
             }
-            color: strip.hazard ? "#ffc094" : root.muted
+            color: strip.hazard ? root.honey : root.muted
+            font.weight: strip.hazard ? Font.Bold : Font.Medium
         }
         Canvas {
             id: crosshair
@@ -586,8 +658,9 @@ Rectangle {
             }
         }
         Label {
+            objectName: "reachText"
             anchors { left: crosshair.right; right: context.left; leftMargin: 6; rightMargin: 8; verticalCenter: parent.verticalCenter }
-            text: !strip.hit ? (root.goal ? "No hit" : "No target") : root.label(strip.hit.id) +
+            text: !strip.hit ? (width < 120 ? "No hit" : "Nothing in reach") : root.label(strip.hit.id) +
                 (strip.narrow && strip.hazard ? "" : " · " + strip.hit.distance.toFixed(1) + " m")
             color: strip.hit ? "#d0e7ff" : root.muted
         }
@@ -638,7 +711,7 @@ Rectangle {
                 anchors.right: parent.right
                 text: details.wear ? "Durability " + Math.ceil(100 * details.wear.remaining / details.wear.max) + "%" : ""
                 color: details.wear && details.wear.remaining / details.wear.max < .2 ? root.honey : root.muted
-                font.pixelSize: 12
+                font.pixelSize: root.large ? 14 : 12
             }
         }
         Grid {
@@ -652,13 +725,13 @@ Rectangle {
                 Rectangle {
                     required property string modelData
                     width: (stock.width - 2 * stock.spacing) / 3
-                    height: 25; radius: 7; color: "#26374c"
+                    height: root.large ? 30 : 25; radius: 7; color: "#26374c"
                     Label {
                         objectName: parent.modelData + "Label"
                         anchors { left: parent.left; leftMargin: strip.narrow ? 4 : 6; right: count.left; rightMargin: 2; verticalCenter: parent.verticalCenter }
                         text: parent.modelData === "freeSlots" ? (strip.narrow ? "Free" : "Free slots")
                             : parent.modelData === "cobblestone" ? "Cobble" : root.label(parent.modelData)
-                        font.pixelSize: strip.narrow ? 11 : 12
+                        font.pixelSize: strip.narrow ? 11 : root.large ? 14 : 12
                         color: root.muted
                     }
                     Label {
@@ -666,7 +739,7 @@ Rectangle {
                         objectName: parent.modelData
                         anchors { right: parent.right; rightMargin: strip.narrow ? 4 : 6; verticalCenter: parent.verticalCenter }
                         text: details.s?.supplies?.[parent.modelData] ?? ""
-                        font { pixelSize: strip.narrow ? 11 : 13; weight: Font.Bold }
+                        font { pixelSize: strip.narrow ? 11 : root.large ? 15 : 13; weight: Font.Bold }
                         color: parent.modelData === "freeSlots" ? root.mint : "#f3f7fc"
                     }
                 }
@@ -679,7 +752,7 @@ Rectangle {
             text: !visible ? "" : root.clockText(details.s.dayTime) + "   ·   " + root.label(details.s.weather)
                 + "   ·   Facing " + details.s.bearing
             color: root.muted
-            font.pixelSize: 12
+            font.pixelSize: root.large ? 14 : 12
         }
     }
 }

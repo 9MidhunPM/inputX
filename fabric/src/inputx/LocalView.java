@@ -161,10 +161,14 @@ public final class LocalView {
                 case "terrain" -> {
                     out = Terrain.read(mc, a);
                     Observe.drops(mc,out);
-                    Animal.track(mc,out);
                 }
-                case "animal" -> out = Animal.read(mc);
-                case "livestock" -> out = Animal.visible(mc);
+                case "animal" -> out = Animal.read(mc,tick);
+                case "livestock" -> out = Animal.visible(mc,tick);
+                case "trackanimal" -> {
+                    ok = a.length == 5 && fresh(a);
+                    if (ok) out = Animal.lock(mc,tick,Long.parseLong(a[2]),
+                            Integer.parseInt(a[3]),Integer.parseInt(a[4]));
+                }
                 case "interactanimal" -> {
                     ok = fresh(a);
                     if (ok) out = Animal.interact(mc,Integer.parseInt(a[3]));
@@ -208,6 +212,8 @@ public final class LocalView {
                 }
                 default -> ok = false;
             }
+            if (a[0].equals("animal") || a[0].equals("livestock") || a[0].equals("terrain"))
+                Animal.track(mc,out,tick);
         }
         if (!ok || !a[0].equals("smelt") && !a[0].equals("smeltcheck")) Furnace.reset();
         if (!ok || !a[0].equals("bench") && !a[0].equals("benchcheck")) Workbench.reset();
@@ -231,6 +237,7 @@ public final class LocalView {
         out.addProperty("fullbrightVersion", 1);
         out.addProperty("survivalVersion", 1);
         out.addProperty("livestockVersion", 1);
+        out.addProperty("animalTrackingVersion", 1);
         out.addProperty("hudRouteVersion", 1);
         return out;
     }
@@ -242,6 +249,8 @@ public final class LocalView {
             if (mc.level != level) {
                 level = mc.level;
                 world++;
+                Terrain.tree.clear();
+                Animal.reset();
                 save = null;
                 Hud.clear();
                 Furnace.reset();
@@ -260,6 +269,10 @@ public final class LocalView {
                 idle = 0;
                 request.clear();
             }
+            if (!available(mc)) {
+                Terrain.tree.clear();
+                Animal.reset();
+            } else Animal.pin.expire(tick);
             int count = client.read(request);
             if (count < 0 || ++idle > 20 || !request.hasRemaining()) { drop(); return; }
             // Catch-up ticks can run back-to-back before the client has
@@ -281,6 +294,8 @@ public final class LocalView {
     }
 
     private static void drop() {
+        Terrain.tree.clear();
+        Animal.reset();
         Hud.clear();
         Furnace.reset();
         Workbench.reset();

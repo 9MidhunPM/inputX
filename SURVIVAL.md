@@ -1,6 +1,6 @@
 # Playing Survival with InputX
 
-Use the [InputX 1.8.2 setup](START.md#setup-on-another-arch-machine) in a private Survival world. Start in first person on dry ground with the HUD visible. Leave several inventory slots free and empty your offhand. These commands work offline with `./inputx --voice` or `./inputx --pictures`. For [more flexible phrasing through Luna](START.md#using-your-own-words), use `./play`.
+Use the [InputX 1.8.5 setup](START.md#setup-on-another-arch-machine) in a private Survival world. Start in first person on dry ground with the HUD visible. Leave several inventory slots free and empty your offhand. These commands work offline with `./inputx --voice` or `./inputx --pictures`. For [more flexible phrasing through Luna](START.md#using-your-own-words), use `./play`.
 
 Focus Minecraft and give a command. Use **Super + F9** to type or **Super + Shift + ]** to listen in voice mode. Give one request at a time. **Ctrl + Shift + F10** releases controls and turns the microphone off. Completed changes stay in the world.
 
@@ -11,12 +11,16 @@ Close your inventory and workbench. Tap **Actions** → **Goals** in the dock. *
 | Choice | What happens |
 | --- | --- |
 | **Guide me** | Save the goal and show the next step. You keep control. |
-| **Help me** | Perform one step. This can include walking to and harvesting a tree. |
+| **Help me** | Confirm one step. This can include walking to and harvesting a tree. |
 | **Do it** | Confirm with **Yes, do it** to attempt up to ten steps. InputX checks each result and harvests at most one tree per request. |
 
 Try typing **make my first pickaxe** for guidance. The shorter **make a pickaxe** immediately tries to use a nearby table. **First pickaxe** counts any pickaxe you already have. **Survival kit** aims for four spare planks, four sticks and a crafting table. **Collect wood** checks for an increase in logs. **Return home** needs a spot you saved with **mark home**.
 
-InputX checks supplies, table placement or arrival against fresh game observations after each action. If a step fails, check your surroundings and inventory. Open **Goals** → **My progress** and tap **Continue task** to attempt one step of a picture goal. Spoken or typed **continue my task** can also resume a newer diamond search.
+InputX checks supplies, table placement or arrival against fresh game observations after each action. A material step tries loose logs first and only cuts the missing logs from one visible tree. **Collect wood** as a goal looks for one new log. The separate **Collect wood** button on a selected tree can harvest up to six from that trunk.
+
+If interrupted, open **Actions** and tap **Steps** to see the illustrated checklist without moving. Tap **Continue task** and confirm to attempt one step. Use **Goals** → **My progress** for a summary. If home changed, select **Return home** again to accept the new spot. If a table disappeared, move closer to it before retrying. Spoken or typed **continue my task** can also resume a newer diamond search.
+
+To choose which tree supplies an active goal, tap **Choose a tree** and select a species or **Pick by position**. Tap **For my task** and check the log count before confirming. If the selected tree disappears, choose again. When there are loose logs nearby, the next step suggests picking them up first.
 
 Progress survives restarts in `.local/goals/`. Selecting a different goal and help level replaces the current goal for that save and dimension. Nothing resumes automatically.
 
@@ -33,7 +37,7 @@ For a particular wood type, type **find the nearest birch then walk to it** or c
 | 3 | **Pick up all the wood** | Use this if logs remain on the ground. It looks for reachable loose logs within eight blocks of where you start. |
 | 4 | **Craft a crafting table then place it** | Start with a clear inventory crafting grid. Aim at a clear top face nearby. If needed, InputX looks for suitable nearby ground. |
 | 5 | **Make a pickaxe** | Stay within reach of the table. InputX opens it, makes missing planks and sticks, crafts a wooden pickaxe and closes the table. Three unstripped logs cover the table and pickaxe from scratch. |
-| 6 | **Dig down** | Stand on solid ground in the Survival Overworld. InputX checks nearby openings and can move up to two blocks to start, turn around obstacles and make a landing. **Mine down** and **mine a staircase down** also work. One request stops after reaching stone or descending two levels. Soil can be cleared by hand. Rock and cobblestone collection need a pickaxe. |
+| 6 | **Dig down** | Stand on solid ground in the Survival Overworld. InputX checks nearby openings and can walk up to four blocks on level ground to start, turn around obstacles and make a landing. **Mine down** and **mine a staircase down** also work. One request stops after reaching stone or descending two levels. Soil can be cleared by hand. Rock and cobblestone collection need a pickaxe. |
 | 7 | **Collect twelve cobblestone** | Choose a minimum inventory total from 1 to 16. Existing cobblestone counts. Shallow digging and cobblestone collection stop at eight levels below the entrance. |
 | 8 | **Get back to the surface** | Stand on the recorded staircase. InputX rechecks each landing and retraces the steps to the entrance. |
 | 9 | **Craft a stone pickaxe and a stone axe** | Return within reach of the table. The pair needs six cobblestone and four sticks. InputX can make missing sticks from wood. |
@@ -43,6 +47,22 @@ For a particular wood type, type **find the nearest birch then walk to it** or c
 If your hotbar fills up, InputX can swap a tool or crafting table into a slot holding ordinary leaf litter, dirt or cobblestone. The stack goes into the item's old slot. InputX verifies both slots before selecting the item.
 
 For a single break, aim at a reachable block and say **mine**. Say **mine the dirt block** to restrict it to soil. **Mine the dirt blocks** checks a short row across the same exposed face, starting with the block under the crosshair. It clears up to three verified soil blocks, including grass blocks, podzol, coarse dirt and rooted dirt. It stays in place, skips other materials and returns the camera to its previous angle after a completed row.
+
+## Gathering cobblestone
+
+**Get some cobblestone** and **mine cobblestone** start a staircase toward stone. InputX checks what you picked up after each landing. It can bring back more pieces than requested when clearing a landing. Use **get back to the surface** to climb out.
+
+| Request | How InputX chooses the target |
+| --- | --- |
+| **Get some cobble** | Gather six new pieces, enough for a stone pickaxe and axe. **A few** means three and **a couple** means two. |
+| **Collect eight cobblestone** | Reach eight in the inventory. If you have five, gather at least three more. Choose a number from 1 to 16. |
+| **Get two more cobblestone** | Add at least two to the current count. |
+| **Get enough cobble for a furnace** | Reach eight in total. A stone axe or stone pickaxe needs three. This request gathers the material only. |
+| **How much cobblestone do I have?** | Report the count. After this question or gathering cobblestone, **get two more** works as the next request within 20 seconds in the same world. |
+
+Start on dry ground in the Survival Overworld with inventory space. Without a pickaxe, InputX can look for a tree, gather wood, place a crafting table and make a wooden pickaxe before digging. This can use up to 90 extra seconds. If you're already on a recorded staircase, bring a pickaxe or return to the surface first. A Silk Touch pick drops stone and cannot gather cobblestone.
+
+To choose depth instead, try **mine down** for a short staircase or **dig down two blocks** for two vertical levels. Ask for one to four steps at a time. **Keep digging down** attempts up to four landings. These commands leave a route back and stop if the next landing cannot be verified. The short staircase and cobblestone requests stop at eight levels below the entrance.
 
 ## Searching for diamonds
 
@@ -55,7 +75,7 @@ Start in the Survival Overworld with room for drops. Try **where are the diamond
 | **Get three diamonds** | Choose 1–8 new diamonds. With two already in your inventory, the target is five. InputX checks the inventory gain after pickup. Keep your starting diamonds with you. |
 | **Dig until I have three diamonds** | Set an inventory total. With two already in your inventory, the search needs one more. |
 
-Each step needs two spaces with a solid floor and enough room to jump back up. When blocked, InputX can turn or clear up to two short level sections. It leaves the floor intact while turning, then checks for a new step from the far end. If no downward step is available, **Keep digging down** and **Get diamonds** can follow a verified level passage for up to 16 blocks, checking every two blocks. That limit survives interruptions. Starting in a tight space can involve a short move to a nearby dry tile. If you step off a recorded staircase, rejoin the indicated step before continuing.
+Each step needs two spaces with a solid floor and enough room to jump back up. InputX can clear a short level turn, keeping the floor intact. **Keep digging down** and **Get diamonds** can follow a level passage for up to 16 blocks, checking every two blocks. That limit survives interruptions. At a dead end, InputX can retrace verified flat steps to try another branch. It saves the changed exit only after checking the junction. If no branch works, say **get back to the surface**. Starting in a tight space can involve a short move to a nearby dry tile. If you step off the recorded staircase, rejoin the indicated step before continuing.
 
 Pack spare digging picks and an **iron, diamond or netherite pickaxe** with at least two uses left and no Silk Touch. To make one yourself, type **craft an iron pickaxe** near a table with three iron ingots and two sticks.
 
@@ -73,13 +93,15 @@ The dotted trail previews the next part of a planned route. Mint marks level tra
 
 ## Farm animals
 
-Type **find the nearest sheep** for direction and distance. **Face that sheep** turns toward the animal you aim at. Say **walk to that sheep** or type **walk to the nearest sheep** to approach one animal until it is within reach. You can also name a cow, pig or chicken. These commands use animals Minecraft renders in your current view, even beyond twelve blocks. They never interact with the animal. Losing sight of the selected animal stops the approach.
+Type **find the nearest sheep** for direction and distance. **Face that sheep** turns toward the animal you aim at. Say **walk to that sheep** or type **walk to the nearest sheep** to approach one animal until it is within reach. You can also name a cow, pig or chicken. These commands use animals Minecraft renders in your current view, even beyond twelve blocks. They never interact with the animal. If the animal moves out of view, InputX pauses to find the same one before continuing.
 
-Say **kill an animal** once, or use **kill that animal** or **kill a animal**. Give it as a standalone command. Speak all three words distinctly or use **Super + F9** to type it.
+In Survival, **kill that sheep**, **take down the nearest cow** and **walk to the closest sheep and kill it** each select one adult animal and follow it. **Hit that sheep** or **attack the nearest pig** requests just one hit. To check a choice first, say **find the nearest sheep** and then **kill it** within 20 seconds. The follow-up requires the same animal to be visible again. If speech is unclear, use **Super + F9** to type the request.
 
-Aim at one isolated adult cow, pig, sheep or chicken within reach. For this separate command, InputX can also approach a single eligible animal visible within twelve blocks. If several are visible, point directly at one within reach. Named, leashed, saddled and baby animals are excluded.
+Name a species to select from animals you can see. Aim at one if several are close together, or say **nearest**. Named, leashed, saddled and baby animals are excluded. **Kill that animal** and **kill an animal** keep the original selection rule. Aim at an eligible animal in reach, or have just one eligible animal visible within twelve blocks.
 
-InputX follows the same animal as it moves, rechecks the route and aims again before each hit. It pauses movement if the animal slips out of view and briefly looks for that same animal. It reports success only when Minecraft confirms death. Losing the target, blocked terrain, a changed item or stalled progress can end the command early. Say **stop** or press **Ctrl + Shift + F10** to interrupt.
+Aim at the animal as you start speaking. InputX remembers your selection and looks around its last position if the animal moves while you speak. **Nearest** chooses by distance when the command runs. After a confirmed single hit, you can say **walk to it** or **look at it** within 20 seconds if the animal survived. The next command must verify the same animal again.
+
+InputX can sidestep around an obstacle to keep the animal in view. Fabric companion 1.8.4 can track a selected animal outside the camera frame while it stays loaded with a clear line of sight. Restart Minecraft after updating the mod. On 1.8.3 the camera has to turn back to see the animal again. If sight is blocked, InputX releases movement and uses the last position and direction to search briefly. Another sheep crossing your path cannot take over the command. Each hit needs a fresh crosshair check and room around the animal. InputX checks for a health change after a hit and requires confirmed death to complete a kill request. Losing the target, blocked terrain, a changed item or stalled progress can end the command early. Say **stop** or press **Ctrl + Shift + F10** to interrupt.
 
 ## If a command stops
 

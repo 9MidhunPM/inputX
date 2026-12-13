@@ -66,6 +66,25 @@ class ActionFeedback(unittest.TestCase):
         overlay.submitted("jump", picture=True)
         self.assertFalse(overlay.transcript)
 
+    def test_later_focus_change_does_not_relabel_a_finished_request(self):
+        from ix.desktop import State
+        overlay = Overlay()
+        overlay.conn = Mock()
+        overlay.place = Mock()
+        overlay.foreground = "aaa"
+        state = State.decode("IX|3|idle|-|0|focus-lost|-|no|off|aaa")
+        for mode, outcome in (("done", "Collected a log"), ("error", "No trees in sight")):
+            overlay.heard("collect wood")
+            overlay.show(mode, outcome)
+            overlay.sync(state, True)
+            self.assertEqual((overlay.outcome, overlay.verdict), (outcome, mode))
+            self.assertFalse(overlay.armed or overlay.mic)
+        overlay.heard("collect wood")
+        overlay.show("busy", "Looking for wood")
+        overlay.sync(state, True)
+        self.assertEqual(overlay.verdict, "error")
+        self.assertIn("focus", overlay.outcome)
+
     def test_guard_interruption_explains_why_and_leaves_a_fresh_request_available(self):
         from ix.desktop import State
         overlay = Overlay()

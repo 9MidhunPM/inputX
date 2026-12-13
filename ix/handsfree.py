@@ -347,6 +347,8 @@ class Listener:
                         # Only an inventory explicitly opened by this session
                         # may bypass the ordinary first-person HUD check.
                         image = (capture if inventory or table else world)(self.session, "voice")
+                        from .animal import voice_snapshot
+                        voice_snapshot(self.session)
                         self._check()
                     pcm.extend(audio)
                     kind = self._decode(kind, audio)
@@ -372,14 +374,15 @@ class Listener:
                         try:
                             result = voice.resolve_turn(self.decoder, pcm, text, self._check, self.overlay,
                                                         direct=self.player is not None, menu=inventory or table,
-                                                        partial=partial)
+                                                        partial=partial, luna=getattr(self.session, "luna", False) is True)
                             text = result.text
                             self.session.natural_request = result.natural
                             self.session.verify_destination = result.verify
                         finally:
                             self.session.poll_stop = None
                         self._check()
-                        if inventory and text not in {"close inventory", "close my inventory", "close the inventory"}:
+                        if (inventory and getattr(self.session, "luna", False) is not True
+                                and text not in {"close inventory", "close my inventory", "close the inventory"}):
                             self.overlay.show("error", "Inventory is still open", detail, stage=label)
                             return "", None
                         if not text:

@@ -53,7 +53,7 @@ class SurvivalCommands(unittest.TestCase):
                 for modified in (f"don't {text}", f"do not {text}", f"never {text}", f"please {text}",
                                  f"can you {text}", f"{text} please", f"{text}?", f"{text} now",
                                  text.replace("kill", "heal"), text.replace("kill", "keep"),
-                                 text.replace("animal", "pig")):
+                                 text.replace("animal", "horse")):
                     with self.assertRaises(ValueError):
                         parse(modified)
                     self.assertFalse(accepted(words(modified)))
@@ -62,17 +62,20 @@ class SurvivalCommands(unittest.TestCase):
                         split_plan(chain)
                     self.assertFalse(accepted(words(chain)))
 
-    def test_species_are_for_facing_or_walking_only(self):
+    def test_species_interaction_is_distinct_from_passive_guidance(self):
         for species in ("cow", "pig", "sheep", "chicken"):
             self.assertEqual(parse("go to the " + species), Command("livestock", target=species, after="walk"))
             self.assertEqual(parse("face this " + species), Command("livestock", target=species, after="look"))
-            with self.assertRaises(ValueError):
-                parse("kill that " + species)
-            self.assertFalse(accepted(words("kill that " + species)))
+            for verb in ("kill", "attack", "hit"):
+                text = f"{verb} that {species}"
+                self.assertEqual(parse(text), Command("animal", target=species,
+                                                      after="" if verb == "kill" else "hit"))
+                self.assertEqual(accepted(words(text)), text)
+                self.assertFalse(accepted(words("don't " + text)))
             with self.assertRaises(ValueError):
                 split_plan(f"walk to that {species} then kill that animal")
         for text in ("look at that animal", "walk to that animal", "walk to that horse", "look at that wolf",
-                     "look at that cow or pig", "attack that sheep", "find that horse"):
+                     "look at that cow or pig", "attack that horse", "find that horse"):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 parse(text)
             self.assertFalse(accepted(words(text)))
@@ -133,7 +136,7 @@ class SurvivalCommands(unittest.TestCase):
 
     def test_reject_unsafe_or_incomplete_phrases(self):
         for phrase in ("kill animal", "kill animals", "kill any animal", "kill two animals",
-                       "keep that animal", "kill the animal", "mine straight down", "collect cobblestone",
+                       "keep that animal", "kill the animal", "mine straight down", "collect",
                        "collect zero cobblestone", "mine 17 cobblestone", "collect 100 cobblestone",
                        "collect cobblestone at least seventeen of it", "collect -1 cobblestone",
                        "collect 1.5 cobblestone", "craft a diamond pickaxe", "make a pickaxe or axe",
@@ -164,7 +167,7 @@ class SurvivalCommands(unittest.TestCase):
                      "do not kill a animal", "don't kill an animal", "kill an animal then jump",
                      "heal that animal", "kill that animal then jump", "don't place the crafting table",
                      "collect seventeen cobblestone", "don't take me home", "look at that animal",
-                     "walk to that animal", "kill that cow", "don't walk to that cow", "don't look at that sheep")
+                     "walk to that animal", "don't kill that cow", "don't walk to that cow", "don't look at that sheep")
         with closing(Decoder()) as decoder:
             for text in (*GOALS, *negatives):
                 with self.subTest(text=text):

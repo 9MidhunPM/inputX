@@ -456,3 +456,23 @@ class Turning(TestCase):
         self.assertFalse(self.rock.moves)
         self.assertFalse(self.rock.broken)
         self.assertFalse(self.file.exists())
+
+    def test_walk_out_of_short_low_canopy_but_never_cross_an_unseen_gap(self):
+        self.file.unlink()
+        self.rock = Rock(0)
+        self.rock.air.clear()
+        self.rock.clear(0,64,0)
+        self.move.side_effect = self.rock.move
+        self.rock.clear(0,64,1,2)
+        # A gap at 2 must rule out the otherwise usable start at 3.
+        for x in (-1, 0, 1):
+            self.rock.clear(x,64,3)
+        self.rock.options = lambda: (EAST,) if self.rock.pos == (0,64,3) else ()
+        with self.assertRaisesRegex(Fault, "blocked"):
+            self.step()
+        self.assertFalse(self.rock.moves or self.rock.broken)
+        self.rock.clear(0,64,2,2)
+        self.step()
+        self.assertEqual(self.rock.moves, ["walk", "drop", "walk"])
+        self.assertEqual(self.rock.pos, (2,63,3))
+        self.assertTrue(all(x >= 1 for x,_,_ in self.rock.broken))

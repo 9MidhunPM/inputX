@@ -4,11 +4,19 @@ import re
 import struct
 
 
+def _shorten(token, limit):
+    """Mark clipped captions and keep complete words when the packet allows."""
+    if len(token) <= limit or limit < 5:
+        return token[:limit]
+    boundary = token.rfind("_", 1, limit - 2)
+    return token[:boundary if boundary > 0 else limit - 3] + "..."
+
+
 def _field(value, limit):
     # One printable ASCII token. Keep protocol separators, line breaks and
     # formatting codes out of both the socket command and Minecraft text.
     value = re.sub(r"[^a-zA-Z0-9.,/+()!?'%#-]+", " ", value.replace("·", "-"))
-    return value.strip()[:limit].strip().replace(" ", "_")
+    return _shorten(value.strip().replace(" ", "_"), limit)
 
 
 def publish(bridge, title, stage, waypoint=None):
@@ -58,5 +66,5 @@ def preview(bridge, view, path, cue=None):
     # Keep the single-line protocol below its existing 150-byte HUD budget.
     room = 150 - len(stage) - len(goal) - len(route) - 3
     if room > 0:
-        bridge.connection.hud = f"{stage} {title[:room]} {goal} {route}"
+        bridge.connection.hud = f"{stage} {_shorten(title, room)} {goal} {route}"
         return cue

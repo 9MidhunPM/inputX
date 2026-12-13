@@ -138,9 +138,11 @@ class Bridge:
         self.next_sample = 0.
         self.feed = feed
         self.has_signals = False
+        self.monitor = None
         self.supports_routes = False
         self.supports_survival = False
         self.supports_livestock = False
+        self.supports_animal_tracking = False
         self.supports_mining = False
         self._diamond_hit = None
 
@@ -148,9 +150,12 @@ class Bridge:
         self.supports_routes = view.get("terrainVersion") == 1
         self.supports_survival = view.get("survivalVersion") == 1
         self.supports_livestock = view.get("livestockVersion") == 1
+        self.supports_animal_tracking = view.get("animalTrackingVersion") == 1
         self.supports_mining = type(view.get("miningVersion")) is int and view["miningVersion"] == 1
         if "signals" in view:
             view["signals"] = decode(view)
+            if self.monitor is not None:
+                self.monitor(view)
             if self.supports_survival:
                 from .home import observe
                 observe(self.session.memory, view)
@@ -187,6 +192,9 @@ class Bridge:
         if mining and kind in {"ores", "quarry", "block"}:
             _check_mining(kind,view)
         self._record(view)
+        if kind == "tables":
+            from .station import include_pointed_table
+            include_pointed_table(view)
         if kind == "block" and (mining or view.get("creative") is True) and _diamond_ready(view):
             self._diamond_hit = (view["world"],view["tick"],view["hit"].copy())
         return view
@@ -205,7 +213,7 @@ class Bridge:
         self.session.check()
         c = self.connection
         if c.world is None or name not in {"aim", "pan", "craft", "check", "dig", "mine", "equip",
-                                          "interactanimal", "bench", "benchcheck", "closetable",
+                                          "interactanimal", "trackanimal", "bench", "benchcheck", "closetable",
                                           "smelt", "smeltcheck", "closefurnace", "fullbright"}:
             raise Fault("Missing a fresh Minecraft observation")
         reply = c.request(f"{name} {c.world} {c.tick} {args}".rstrip())
@@ -340,6 +348,12 @@ class Bridge:
         current = self.read()
         if current["selected"] != slot or current["items"][slot] != item:
             raise Fault("Your hotbar changed")
+
+    def track_animal(self, entity, stamp):
+        if (type(entity) is not int or not 0 <= entity < 2**31
+                or type(stamp) is not int or not -(2**31) <= stamp < 2**31):
+            raise Fault("Invalid animal identity")
+        return self._action("trackanimal", f"{entity} {stamp}")
 
     def interact_animal(self, entity):
         if type(entity) is not int or not 0 <= entity < 2**31:

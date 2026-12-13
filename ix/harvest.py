@@ -3,13 +3,25 @@ import math
 
 from .blocks import _inventory, _point, block_refusal
 from .desktop import Fault
-from .terrain import plan
-from .travel import _move, _safe, approach
+from .terrain import _Grid, _swept, StartBlocked, plan
+from .travel import _clear_start, _move, _safe, approach
 from .tree_goal import _plan_tree
+
+
+_UNDERGROWTH = {"short_grass", "tall_grass", "short_dry_grass", "tall_dry_grass",
+                "leaf_litter", "fern", "large_fern"}
 
 
 def _log(name):
     return name.endswith("_log") and not name.startswith("stripped_")
+
+
+def _harvest_limit(session):
+    # Only present for the duration of a goal's material step.
+    limit = vars(session).get("harvest_limit")
+    if limit is not None and (type(limit) is not int or not 1 <= limit <= 6):
+        raise Fault("Choose between one and six logs")
+    return limit
 
 
 def _room(state, name):
@@ -42,7 +54,17 @@ def _fetch(session, bridge, drop, start):
     try:
         for _ in range(10):
             view, item = observe()
-            path = plan(view, item["x"], item["z"], 1.05, target_y=item["y"])
+            height = item["y"]
+            # A single log can land on the stump under the next log.
+            # Collect it from beside the stump, without climbing into it.
+            if (_log(name) and .6 < height-view["y"] <= 1.1
+                    and (math.floor(item["x"]),math.floor(item["z"])) not in _Grid(view).floor):
+                height = view["y"]
+            try:
+                path = plan(view, item["x"], item["z"], 1.05, target_y=height)
+            except StartBlocked:
+                _clear_start(session, view, lambda: observe()[0])
+                continue  # The drop may have rolled or entered the inventory.
             if not path:
                 break
             _move(session, bridge, lambda: observe()[0], view, path[0])
@@ -63,7 +85,7 @@ def _fetch(session, bridge, drop, start):
     raise Fault("I couldn't confirm the pickup in your inventory")
 
 
-def pickup(session, bridge, items=("wood",), limit=16, *, radius=8):
+def pickup(session, bridge, items=("wood",), limit=16, *, radius=8, until=None):
     """Collect nearby visible stacks and return the verified inventory gain."""
     wanted = {items} if isinstance(items, str) else set(items)
     if not 1 <= limit <= 32 or not 0 < radius <= 10:
@@ -80,8 +102,16 @@ def pickup(session, bridge, items=("wood",), limit=16, *, radius=8):
     if not start["grounded"]:
         raise Fault("Stand still before picking up items")
     before = count(start)
+    if until is None and wanted == {"wood"}:
+        limit_logs = _harvest_limit(session)
+        if limit_logs is not None:
+            until = before + limit_logs
     for _ in range(limit):
         session.check()
+        # The dropped stack may have merged or arrived during the scan.
+        # Stop before pursuing unrelated drops once this tree is accounted for.
+        if until is not None and count(view) >= until:
+            break
         drops = [d for d in view["drops"] if matches(d["id"])
                  and math.dist(_point(d), _point(start)) <= radius
                  and abs(d["y"] - view["y"]) <= 1.1]
@@ -105,6 +135,12 @@ def _verify_log(view, tree):
     if (not focus["visible"] or _point(focus) != _point(tree)
             or focus["id"] != tree["id"]):
         raise Fault("I lost sight of the selected trunk")
+
+
+def _in_front(view, hit, tree, reach):
+    x, y, z = _point(tree)
+    return (hit["y"] in (y, y+1) and 0 < max(abs(hit["x"]-x), abs(hit["z"]-z)) <= reach
+            and (hit["x"], hit["z"]) in _swept((view["x"], view["z"]), (x+.5, z+.5), .001))
 
 
 def _break(session, bridge, hit, title, axe=None):
@@ -134,7 +170,10 @@ def _line_up(session, bridge, tree, view):
     """Approach a low canopy head-on, leaving enough width to walk in."""
     x,y,z = _point(tree)
     dx,dz = view["x"]-x-.5,view["z"]-z-.5
-    if view["focus"]["aim"]-y > 1.25 or max(abs(dx),abs(dz)) < 4.5:
+    # A high crown can hide the entire lower trunk. Use the same radial
+    # clearance as approach(), including when arriving diagonally.
+    if ((not view["focus"].get("crown") and view["focus"]["aim"]-y > 1.25)
+            or math.hypot(dx,dz) < 4.5):
         return
     # A diagonal ray can clear leaves but still leave the player's shoulders
     # caught on the corners. Only slide sideways along a verified clear lane.
@@ -172,12 +211,11 @@ def _clear(session, bridge, tree):
             return
         if view["safeBreak"] is not True:
             raise Fault("The tree is blocked. " + block_refusal(view))
-        if (hit["y"] not in (y,y+1)
-                or max(abs(hit["x"]-x),abs(hit["z"]-z)) > 2):
+        if not _in_front(view, hit, tree, 2):
             raise Fault("Something is blocking the selected tree")
         if hit["id"] == leaves and view.get("naturalLeaf"):
             _break(session,bridge,hit,"Clearing low leaves")
-        elif hit["id"] in {"short_grass","tall_grass","leaf_litter","fern","large_fern"}:
+        elif hit["id"] in _UNDERGROWTH:
             _break(session,bridge,hit,"Clearing grass in front of the trunk")
         else:
             raise Fault("The way to the trunk is blocked")
@@ -198,7 +236,11 @@ def _beneath(session, bridge, tree):
     session.progress("Moving under the remaining logs", "Collecting")
     for _ in range(5):
         view = sample()
-        route = plan(view, x+.5,z+.5,.30,target_y=y)
+        try:
+            route = plan(view, x+.5,z+.5,.30,target_y=y)
+        except StartBlocked:
+            view = _clear_start(session, view, sample)
+            route = plan(view, x+.5,z+.5,.30,target_y=y)
         if not route:
             next_view = sample()
             if (view["grounded"] and next_view["grounded"]
@@ -226,10 +268,13 @@ def collect(session, bridge, axe=False, selector="", species=""):
     tree = _plan_tree(session, start, selector=selector, species=species, harvesting=True)
     x,y,z = _point(tree)
     name = tree["id"]
-    total = min(6, tree["height"])
+    # A material goal only needs its shortfall. Leave ordinary harvest
+    # requests at the existing one-trunk limit.
+    limit = _harvest_limit(session)
+    total = min(limit or 6, tree["height"])
     capacity = sum(64 if item == "air" else 64-n for item,n in zip(start["items"],start["counts"])
                    if item in {"air",name})
-    if not _log(name) or total < 2 or capacity < total:
+    if not _log(name) or tree["height"] < 2 or capacity < total:
         raise Fault("I need a natural tree and room for logs")
     before = _inventory(start)[name]
     tool = None
@@ -252,13 +297,25 @@ def collect(session, bridge, axe=False, selector="", species=""):
     _verify_log(near, tree)
     # Remove eye-level wood first so the player's ray can reach the base.
     # Never aim at a branch or walk into a trunk that still occupies headroom.
-    for index, offset in enumerate((1,0,*range(2,total)), 1):
+    offsets = (1,0,*range(2,total))[:total]
+    for index, offset in enumerate(offsets, 1):
         if offset == 2:
             _beneath(session,bridge,tree)
         elif offset < 2:
             bridge.face(x+.5,y+offset+.5,z+.5)
         view = bridge.read("block")
         hit = view["hit"]
+        # Looking down after removing the eye-level log can expose grass
+        # below the earlier ray. Clear at most one plant beside this stump.
+        if offset == 0 and hit and hit["id"] in _UNDERGROWTH:
+            if view["safeBreak"] is not True:
+                raise Fault(block_refusal(view))
+            if (not _in_front(view, hit, tree, 1)
+                    or math.dist(_point(near), _point(view)) > .08 or bridge.inspect(x,y,z) != name):
+                raise Fault("I couldn't confirm the log behind the grass")
+            _break(session, bridge, hit, "Clearing grass in front of the trunk", tool)
+            view = bridge.read("block")
+            hit = view["hit"]
         if not hit or _point(hit) != (x,y+offset,z) or hit["id"] != name:
             raise Fault("The crosshair missed the next log in that trunk.")
         if view["safeBreak"] is not True:
@@ -273,12 +330,14 @@ def collect(session, bridge, axe=False, selector="", species=""):
     for _ in range(24):
         session.check()
         view = bridge.read("drops")
+        _safe(view)
         if _inventory(view)[name] - before >= total:
             break
     else:
-        pickup(session,bridge,{name},limit=total,radius=4)
+        pickup(session,bridge,{name},limit=total,radius=4,until=before+total)
         view = bridge.read()
     gained = _inventory(view)[name] - before
     if gained < total:
         raise Fault(f"Collected {max(0,gained)} of {total} logs. Check for loose wood")
-    session.report(f"Collected {gained} " + name.removesuffix("_log").replace("_", " ") + " logs")
+    species = name.removesuffix("_log").replace("_", " ")
+    session.report(f"Collected {gained} {species} log{'s' if gained != 1 else ''}")

@@ -24,6 +24,79 @@ _OTHER = {"lava", "water", "kill", "fight", "attack", "break", "place", "throw",
           "tnt", "bedrock", "iron", "gold", "coal", "dirt", "wood", "grass", "redstone", "emerald",
           "house", "tree", "door", "seconds", "minutes", "jump", "home", "return", "surface"}
 
+# A quarry command specifies an inventory outcome. Only the local staircase
+# controller decides which blocks can be opened to reach it.
+DEFAULT_COBBLE = 6
+_COBBLE = r"cobble(?: ?stones?)?"
+_AMOUNT = r"(?:[1-9]|1[0-6]|" + "|".join(w for w,n in NUMBER_WORDS.items() if n <= 16) + r")"
+_GATHER = (r"(?:(?:go (?:and )?)?(?:get|grab|fetch|bring|collect|gather|mine|harvest|obtain)"
+           r"(?: me| us)?|(?:dig|mine)(?: down)? (?:for|to (?:get|collect|find|mine))|"
+           r"(?:i|we) (?:really |just )?(?:need|want|could use|would like)|(?:i|we)'d like)")
+_PIECES = r"(?:(?:blocks?|pieces?) of )?"
+_QUARRY = re.compile(
+    rf"{_GATHER} (?:(?P<some>some(?: more)?|more|a few|a little|a bit of|a couple of|a|an) |"
+    rf"(?P<least>at ?least )?(?P<count>{_AMOUNT}) (?P<more>more |new |extra )?)?"
+    rf"{_PIECES}{_COBBLE}(?: blocks?)?(?: for me| for us)?")
+_TOTAL = re.compile(
+    rf"(?:{_GATHER} {_COBBLE},? (?:at ?least )?(?P<suffix>{_AMOUNT})(?: of it)?|"
+    rf"(?:mine|dig)(?: down)? (?:until|till) (?:i|we) have (?:at ?least )?(?P<until>{_AMOUNT}) {_PIECES}{_COBBLE})")
+_FOR_RECIPE = re.compile(
+    rf"{_GATHER} (?:enough |some )?{_COBBLE} (?:for|to (?:make|craft)) (?:a |the |my )?"
+    r"(?P<recipe>furnace|stone (?:pick ?axe|pick|axe|tools|pick ?axe and (?:a )?(?:stone )?axe))")
+_MORE_PIECES = re.compile(
+    rf"(?:get|mine|collect|gather|grab)(?: me| us)? (?:(?P<count>{_AMOUNT}) |some )?more(?: of (?:it|those))?")
+_STEP_COUNT = r"(?:[1-4]|one|two|three|four)"
+_STEPS = re.compile(
+    rf"(?:dig|mine) (?:down (?P<after>{_STEP_COUNT}) (?:blocks?|levels?|steps?)|"
+    rf"(?P<before>{_STEP_COUNT}) (?:blocks?|levels?|steps?) down)(?: for me| here)?")
+_STAIR = re.compile(
+    r"(?:(?:go |start |begin |let's )?(?:dig|mine|digging|mining) "
+    r"(?:(?:a |some )?(?:staircase|stairs|steps) )?(?:down|downwards?|underground)"
+    r"(?: (?:a little|a bit|for me|please|now|here))?|"
+    r"(?:dig|mine) (?:me )?(?:a )?(?:staircase|stairs|steps) (?:going |leading )?down|"
+    r"(?:dig|mine) (?:a |the )?(?:way|path) down)")
+
+
+def _amount(word):
+    return int(word) if word.isdigit() else NUMBER_WORDS[word]
+
+
+def more_pieces(phrase):
+    """A quantity without a resource is a reference, never a standalone dig."""
+    match = _MORE_PIECES.fullmatch(phrase)
+    if match:
+        return _amount(match["count"]) if match["count"] else DEFAULT_COBBLE
+    return None
+
+
+def excavation(phrase):
+    """Match a complete, normalized request without guessing missing quantities."""
+    steps = _STEPS.fullmatch(phrase)
+    if steps:
+        return Command("mine", target=str(_amount(steps["before"] or steps["after"])))
+    if _STAIR.fullmatch(phrase):
+        return Command("mine")
+    if "cobble" not in phrase:
+        return None
+    recipe = _FOR_RECIPE.fullmatch(phrase)
+    if recipe:
+        item = recipe["recipe"]
+        count = 8 if item == "furnace" else 6 if item == "stone tools" or " and " in item else 3
+        return Command("quarry",target=str(count))
+    total = _TOTAL.fullmatch(phrase)
+    if total:
+        return Command("quarry",target=str(_amount(total["suffix"] or total["until"])))
+    request = _QUARRY.fullmatch(phrase)
+    if request:
+        if request["count"]:
+            if request["least"] and request["more"]:
+                return None
+            return Command("quarry", target=str(_amount(request["count"])), after="more" if request["more"] else "")
+        count = {"a":1, "an":1, "a couple of":2, "a few":3, "a little":3,
+                 "a bit of":3}.get(request["some"], DEFAULT_COBBLE)
+        return Command("quarry", target=str(count), after="more")
+    return None
+
 
 def _count(phrase, maximum):
     numbers = [int(w) if w.isdigit() else NUMBER_WORDS[w] for w in phrase.split()
@@ -44,6 +117,9 @@ def task(text):
     if (_REFUSE.search(phrase) or not re.fullmatch(r"[a-z0-9 ,']+", phrase)
             or re.search(r"\d[a-z]|[a-z]\d", phrase)):
         return None
+    local = excavation(phrase)
+    if local or "cobble" in phrase:
+        return local
     # Keep a stated purpose separate from the requested object. A diamond
     # pickaxe itself is never interpreted as a request to mine diamonds.
     phrase = re.sub(r"(?<=diamonds) (?:for (?:a|my)|to (?:make|craft) a) (?:new )?pickaxe$", "", phrase)
@@ -84,11 +160,6 @@ def task(text):
         return None
     if "and" in words:
         return None
-    if "cobblestone" in words or "cobble stone" in phrase:
-        count = _count(phrase, 16)
-        if count and words & (_OBTAIN | _DIG) and any(w.isdigit() or w in NUMBER_WORDS for w in words):
-            return Command("quarry", target=str(count))
-        return None
     if words & {"ore", "ores", "blocks", "block", "steps", "levels", "times", "right", "left", "up", "straight"}:
         return None
     if any(w.isdigit() or w in NUMBER_WORDS for w in words):
@@ -115,4 +186,4 @@ _LOCAL = re.compile(
 
 
 def offline(phrase):
-    return task(phrase) if _LOCAL.fullmatch(phrase) else None
+    return excavation(phrase) or (task(phrase) if _LOCAL.fullmatch(phrase) else None)

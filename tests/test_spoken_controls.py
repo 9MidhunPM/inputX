@@ -12,11 +12,12 @@ from ix.commands import parse
 from tests.voice_fixture import ROOT as SYNTH
 
 
-def _sample(text):
+def _sample(text, *, voice="en-us", speed=153):
     # Each fixture gets the same fresh synthesis context, independent of test order.
     return subprocess.check_output([
         sys.executable, "-c", "from tests.voice_fixture import synthesize; import sys; "
-        "sys.stdout.buffer.write(synthesize(sys.argv[1]))", text])
+        "sys.stdout.buffer.write(synthesize(sys.argv[1],voice=sys.argv[2],speed=int(sys.argv[3])))",
+        text, voice, str(speed)])
 
 
 @unittest.skipUnless(SYNTH.exists() and speech.installed() and (speech.DATA / parakeet.NAME).is_dir(),

@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 from ix import __main__ as app
 from ix.animal import _choose
-from ix.commands import parse
+from ix.commands import FOLLOW_UPS, parse
 from ix.desktop import Fault
 from ix.hearing import choose
 from ix.plans import remember_target, resolve_follow_up
@@ -74,10 +74,23 @@ class FollowUp(TestCase):
             resolve_follow_up(self.s, "take me to it")
 
     def test_speech_never_turns_a_reference_into_an_unrequested_action(self):
-        self.assertEqual(choose("walk to it", "walk to it", "go to it").text, "go to it")
+        self.assertEqual(FOLLOW_UPS[choose("walk to it", "walk to it", "go to it").text], "walk to")
         self.assertFalse(choose("look at it", "look at it", "walk to it").text)
         self.assertFalse(choose("don't walk to it", "", "walk to it").text)
-        for text in ("kill it", "break it", "mine it", "dig it"):
+        for text in ("break it", "mine it", "dig it"):
             self._find_sheep()
             self.assertEqual(resolve_follow_up(self.s, text), text)
             self.assertIsNone(self.s.plan_target)
+
+    def test_interaction_reference_consumes_only_a_recent_animal_selection(self):
+        for text, verb in (("kill it", "kill"), ("hit it", "hit"), ("attack it", "hit")):
+            self._find_sheep()
+            self.assertEqual(resolve_follow_up(self.s, text), f"{verb} that sheep")
+            self.assertEqual(self.s.plan_target, ("sheep", (19, 82, "sheep")))
+            with self.assertRaises(ValueError):
+                resolve_follow_up(self.s, text)
+        self.s.plan_target = None
+        _plan_tree(self.s, self.scene, selector="nearest")
+        remember_target(self.s, parse("find a birch"))
+        with self.assertRaises(ValueError):
+            resolve_follow_up(self.s, "kill it")

@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock
 
 from ix.desktop import Cancelled, Fault
-from ix.station import close_table, open_table, place
+from ix.station import close_table, include_pointed_table, open_table, place
 
 
 def station(z=2):
@@ -92,6 +92,47 @@ class Stations(unittest.TestCase):
         with self.assertRaises(Fault):
             close_table(self.session,self.bridge)
         self.bridge.close_table.assert_called_once()
+
+    def _partial_table(self):
+        # The table center and top are behind leaves, but a lower point on
+        # its near face is under the player's crosshair, one block away.
+        self.view.update(z=1.4, eye=65.6, pitch=53.130102, tables=[], hit=hit(),
+                         signals=dict(crosshair=dict(id="crafting_table", kind="block", distance=1.)))
+        read = self.bridge.read.side_effect
+        def observe(query):
+            view = read(query)
+            include_pointed_table(view)
+            return view
+        self.bridge.read.side_effect = observe
+
+    def test_use_visible_lower_face_when_canopy_hides_table_center(self):
+        self._partial_table()
+        open_table(self.session,self.bridge)
+        self.bridge.face.assert_not_called()
+        self.bridge.use.assert_called_once()
+        self.assertTrue(self.session.table_open)
+        self.assertEqual(self.session.memory.table, (0,64,2))
+
+    def test_crosshair_table_requires_matching_ray_reach_and_a_second_fresh_hit(self):
+        for change in (dict(hit=hit(3)), dict(hit=dict(hit(), face="south")), dict(x=2.),
+                       dict(yaw=90.), dict(reach=.98), dict(signals={}),
+                       dict(pitch=float("inf")), dict(yaw=None), dict(reach=float("nan")),
+                       dict(hit=dict(hit(), face=[])), dict(hit=dict(hit(), x=False)),
+                       dict(signals=dict(crosshair=dict(kind="entity",id="crafting_table",distance=1.))),
+                       dict(signals=dict(crosshair=dict(kind="block",id="crafting_table",distance=2.)))):
+            with self.subTest(change=change), self.assertRaises(Fault):
+                self.setUp()
+                self._partial_table()
+                self.view.update(change)
+                open_table(self.session,self.bridge)
+            self.bridge.use.assert_not_called()
+        self.setUp()
+        self._partial_table()
+        self.view["selected"] = 1
+        self.bridge.select.side_effect = lambda slot: self.view.update(selected=slot, hit=None)
+        with self.assertRaises(Fault):
+            open_table(self.session,self.bridge)
+        self.bridge.use.assert_not_called()
 
     def test_full_hotbar_uses_stick_instead_of_block(self):
         self.view["items"][:9] = ["dirt"]*8+["stick"]

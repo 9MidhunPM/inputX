@@ -19,6 +19,7 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.Fallable;
+import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.StairBlock;
@@ -41,6 +42,47 @@ public final class Terrain {
     private static final double[] CHEST = {.5, .75, .25};
 
     private Terrain() {}
+
+    // A ray obscured by a hill and an unloaded or missing trunk are
+    // different observations. Remember only a previously visible column
+    // on this connection. Recheck the live blocks on EVERY sample.
+    static final class TreeTrack {
+        private BlockPos base;
+        private String id;
+        private int height;
+
+        void clear() {
+            base = null;
+        }
+
+        void observe(BlockGetter level, BlockPos at, boolean visible, JsonObject out) {
+            if (!visible && !at.equals(base)) {
+                clear();
+                return;
+            }
+            int current = Visible.height(level, at);
+            // Report even a single remaining log so a visible stump cannot
+            // pass as the original tree on a controller using height checks.
+            if (visible && current > 0) out.addProperty("height", current);
+            if (current < 2) {
+                clear();
+                return;
+            }
+            String block = Observe.block(level.getBlockState(at));
+            if (visible) {
+                base = at.immutable();
+                height = current;
+                id = block;
+            } else if (height == current && block.equals(id)) {
+                // Leave visible=false. This is never a new aim point.
+                out.addProperty("tracked", true);
+                out.addProperty("id", id);
+                out.addProperty("height", height);
+            } else clear();
+        }
+    }
+
+    static final TreeTrack tree = new TreeTrack();
 
     private static JsonObject point(BlockPos at) {
         JsonObject p = new JsonObject();
@@ -88,9 +130,32 @@ public final class Terrain {
                 || b.isCollisionShapeFullBlock(level, at);
     }
 
+    // A tree can lose its logs before vanilla updates the leaf distances.
+    // Follow strictly decreasing distances on this observation (at most six
+    // steps), never treating an old distance or an unloaded chunk as support.
+    private static boolean attachedLeaf(BlockGetter level, BlockPos at, int distance) {
+        if (distance >= LeavesBlock.DECAY_DISTANCE) return false;
+        for (Direction direction : Direction.values()) {
+            BlockPos next = at.relative(direction);
+            if (level instanceof ClientLevel client && !loaded(client, next)) continue;
+            BlockState state = level.getBlockState(next);
+            if (distance == 1) {
+                if (state.is(BlockTags.LOGS)) return true;
+            } else if (state.getBlock() instanceof LeavesBlock
+                    && state.getValue(LeavesBlock.DISTANCE) == distance-1
+                    && attachedLeaf(level, next, distance-1)) return true;
+        }
+        return false;
+    }
+
     // Walking only. Keep Fallable blocks out of the normal support and
     // interaction checks. A floating beach can collapse on a block update.
     private static boolean walkingSupport(BlockGetter level, BlockPos at, BlockState b) {
+        if (b.getBlock() instanceof LeavesBlock) {
+            return b.getFluidState().isEmpty() && b.isCollisionShapeFullBlock(level, at)
+                    && (b.getValue(LeavesBlock.PERSISTENT)
+                        || attachedLeaf(level, at, b.getValue(LeavesBlock.DISTANCE)));
+        }
         int layers = 0;
         while (b.is(Blocks.SAND) || b.is(Blocks.RED_SAND)) {
             if (++layers > 8 || !b.getFluidState().isEmpty()
@@ -243,11 +308,18 @@ public final class Terrain {
         Vec3 eye = player.getEyePosition();
         Vec3 middle = Vec3.upFromBottomCenterOf(at, ground ? 1 : .5);
         // A high visible crown can be closer than the foot of the tree.
-        if (Math.hypot(eye.x-middle.x, eye.z-middle.z) > range+5 || !loaded(level, at)) return out;
+        if (ground) tree.clear();
+        if (Math.hypot(eye.x-middle.x, eye.z-middle.z) > range+5 || !loaded(level, at)) {
+            tree.clear();
+            return out;
+        }
         BlockPos origin = BlockPos.containing(eye);
         for (int x = Math.min(origin.getX(), at.getX()) >> 4; x <= Math.max(origin.getX(), at.getX()) >> 4; x++)
             for (int z = Math.min(origin.getZ(), at.getZ()) >> 4; z <= Math.max(origin.getZ(), at.getZ()) >> 4; z++)
-                if (!level.getChunkSource().hasChunk(x, z)) return out;
+                if (!level.getChunkSource().hasChunk(x, z)) {
+                    tree.clear();
+                    return out;
+                }
         Vec3 target;
         if (ground) {
             target = groundAim(level, at, eye, CollisionContext.of(player),
@@ -257,7 +329,13 @@ public final class Terrain {
             target = aim(level, at, eye, CollisionContext.of(player),
                     surface -> obstructed(level, player, eye, surface));
         }
-        if (target == null || eye.distanceToSqr(target) > range*range) return out;
+        if (target == null || eye.distanceToSqr(target) > range*range) {
+            if (!ground && target == null && eye.distanceToSqr(middle) <= range*range)
+                tree.observe(level, at, false, out);
+            else tree.clear();
+            return out;
+        }
+        if (!ground) tree.observe(level, at, true, out);
         if (!ground && level.getBlockState(BlockPos.containing(target)).is(BlockTags.LEAVES))
             out.addProperty("crown", true);
         out.addProperty("visible", true);
@@ -370,6 +448,7 @@ public final class Terrain {
     public static JsonObject read(Minecraft mc, String[] a) {
         boolean ground = a.length == 5 && "ground".equals(a[4]);
         boolean pointed = a.length == 5 && "pointed".equals(a[4]);
+        if (a.length != 4) tree.clear();
         if (!LocalView.available(mc) || (a.length != 1 && a.length != 4 && !ground && !pointed) || !"terrain".equals(a[0]))
             throw new IllegalArgumentException("Invalid terrain request");
         ClientLevel level = mc.level;

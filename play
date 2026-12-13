@@ -4,6 +4,8 @@ cd -- "$(dirname -- "$0")"
 case "${1:-}" in
     "") ;;
     --live) echo "Speech now runs locally. GPT-Live is disabled." ;;
-    *) echo "Usage: ./play" >&2; exit 2 ;;
+    --luna) [ "$#" = 1 ] || { echo "Usage: ./play [--luna]" >&2; exit 2; }
+            exec ./inputx --voice --vision --debug --luna ;;
+    *) echo "Usage: ./play [--luna]" >&2; exit 2 ;;
 esac
 exec ./inputx --voice --vision --debug

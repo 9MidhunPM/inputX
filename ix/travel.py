@@ -5,7 +5,14 @@ import time
 
 from .desktop import Fault
 from .hud import preview
-from .terrain import plan, validate
+from .terrain import _Grid, RouteHistory, StartBlocked, plan, validate
+
+
+class RouteExpired(Fault):
+    """The game did not supply a usable terrain sample in time."""
+
+    def __init__(self):
+        super().__init__("The path check expired. Wait for Minecraft to catch up, then try again.")
 
 
 def _pos(view):
@@ -31,7 +38,31 @@ def _safe(view):
         raise Fault("Stop on dry ground, out of danger, before walking")
 
 
-def _move(session, bridge, sample, start, seg, onward=None, *, path=None):
+def _clear_start(session, start, sample):
+    """Wait with the keys up for a clear view of the floor under the player."""
+    session.progress("Waiting for a clear step", "Checking")
+    previous = start
+    for _ in range(20):
+        session.check()
+        current = sample()  # The caller rechecks the selected target and world.
+        _safe(current)
+        if (current["world"] != start["world"] or current["tick"] <= previous["tick"]
+                or current["tick"] - start["tick"] > 20):
+            raise RouteExpired()
+        if not current["grounded"] or math.dist(_at(start), _at(current)) > .10:
+            raise Fault("Your position changed. Stop moving and try again.")
+        settled = math.dist(_at(previous), _at(current)) < .025
+        previous = current
+        if settled:
+            try:
+                _Grid(current).start(_pos(current), current["y"])
+            except StartBlocked:
+                continue
+            return current
+    raise Fault("No clear step here. Move onto open, level ground and try again.")
+
+
+def _move(session, bridge, sample, start, seg, onward=None, *, path=None, watch=None):
     """Renew the owned key each observed tick, then let momentum settle."""
     from .terrain import ice_coast
     dx, dz = seg.x-start["x"], seg.z-start["z"]
@@ -41,6 +72,24 @@ def _move(session, bridge, sample, start, seg, onward=None, *, path=None):
     ux, uz = dx/length, dz/length
     yaw = math.degrees(math.atan2(-dx, dz))
     pitch = max(-12., min(16., start["pitch"]))
+    key = session.profile.keys["forward"]
+    if watch is not None and seg.kind == "walk":
+        strafe = getattr(session.profile, "strafe", None)
+        wx, wy, wz = watch
+        distance = math.hypot(wx-start["x"], wz-start["z"])
+        if isinstance(strafe, tuple) and len(strafe) == 2 and distance > .01:
+            # Each camera/key pair follows the same world-space route. Pick
+            # the one with least camera error across the entire straight leg.
+            bearing = math.degrees(math.atan2(start["x"]-wx, wz-start["z"]))
+            if math.hypot(wx-seg.x, wz-seg.z) > .01:
+                end = math.degrees(math.atan2(seg.x-wx, wz-seg.z))
+                bearing += .5 * _angle(end, bearing)
+            choices = [(yaw, key), (yaw+90, strafe[0]), (yaw-90, strafe[1])]
+            if back := session.profile.keys.get("back"):
+                choices.append((yaw+180, back))
+            yaw, key = min(choices, key=lambda pair: abs(_angle(pair[0], bearing)))
+            yaw = _angle(yaw, 0)
+            pitch = max(-12., min(16., math.degrees(math.atan2(start["eye"]-wy, distance))))
     cue = preview(bridge, start, path or [seg])
     bridge.rotate(yaw, pitch)
     view = sample()
@@ -54,8 +103,8 @@ def _move(session, bridge, sample, start, seg, onward=None, *, path=None):
     if abs(_angle(yaw,view["yaw"])) > .8:
         raise Fault("I couldn't confirm the route heading")
     previous = length
-    key = session.profile.keys["forward"]
     jump = seg.kind == "jump"
+    descending = seg.kind in {"drop", "terrace"}
     recenter = (seg.kind == "walk" and length <= .315
                 and (seg.x,seg.z) == (math.floor(start["x"])+.5,math.floor(start["z"])+.5))
     stalls = 0
@@ -72,7 +121,7 @@ def _move(session, bridge, sample, start, seg, onward=None, *, path=None):
             view = sample()
             ticks = view["tick"] - last["tick"]
             if not 1 <= ticks <= 3 or time.monotonic() > deadline:
-                raise Fault("Terrain observation expired")
+                raise RouteExpired()
             if abs(_angle(yaw, view["yaw"])) > 1.25:
                 raise Fault("The camera moved during travel")
             remaining = (seg.x-view["x"])*ux + (seg.z-view["z"])*uz
@@ -119,10 +168,12 @@ def _move(session, bridge, sample, start, seg, onward=None, *, path=None):
                 break
             if jump and not view["grounded"]:
                 coast = min(.50, max(.30, speed * 3.0))
-            elif seg.kind == "drop":
+            elif descending:
                 # Clear the entire .30-block footprint before coasting to a
                 # stop. A short first tick can otherwise leave a toe on top.
-                coast = .34
+                # A full-speed fourth tick can already coast over the lip.
+                # One more held tick requires a reverse turn on every stair.
+                coast = min(.39, max(.34, speed * 2))
             if remaining <= coast:
                 break
             previous = remaining
@@ -155,7 +206,7 @@ def _move(session, bridge, sample, start, seg, onward=None, *, path=None):
         if view["grounded"] and math.dist(_at(last),_at(view)) < settled:
             # Minecraft can still report grounded on the lip for a tick
             # even with the player's center over the lower block.
-            if seg.kind == "drop" and abs(view["y"]-seg.y) > .14:
+            if descending and abs(view["y"]-seg.y) > .14:
                 continue
             if jump and abs(view["y"]-seg.y) > .14:
                 raise Fault("Couldn't confirm landing on the next block")
@@ -174,52 +225,99 @@ def approach(session, bridge, target, subject, radius):
     # Houses can have a raised doorstep. Stop outside, before the stairs.
     if subject in {"door", "house", "block"}:
         target_y = None
+    history = RouteHistory() if subject in {"tree", "trunk"} else None
+    pinned_height = None
+
     def sample():
-        nonlocal last_tick, identity
+        nonlocal last_tick, identity, pinned_height
         v = bridge.terrain(target)
         if v["world"] != world or v["tick"] <= last_tick:
             raise Fault("The world or route changed")
         last_tick = v["tick"]
         _safe(v)
         focus = v["focus"]
-        if (focus["visible"] is not True or not focus["id"] or _at(focus) != _at(target)
-                or identity is not None and focus["id"] != identity):
+        # Fabric 1.8.3 can distinguish a blocked ray from a missing tree.
+        # No dead reckoning: even behind a ridge we need fresh evidence of
+        # the same loaded trunk on every tick, after visible acquisition.
+        height = focus.get("height")
+        tracked = (pinned_height is not None and focus.get("visible") is False
+                   and focus.get("tracked") is True)
+        if ((focus.get("visible") is not True and not tracked) or not focus.get("id")
+                or _at(focus) != _at(target) or identity is not None and focus["id"] != identity):
             raise Fault(f"I lost sight of the {subject}")
+        if history and "height" in target and ("height" in focus or pinned_height is not None):
+            if type(height) is not int or height < 2 or height != target["height"]:
+                raise Fault("The selected tree changed. Choose it again.")
+            pinned_height = height
         identity = focus["id"]
         return v
 
+    def clearance(view):
+        if (subject == "tree" and view["focus"]["visible"] and
+                (view["focus"].get("crown") or view["focus"]["aim"] - target_y <= 1.25)):
+            return max(5.25, radius)
+        return radius
+
     def route_from(view):
-        nonlocal radius
-        if subject == "tree" and (view["focus"].get("crown") or view["focus"]["aim"] - target_y <= 1.25):
-            radius = max(5.25, radius)
-        return plan(view,x,z,radius,target_y=target_y)
+        return plan(view,x,z,clearance(view),target_y=target_y,history=history)
 
     view = sample()
     seen = Counter()
+    traversed = set()
     moves = 0
-    for step in range(48):
+    # Each change of elevation needs its own landing, often with a short
+    # approach and a centering step. Leave the per-key lease unchanged.
+    extra = min(96, 3 * int(abs(view["y"] - target_y))) if history else 0
+    if extra and isinstance(session.deadline, (int, float)):
         session.check()
-        route = route_from(view)
+        session.deadline += extra * 1.5
+    for step in range(48 + extra):
+        session.check()
+        try:
+            route = route_from(view)
+        except StartBlocked:
+            view = _clear_start(session, view, sample)
+            route = route_from(view)
         if not route:
-            if math.hypot(x-view["x"],z-view["z"]) > radius+.01:
+            if not view["focus"]["visible"]:
+                raise Fault("The tree is still hidden. I stopped before turning.")
+            if math.hypot(x-view["x"],z-view["z"]) > clearance(view)+.01:
                 raise Fault("No further safe progress")
+            stopped = _at(view)
             if not ground:
                 bridge.face(*_aim(view["focus"]))
-                view = sample()
+            view = sample()
+            if not view["focus"]["visible"]:
+                raise Fault("I couldn't see the tree after turning.")
+            if math.dist(stopped, _at(view)) > .08 or not view["grounded"]:
+                raise Fault("Your position changed before I could confirm arrival. Stop and try again.")
+            if route_from(view):
+                raise Fault("The route changed at the destination. Try again.")
             print(f"Reached {subject} • {math.hypot(x-view['x'],z-view['z']):.2f} blocks • {moves} segments",flush=True)
             return view
         seg = route[0]
+        origin = math.floor(view["x"]), view["y"], math.floor(view["z"])
+        destination = math.floor(seg.x), seg.y, math.floor(seg.z)
+        edge = origin, destination
+        if edge in traversed:
+            raise Fault("Stopped before repeating the same path. Try a different view of the tree.")
         key = (tuple(round(n*4) for n in _at(view)), seg)
         seen[key] += 1
         if seen[key] >= 3:
             raise Fault("Stopped. The route isn't making progress")
-        stage = {"walk":"Walking", "jump":"Jumping up", "drop":"Going down", "step":"Stepping"}[seg.kind]
+        stage = {"walk":"Walking", "jump":"Jumping up", "drop":"Going down",
+                 "terrace":"Going down", "step":"Stepping"}[seg.kind]
         distance = math.hypot(x-view["x"],z-view["z"])
         label = "Selected spot" if ground else subject.capitalize()
+        if not view["focus"]["visible"]:
+            label = "Tracking tree behind cover"
         session.waypoint(*_aim(view["focus"]))
         session.progress(f"{label}   ·   {distance:.1f} blocks away", stage)
         print(f"{stage} • {math.hypot(seg.x-view['x'], seg.z-view['z']):.2f} blocks • {distance:.1f} to goal", flush=True)
         view = _move(session,bridge,sample,view,seg,route_from,path=route)
+        if (history and origin != destination and
+                (math.floor(view["x"]), view["y"], math.floor(view["z"])) == destination):
+            traversed.add(edge)
         moves += 1
     raise Fault("I couldn't finish within the route limit")
 

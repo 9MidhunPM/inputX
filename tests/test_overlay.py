@@ -70,6 +70,34 @@ class Display(unittest.TestCase):
         with self.assertRaisesRegex(Fault, "disconnected"):
             session.progress("Turning right", "Aiming")
 
+    def test_guidance_is_not_reported_as_completed_play(self):
+        self.hud.show("done", "Collect wood · 0/1 · Gather a log", stage="Goal")
+        self.assertEqual(self.event()["verdict"], "goal")
+        self.hud.show("idle")
+        self.assertEqual(self.event()["verdict"], "goal")
+        self.hud.show("done", "Reached the tree")
+        self.assertEqual(self.event()["verdict"], "done")
+
+    def test_picture_only_touch_feedback_and_large_game_layout(self):
+        self.window["size"] = [1920, 1080]
+        self.hud.voice_enabled = False
+        self.hud.sync(self.standby, True)
+        event = self.event()
+        self.assertFalse(event["voiceEnabled"])
+        self.assertIn("Tap Actions", event["title"])
+        self.assertEqual(event["width"], 536)
+        self.assertEqual(event["left"] + event["width"] // 2, 16 + 1920 // 2)
+        self.hud.sync(self.armed, True)
+        self.hud.submitted("walk to that tree", picture=True)
+        Session(Mock(), self.armed, self.hud).progress("Oak tree", "Walking")
+        event = self.event()
+        self.assertEqual((event["transcript"], event["outcome"]), ("", "Oak tree"))
+        self.assertIn("Tap Stop", event["detail"])
+        self.assertIn("F10", event["detail"])
+        self.hud.sync(replace(self.standby, epoch=3, reason="stopped"), True)
+        self.assertIn("Tap Actions", self.event()["detail"])
+        self.assertNotIn("Mic", self.event()["detail"])
+
     def test_hands_free_work_keeps_mic_notice_and_both_stop_methods(self):
         self.hud.sync(self.armed, True)
         self.hud.mic = True

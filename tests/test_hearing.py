@@ -78,7 +78,8 @@ class Understanding(unittest.TestCase):
         for text, transcript in (("mine", "mile"), ("mine that block", "mind that luck"),
                                  ("dig the dirt blocks", "big dirt blocks")):
             self.assertFalse(choose(text, "", transcript).text)
-            self.assertFalse(choose(text, text, transcript).text)
+            # A whole phrase can carry a sound-alike. A single word ("mile") can't.
+            self.assertEqual(choose(text, text, transcript).text, "" if text == "mine" else text)
             self.assertEqual(choose(text, text, transcript, mining_match=True).text, text)
         for unrelated in ("mind", "do not mine", "this is mine", "find", "mine the dark blocks"):
             self.assertFalse(choose("mine", "mine", unrelated, mining_match=True).text)
@@ -88,8 +89,8 @@ class Understanding(unittest.TestCase):
         for text in ("sit down", "take down", "lie down", "my down", "turn left", "down"):
             self.assertFalse(choose("dig down", "dig down", text, direct=True).text)
         for direct, match, score in ((False, True, 1.), (True, False, 1.), (True, True, .78)):
-            self.assertFalse(choose("mine down", "mine down", "mine town", direct=direct,
-                                    mining_match=match, confidence=score).text)
+            self.assertEqual(choose("mine down", "mine down", "mine town", direct=direct,
+                                    mining_match=match, confidence=score).text, "mine down")
         self.assertEqual(choose("mine down", "mine down", "mine town", direct=True,
                                 mining_match=True, confidence=1.).text, "mine down")
 

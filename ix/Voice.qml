@@ -9,8 +9,6 @@ ShellRoot {
     property var dock: ({})
     property string token: ""
     readonly property bool playing: !!dock.monitor && panel.notice.mode !== "off" && channel.connected
-    // Leave the centre of a tiled game window clear for Minecraft's hotbar.
-    readonly property bool smallDock: (dock.width ?? 900) < (dock.voice ? 1320 : 450)
     function send(event, index = -1) {
         channel.write(JSON.stringify({event, index, token: event === "pick" ? token : dock.token}) + "\n")
         channel.flush()
@@ -52,37 +50,22 @@ ShellRoot {
         exclusionMode: ExclusionMode.Ignore
         anchors { top: true; left: true }
         margins {
-            top: Math.max(0,(root.dock.top ?? 0) + (root.dock.height ?? 0) - 94)
-            left: Math.max(0,(root.dock.left ?? 0) + 18)
+            top: Math.max(0,(root.dock.top ?? 0) + (root.dock.height ?? 0) - dockWindow.implicitHeight - buttons.bottomInset)
+            left: Math.max(0,(root.dock.left ?? 0) + 16)
         }
-        implicitHeight: 68
+        implicitHeight: buttons.implicitHeight
         implicitWidth: buttons.implicitWidth
-        Row {
+        VoiceDock {
             id: buttons
-            spacing: root.smallDock ? 5 : 9
-            PictureButton {
-                enabled: panel.available && !panel.working
-                opacity: enabled ? 1 : .45
-                text: "Actions"
-                width: root.smallDock ? 96 : 164; height: 66
-                iconId: root.smallDock ? "" : "grid"; iconSize: 38
-                fill: "#122839"
-                onClicked: root.send("open")
-            }
-            VoiceButton {
-                visible: root.dock.voice === true
-                narrow: (root.dock.width ?? 900) < 360
-                mic: panel.mic
-                enabled: panel.available && !panel.working &&
-                         (mic ? root.dock.phase === "voice" : ["idle", "armed"].includes(root.dock.phase))
-                opacity: enabled ? 1 : .65
-                onClicked: root.send(mic ? "voice-off" : "voice-on")
-            }
-            PictureButton {
-                text: root.smallDock ? "Stop" : "■ Stop"; height: 66; width: root.smallDock ? 70 : 99
-                fill: "#ff918c"; ink: "#361822"
-                onClicked: root.send("stop")
-            }
+            gameWidth: root.dock.width ?? 900
+            gameHeight: root.dock.height ?? 650
+            phase: root.dock.phase ?? ""
+            phone: root.dock.phone === true
+            voice: root.dock.voice === true
+            mic: panel.mic
+            available: panel.available
+            working: panel.working
+            onActivated: event => root.send(event)
         }
     }
     PanelWindow {
